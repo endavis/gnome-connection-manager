@@ -6,7 +6,7 @@ import json
 import os
 import re
 import shutil
-import subprocess  # nosec B404
+import subprocess  # nosec B404  # subprocess is required to run git and gh
 import sys
 import tarfile
 import urllib.request
@@ -109,7 +109,42 @@ TEMPLATE_OWNED_TEST_FILES: list[str] = [
     "tests/template/test_migration_guide.py",
     # Targets configure.py and setup_repo.py, both shed by configuration.
     "tests/template/test_author_maintainer_split.py",
+    # Targets configure.py and manage.py, both shed by configuration.
+    "tests/template/test_configure_repo_identity.py",
+    # Imports tools.pyproject_template to apply configure's rewrite (#1269).
+    "tests/template/test_documented_paths_survive_configure.py",
+    # Reads the template's own [tool.mypy] table and type-checks the shipped
+    # tooling under variants of it; shed with the template config (#1305).
+    "tests/template/test_mypy_config_variants.py",
+    # Asserts the template-shipped CHANGELOG.md is placeholder-free; a project
+    # legitimately fills its own changelog (#1313).
+    "tests/template/test_changelog_placeholder.py",
+    # Targets reset_changelog, called only by the shed wizards (#1315).
+    "tests/template/test_changelog_reset.py",
 ]
+
+
+CHANGELOG_RESET_CONTENT = """# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+"""
+
+
+def reset_changelog(root: Path) -> None:
+    """Write *root*/CHANGELOG.md as the header plus an empty ``## [Unreleased]``.
+
+    A spawned project starts its own release history. Release sections copied
+    from the template would survive ``cz changelog --incremental`` into the
+    project's first generated release (#1315). ``configure.py`` and
+    ``setup_repo.py`` both call this so the two paths cannot disagree. A missing
+    CHANGELOG.md is created: the project wants one.
+    """
+    (root / "CHANGELOG.md").write_text(CHANGELOG_RESET_CONTENT, encoding="utf-8")
 
 
 def remove_template_owned_tests(root: Path) -> list[Path]:
@@ -301,7 +336,7 @@ def github_token() -> str | None:
     if token:
         return token
     try:
-        result = subprocess.run(  # nosec B603 B607
+        result = subprocess.run(
             ["gh", "auth", "token"],
             capture_output=True,
             text=True,
@@ -501,6 +536,7 @@ _MARKER_TOKENS: frozenset[str] = frozenset(
         "__AUTHOR_NAME__",
         "__AUTHOR_EMAIL__",
         "__DESCRIPTION__",
+        "__REPO_NAME__",
         "__REPO_URL__",
         "__REPO_SLUG__",
     }
@@ -593,7 +629,7 @@ def download_and_extract_archive(url: str, target_dir: Path) -> Path:
 
     Logger.info(f"Downloading from {url}...")
     try:
-        urllib.request.urlretrieve(url, archive_path)  # nosec B310
+        urllib.request.urlretrieve(url, archive_path)  # nosec B310  # fixed GitHub https URL, no user-supplied scheme
     except Exception as e:
         Logger.error(f"Failed to download archive: {e}")
         sys.exit(1)
@@ -613,10 +649,15 @@ def download_and_extract_archive(url: str, target_dir: Path) -> Path:
         if zipfile.is_zipfile(archive_path):
             with zipfile.ZipFile(archive_path, "r") as zf:
                 # Filter out dangerous paths
-                for member in zf.namelist():
-                    if member.startswith("/") or ".." in member:
+                for info in zf.infolist():
+                    if info.filename.startswith("/") or ".." in info.filename:
                         continue
-                    zf.extract(member, extract_dir)
+                    extracted_path = Path(zf.extract(info, extract_dir))
+                    # zf.extract drops Unix modes; restore them so executable
+                    # scripts stay executable (#1199).
+                    mode = (info.external_attr >> 16) & 0o777
+                    if mode and not info.is_dir():
+                        extracted_path.chmod(mode)
         elif tarfile.is_tarfile(archive_path):
             with tarfile.open(archive_path, "r:*") as tf:
                 # Filter out dangerous members
@@ -625,7 +666,7 @@ def download_and_extract_archive(url: str, target_dir: Path) -> Path:
                     for m in tf.getmembers()
                     if m.name and not (m.name.startswith("/") or ".." in m.name)
                 ]
-                tf.extractall(extract_dir, members=safe_members)  # nosec B202
+                tf.extractall(extract_dir, members=safe_members)  # nosec B202  # members are filtered above to drop absolute and parent-relative paths
         else:
             raise ValueError("Unknown archive format")
     except Exception as e:

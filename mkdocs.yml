@@ -153,6 +153,8 @@ nav:
           - ADR-9028 implement-issues parallel: decisions/9028-implement-issues-runs-issues-in-parallel-background-agents.md
           - ADR-9029 implement-issue host plan and checking budget: decisions/9029-implement-issue-host-plan-and-coder-checking-budget.md
           - ADR-9030 Agent roles: decisions/9030-cross-agent-roles-resolve-through-a-per-user-config.md
+          - ADR-9031 Project rebuildable names: decisions/9031-a-project-adds-rebuildable-names-for-worktree-removal-in-pyprojecttoml.md
+          - "ADR-9032 doit test divides xdist workers among the user's live test runs": decisions/9032-doit-test-divides-xdist-workers-among-the-users-live-test-runs.md
   - Contents: TABLE_OF_CONTENTS.md
   - Development:
       - Tooling roles: development/tooling-roles.md

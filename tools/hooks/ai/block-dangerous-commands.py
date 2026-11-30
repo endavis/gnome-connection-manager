@@ -190,6 +190,17 @@ _ALLOWED_ENV_PERSISTENCE_WRITES: frozenset[tuple[str, ...]] = frozenset(
 # sink for every git working-tree writer (`stash pop`, `apply`, `am`, `merge`,
 # an alias ...), so it is allowed only while the example matches HEAD (#1061).
 _ENVRC_EXAMPLE = ".envrc.local.example"
+
+
+class _UnresolvedTarget(str):
+    """Stand-in for a write target the hook could not work out (#1240).
+
+    It carries the protected name ``_ENVRC_EXAMPLE`` so the matcher blocks it,
+    but the type tells the caller the block is fail-closed, not a confirmed write.
+    """
+
+
+_UNRESOLVED_TARGET = _UnresolvedTarget(_ENVRC_EXAMPLE)
 _ALLOWED_ENVRC_COPY: tuple[str, ...] = tuple(shlex.split(f"cp {_ENVRC_EXAMPLE} .envrc.local"))
 
 # Settings files that are only protected when inside a known AI CLI config dir
@@ -1543,12 +1554,20 @@ def _without_heredoc_bodies(command: str) -> str:
 # (#759). The scanner is not taught to recognise prose -- that would mean
 # skipping bodies for an allowlist of receivers, where a mistake is a bypass
 # (ADR-9019, rule 3). The message is passed by file instead, and this turns the
-# block into the redirect that says so.
+# block into the redirect that says so. Any data heredoc whose body alone trips
+# a block gets the general hint (#1319).
 _COMMIT_HEREDOC_REDIRECT = (
     "A commit message passed by heredoc is scanned as command arguments, so a "
     "message naming a blocked pattern is refused. Write the message to "
     "tmp/agents/<agent-type>/ and pass it with `git commit -F <file>` "
     "(.github/CONTRIBUTING.md, Commit Guidelines)."
+)
+
+_HEREDOC_BODY_HINT = (
+    "A heredoc body is scanned as command arguments, so text naming a blocked "
+    "pattern is refused even as data. Write the text to a file under "
+    "tmp/agents/<agent-type>/ with the agent's file-edit tool and pass it by path "
+    "(AGENTS.md, Temporary Files)."
 )
 
 
@@ -1572,14 +1591,16 @@ def _is_commit_message_heredoc(command: str) -> bool:
 
 
 def redirect_reason(command: str, reason: str) -> str:
-    """Replace *reason* with an actionable one where the repo has a better path.
+    """Append a file-based hint to *reason* when a data heredoc body caused the block.
 
     Block-and-redirect (`docs/development/ai/enforcement-principles.md`): a block
-    that does not say what to do instead costs a turn and teaches nothing.
+    that does not say what to do instead costs a turn and teaches nothing. The
+    matched reason is kept so the agent still sees which pattern fired.
     """
-    if reason and _is_commit_message_heredoc(command):
-        return _COMMIT_HEREDOC_REDIRECT
-    return reason
+    if not reason or not _heredoc_body_caused_block(command):
+        return reason
+    hint = _COMMIT_HEREDOC_REDIRECT if _is_commit_message_heredoc(command) else _HEREDOC_BODY_HINT
+    return f"{reason.rstrip('.')}. {hint}"
 
 
 # Command names the rules key on. A path-qualified spelling (``/usr/bin/git``,
@@ -1646,6 +1667,115 @@ def check_dangerous_sequences(tokens: list[str]) -> tuple[bool, str]:
     return False, ""
 
 
+def _git_command_dir(tokens: list[str], git_idx: int, sub: int) -> tuple[str | None, bool]:
+    """Return ``(directory, unresolved)``: where the ``git`` at *git_idx* runs (#1280).
+
+    The start is the payload ``cwd`` (else the hook process's directory). Only an
+    unconditional ``cd <path>`` chain from the command start, each ``cd`` joined
+    to the next command by ``&&`` or ``;``, is followed; a ``cd`` anywhere else,
+    or any other token between the command start and ``git`` in a prefix that
+    contains a ``cd``, fails closed. Each such ``cd`` and each ``-C``
+    option before the subcommand at *sub* is applied in order; an absolute path
+    resets. ``directory`` is ``None`` when nothing moves the directory, so the
+    caller uses the default.
+
+    Fails closed (``unresolved``): a ``cd`` with no, an empty, a dynamic
+    (``$``, backtick, glob), ``~``, ``-`` or ``..`` path, a ``cd`` not joined by
+    ``&&`` or ``;`` or inside a group, a ``cd`` word that is not a plain command
+    start (``builtin cd``, ``command cd``), a relative ``cd`` while ``CDPATH``
+    is set or named in the command, ``pushd``/``popd``, a wrapper option such
+    as ``env -C``, a ``-C`` value of those kinds, ``--git-dir``,
+    ``--work-tree``, ``--namespace`` or a ``GIT_*`` word before ``git`` (the
+    repository is not the directory's), or a directory that does not exist.
+    """
+    if _cwd_moved(tokens, git_idx, ignore_cd=True):
+        return None, True
+    if any("GIT_" in t for t in tokens[:git_idx]):
+        return None, True
+    cdpath = bool(os.environ.get("CDPATH")) or any("CDPATH" in t for t in tokens[:git_idx])
+    # (path, is_cd): a relative `cd` may go through CDPATH, a `git -C` never does
+    steps: list[tuple[str, bool]] = []
+    starts = set(_command_start_indices(tokens[:git_idx])) if git_idx else set()
+    has_cd = False
+    for i in range(git_idx):
+        if tokens[i].strip(";&|(){}") == "cd":
+            if tokens[i] != "cd" or i not in starts:
+                return None, True
+            has_cd = True
+    # only an unconditional `cd <path> (&&|;)` chain from the command start is
+    # followed; any other token before `git` in a `cd`-bearing prefix fails closed
+    i = 0
+    while has_cd and i < git_idx:
+        if tokens[i] != "cd" or i not in starts:
+            return None, True
+        j = i + 1
+        while j < git_idx and tokens[j] in {"-P", "-L", "-e", "-@", "--"}:
+            j += 1
+        if j >= git_idx or tokens[j] in _SHELL_OPERATORS:
+            return None, True
+        # the shlex tokens keep a spaced `;` on the path: `cd X; git` is `X;`
+        if len(tokens[j]) > 1 and tokens[j].endswith(";") and not tokens[j].endswith(";;"):
+            steps.append((tokens[j][:-1], True))
+            i = j + 1
+            continue
+        if j + 1 >= len(tokens) or tokens[j + 1] not in {"&&", ";"}:
+            return None, True
+        steps.append((tokens[j], True))
+        i = j + 2
+    opts = tokens[git_idx + 1 : sub]
+    k = 0
+    while k < len(opts):
+        t = opts[k]
+        k += 1
+        if t.split("=", 1)[0] in {"--git-dir", "--work-tree", "--namespace"}:
+            return None, True
+        value: str | None = None
+        if t == "-C":
+            value = opts[k] if k < len(opts) else ""
+            k += 1
+        elif t.startswith("-C"):
+            value = t[2:]
+        elif t in _GIT_GLOBAL_OPTS_WITH_VALUE:
+            k += 1
+        if value is not None:
+            steps.append((value, False))
+    if not steps:
+        return None, False
+    # os.path, not posixpath: the directory is checked on this host's filesystem
+    base = _PAYLOAD_CWD if _PAYLOAD_CWD is not None else os.getcwd()
+    path = base
+    for step, is_cd in steps:
+        if (
+            not step
+            or step == "-"
+            or step.startswith("~")
+            or any(c in _DYNAMIC_CHARS for c in step)
+            or "`" in step
+            or _has_dotdot(step)
+            or (is_cd and cdpath and not os.path.isabs(step) and not step.startswith("./"))
+        ):
+            return None, True
+        path = os.path.join(path, step)
+    path = os.path.normpath(path)
+    if not os.path.isdir(path):
+        return None, True
+    # a path that lands back on the start moves nothing (``git -C .``)
+    return (None if path == os.path.normpath(base) else path), False
+
+
+def _branch_where_git_runs(
+    tokens: list[str], git_idx: int, sub: int
+) -> tuple[str | None, str | None]:
+    """Return ``(branch, unresolved_reason)`` for the ``git`` at *git_idx* (#1280)."""
+    directory, unresolved = _git_command_dir(tokens, git_idx, sub)
+    if unresolved:
+        return None, (
+            "its working directory cannot be resolved (cd, git -C or a wrapper the hook "
+            "cannot fold), so the branch is unknown and treated as protected"
+        )
+    return (get_current_branch(directory) if directory is not None else get_current_branch()), None
+
+
 def check_push_to_protected(tokens: list[str]) -> tuple[bool, str]:
     """
     Check if command is a push (regular or force) while on a protected branch.
@@ -1708,12 +1838,14 @@ def check_push_to_protected(tokens: list[str]) -> tuple[bool, str]:
                 return True, f"{action} to protected branch '{branch}'"
 
         # Check if currently on a protected branch (catches bare `git push`)
-        current_branch = get_current_branch()
-        if (
-            current_branch
-            and current_branch.lower() in PROTECTED_BRANCHES
-            and (not after_push or (len(after_push) == 1 and after_push[0] == "origin"))
-        ):
+        bare_push = not after_push or (len(after_push) == 1 and after_push[0] == "origin")
+        current_branch, unresolved = (
+            _branch_where_git_runs(tokens, git_idx, subcommand_idx) if bare_push else (None, None)
+        )
+        if unresolved is not None:
+            action = "Force push" if has_force_flag else "Push"
+            return True, f"{action} without a branch: {unresolved}"
+        if current_branch and current_branch.lower() in PROTECTED_BRANCHES and bare_push:
             action = "Force push" if has_force_flag else "Push"
             return True, (
                 f"{action} while on protected branch '{current_branch}'. "
@@ -1784,15 +1916,24 @@ def check_delete_protected_branch(tokens: list[str]) -> tuple[bool, str]:
     return False, ""
 
 
-def get_current_branch() -> str | None:
-    """
-    Get the current git branch name.
+# The ``cwd`` the host reports in the hook payload (the directory the command
+# starts in), set by ``main()``. ``None`` means the hook process's directory.
+_PAYLOAD_CWD: str | None = None
 
-    Returns None if not in a git repository or in detached HEAD state.
+
+def get_current_branch(directory: str | None = None) -> str | None:
     """
+    Get the current git branch name, in *directory* or else where the command starts.
+
+    That is the payload's ``cwd`` when the host sent one, else the hook
+    process's directory. Returns None if not in a git repository or in
+    detached HEAD state.
+    """
+    where = directory if directory is not None else _PAYLOAD_CWD
+    cmd = ["git"] if where is None else ["git", "-C", where]
     try:
-        result = subprocess.run(  # nosec B603 B607  # trusted git command
-            ["git", "branch", "--show-current"],
+        result = subprocess.run(
+            [*cmd, "branch", "--show-current"],
             capture_output=True,
             text=True,
             timeout=5,
@@ -1904,7 +2045,7 @@ def _envrc_example_modified() -> bool:
     except OSError:
         return False  # no example to copy, so the `cp` fails on its own
     try:
-        inside = subprocess.run(  # nosec B603 B607  # trusted git command
+        inside = subprocess.run(
             ["git", "rev-parse", "--is-inside-work-tree"],
             capture_output=True,
             timeout=5,
@@ -1914,7 +2055,7 @@ def _envrc_example_modified() -> bool:
         # The raw blob, never --filters: those run smudge filters a worktree
         # .gitattributes and repo config choose, which can make swapped
         # content match. Line endings are normalised below instead.
-        head = subprocess.run(  # nosec B603 B607  # trusted git command
+        head = subprocess.run(
             ["git", "cat-file", "blob", f"HEAD:./{_ENVRC_EXAMPLE}"],
             capture_output=True,
             timeout=5,
@@ -2205,18 +2346,23 @@ def _git_restore_targets(
     # protected names below: fail closed (#1088)
     redirect_targets = [target for _, target in redirects]
     paths: list[str] = []
+    # the pathspecs alone: for `checkout` the revision is no pathspec, so
+    # `HEAD~1` or `:/msg` must not read as one that climbs or covers the root
+    pathspecs: list[str] | None = None
     has_source = False
     if tokens[sub] == "checkout":
         paths = [t for t in rest if not t.startswith("-")]
         if "--" in rest:
             dashes = rest.index("--")
             has_source = any(not t.startswith("-") for t in rest[:dashes])
+            pathspecs = [t for t in rest[dashes + 1 :] if not t.startswith("-")]
         else:
             # `--pathspec-from-file` reads the paths from a file, so the one
             # non-option argument is then the revision
             has_source = len(paths) >= 2 or (
                 len(paths) >= 1 and any(_long_opt_matches(t, "--pathspec-from-file") for t in rest)
             )
+            pathspecs = paths[1:] if has_source else paths
     else:
         skip = False
         for t in rest:
@@ -2249,15 +2395,17 @@ def _git_restore_targets(
     ]
     # `-C`/`--work-tree` move where git resolves paths, so any pathspec may
     # reach the root (`git -C .. checkout X -- repo/`)
-    moved = _working_tree_moved(tokens, git_idx, sub, paths)
+    if pathspecs is None:
+        pathspecs = paths
+    moved = _working_tree_moved(tokens, git_idx, sub, pathspecs)
     if has_source and (
         moved
-        or any(_is_broad_pathspec(path) for path in paths)
+        or any(_is_broad_pathspec(path) for path in pathspecs)
         or any(_long_opt_matches(t, "--pathspec-from-file") for t in rest)
     ):
         # Stand in the protected name the broad pathspec covers, so the
         # caller's match blocks it
-        targets.append(_ENVRC_EXAMPLE)
+        targets.append(_UNRESOLVED_TARGET)
     return targets
 
 
@@ -2435,16 +2583,23 @@ _CWD_WRAPPERS = _COMMAND_PREFIX_WRAPPERS | frozenset(
 _CWD_ALWAYS_MOVING = frozenset({"chroot"})
 
 
-def _cwd_moved(tokens: list[str], idx: int) -> bool:
+def _cwd_moved(tokens: list[str], idx: int, *, ignore_cd: bool = False) -> bool:
     """Return True when a word before *idx* may change the working directory.
 
     Fails closed: any option given to a prefix wrapper (``sudo -D x``,
     ``nsenter -w x``, ``env -i``) counts, as its own options may move the
     directory. A wrapper's options are read up to its command word;
     ``NAME=value`` assignments are skipped.
+
+    With *ignore_cd*, a plain ``cd`` and a ``-C`` option do not count (the
+    caller resolves those itself, :func:`_git_command_dir`); ``pushd``,
+    ``popd``, ``--chdir`` and the wrapper options still do.
     """
     words = [t.strip(";&|()") for t in tokens[:idx]]
-    if any(t in {"cd", "pushd", "popd", "-C"} or t.startswith(("--chdir", "-C")) for t in words):
+    if ignore_cd:
+        if any(t in {"pushd", "popd"} or t.startswith("--chdir") for t in words):
+            return True
+    elif any(t in {"cd", "pushd", "popd", "-C"} or t.startswith(("--chdir", "-C")) for t in words):
         return True
     for i, word in enumerate(words):
         base = word.rsplit("/", 1)[-1].lower()
@@ -2476,19 +2631,19 @@ def _patch_source_targets(
     ``--directory`` / ``-d`` prefix: both ``root/path`` and ``path`` are checked.
     """
     if not read_files or not sources:
-        return [_ENVRC_EXAMPLE]
+        return [_UNRESOLVED_TARGET]
     named: list[str] = []
     for src, base_dir in sources:
         if any(c in _DYNAMIC_CHARS for c in src) or (
             base_dir is not None and any(c in _DYNAMIC_CHARS for c in base_dir)
         ):
-            return [_ENVRC_EXAMPLE]
+            return [_UNRESOLVED_TARGET]
         absolute = posixpath.isabs(src) or (base_dir is not None and posixpath.isabs(base_dir))
         if cwd_moved and not absolute:
-            return [_ENVRC_EXAMPLE]
+            return [_UNRESOLVED_TARGET]
         paths = _read_patch_paths(src, base_dir=base_dir, mbox=mbox)
         if paths is None:
-            return [_ENVRC_EXAMPLE]
+            return [_UNRESOLVED_TARGET]
         named.extend(paths)
     hits: list[str] = []
     for path in named:
@@ -2703,7 +2858,7 @@ def _git_patch_targets(
                 i += 0 if has_value else 1
                 if full == "--directory":
                     if _has_dotdot(value):
-                        return [*targets, _ENVRC_EXAMPLE]
+                        return [*targets, _UNRESOLVED_TARGET]
                     root = value
                 elif full == "--build-fake-ancestor":
                     fake_ancestors.append(value)
@@ -2717,7 +2872,7 @@ def _git_patch_targets(
     targets.extend(v for v in fake_ancestors if _is_env_persistence_target(v, dynamic=True))
     if is_am:
         if resume:
-            return [*targets, _ENVRC_EXAMPLE]
+            return [*targets, _UNRESOLVED_TARGET]
         if stop:
             return targets
     elif any(toggles.get(k, False) for k in _GIT_APPLY_TOGGLES[:4]) and not toggles.get(
@@ -2725,7 +2880,7 @@ def _git_patch_targets(
     ):
         return targets
     if toggles.get("--unsafe-paths", False):
-        return [*targets, _ENVRC_EXAMPLE]
+        return [*targets, _UNRESOLVED_TARGET]
     operands, stdin_files, unresolvable, has_output = _split_stdin_sources(plain, redirects)
     if has_output:
         # an fd number (`2` of `2>`) is no patch file
@@ -2733,12 +2888,12 @@ def _git_patch_targets(
     needs_stdin = not [t for t in operands if t != "-"] or "-" in operands
     operands = [t for t in operands if t != "-"]
     if unresolvable or (needs_stdin and not stdin_files):
-        return [*targets, _ENVRC_EXAMPLE]
+        return [*targets, _UNRESOLVED_TARGET]
     opts = tokens[git_idx + 1 : sub]
     cwd_moved = _cwd_moved(tokens, git_idx) or any(t.startswith("-C") for t in opts)
     tree, tree_unresolvable = _git_work_tree_root(tokens, git_idx, sub)
     if tree_unresolvable:
-        return [*targets, _ENVRC_EXAMPLE]
+        return [*targets, _UNRESOLVED_TARGET]
     if tree is not None:
         root = posixpath.join(tree, root) if root else tree
     if root:
@@ -2868,7 +3023,7 @@ def _patch_command_targets(
         or any(os.environ.get(name) for name in _PATCH_BACKUP_ENV)
     ):
         # set on this command line or inherited from the hook's environment
-        return [*targets, _ENVRC_EXAMPLE]
+        return [*targets, _UNRESOLVED_TARGET]
     operands, stdin_files, unresolvable, has_output = _split_stdin_sources(plain, redirects)
     if has_output:
         operands = [t for t in operands if not t.isdigit()]
@@ -2884,7 +3039,7 @@ def _patch_command_targets(
     sources += [(f, directory) for f in inputs if f != "-"]
     needs_stdin = not inputs or "-" in inputs
     if unresolvable or (needs_stdin and not stdin_files):
-        return [*targets, _ENVRC_EXAMPLE]
+        return [*targets, _UNRESOLVED_TARGET]
     return targets + _patch_source_targets(
         sources,
         read_files=read_files and _is_first_command(tokens, patch_idx),
@@ -3243,6 +3398,12 @@ def check_env_persistence_in_bash(
         f"Blocked: writes to shell or project config files that could persist "
         f"{var_name} are not allowed. Only a human can edit these files."
     )
+    unresolved_message = (
+        "Blocked: cannot determine which file this command writes (runtime variable, "
+        "command substitution, or an unreadable or not-yet-created patch file), so it "
+        "could touch a protected file. Use literal paths, or create the patch file in "
+        "an earlier command, and retry."
+    )
 
     for target in _bash_confirmed_write_targets(
         tokens,
@@ -3262,6 +3423,10 @@ def check_env_persistence_in_bash(
                         f"example, or ask a human to run the copy."
                     )
                 continue
+            if isinstance(target, _UnresolvedTarget) or not _matches_env_persistence_target(target):
+                # Only a stand-in or a shell expansion made it match: the
+                # real target is unknown, not a confirmed protected write
+                return True, unresolved_message
             return True, message
         if var_present:
             return True, message
@@ -3647,6 +3812,9 @@ def check_merge_to_protected(command: str) -> tuple[bool, str]:
     Protected branches often require linear history (no merge commits).
     Blocks `git merge` on protected branches unless that merge passes --ff-only.
 
+    Every ``git merge`` in the command is judged on its own; the command is
+    allowed only once all of them have been checked (#1311).
+
     Each ``git`` token's own subcommand decides whether it is a merge, and
     ``--ff-only`` counts only up to the end of that command. Matching the words
     anywhere on the line refused read-only commands such as
@@ -3676,13 +3844,16 @@ def check_merge_to_protected(command: str) -> tuple[bool, str]:
             continue
 
         # Check if we're on a protected branch
-        current_branch = get_current_branch()
+        current_branch, unresolved = _branch_where_git_runs(tokens, git_idx, subcommand_idx)
+        if unresolved is not None:
+            return True, f"Merge without --ff-only: {unresolved}"
         if current_branch and current_branch.lower() in PROTECTED_BRANCHES:
             return True, (
                 f"Merge on protected branch '{current_branch}' would create merge commit. "
                 f"Use --ff-only for fast-forward merge, or merge via PR"
             )
-        return False, ""
+        # This merge is on a non-protected branch; judge the next one too.
+        continue
 
     return False, ""
 
@@ -3747,9 +3918,9 @@ def check_env_dump(tokens: list[str]) -> tuple[bool, str]:
                 break
             rest.append(candidate)
 
-        # nosec B105  # bandit's hardcoded-password heuristic fires on this
+        # bandit's hardcoded-password heuristic fires on this
         # string comparison; the literal is a shell command name.
-        if token == "printenv":  # nosec B105
+        if token == "printenv":  # nosec B105  # the literal is a shell command name, not a password
             # `printenv` alone dumps everything; `printenv NAME` prints one.
             if not rest:
                 return True, "Prints the entire environment, which may contain secrets"
@@ -4000,6 +4171,28 @@ def check_command(command: str, _depth: int = 0, _expanded: bool = False) -> tup
     return False, ""
 
 
+def _heredoc_body_caused_block(command: str) -> bool:
+    """Whether a data heredoc body, and nothing else, made *command* blocked.
+
+    Detection only: it runs after :func:`check_command` has decided, and
+    changes what the block says, never what is blocked (ADR-9019, rules 1 and
+    3). True only when the command without its heredoc bodies is allowed, no
+    body a shell executes is dangerous (``bash <<EOF`` keeps its plain reason,
+    #762), and no command substitution in a body is dangerous.
+    """
+    if check_command(_without_heredoc_bodies(command))[0]:
+        return False
+    if any(check_command(p, 1)[0] for p in _heredoc_payloads(command)):
+        return False
+    try:
+        substitutions = _all_substitution_payloads(command)
+    except RecursionError:
+        return False
+    if substitutions is None:
+        return False
+    return not any(check_command(p, 1, _expanded=True)[0] for p in substitutions)
+
+
 # Key ``_parse_input`` stores a bare patch-string payload under. Prefixed so it
 # cannot collide with a real tool argument name (#1042). ``_parse_input`` also
 # strips it from every dict payload, so a tool call cannot set it itself to
@@ -4242,6 +4435,9 @@ def main() -> int:
 
     tool_name, command, tool_input = _parse_input(input_data)
     fmt = _hook_format(input_data)
+    global _PAYLOAD_CWD
+    payload_cwd = input_data.get("cwd") if isinstance(input_data, dict) else None
+    _PAYLOAD_CWD = payload_cwd if isinstance(payload_cwd, str) and payload_cwd else None
     # Case-insensitive throughout (#1037, decision a): a CLI's own
     # capitalization of a tool name is not part of its contract.
     tool_lower = tool_name.lower()

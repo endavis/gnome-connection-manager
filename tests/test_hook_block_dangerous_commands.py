@@ -9,7 +9,6 @@ Pattern mirrors ``tests/test_hook_cbm_code_discovery_gate.py``.
 
 from __future__ import annotations
 
-import importlib.util
 import io
 import json
 import subprocess
@@ -20,33 +19,48 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from hook_loader import (
+    DANGEROUS_HOOK_PATH,
+    load_hook,
+    rebound_globals,
+    reset_rebound,
+    snapshot_rebound,
+)
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
-HOOK_PATH = (
-    Path(__file__).resolve().parents[1] / "tools" / "hooks" / "ai" / "block-dangerous-commands.py"
-)
+HOOK_PATH = DANGEROUS_HOOK_PATH
 
 
-def _load_hook() -> types.ModuleType:
-    """Load the hook script as a fresh module instance."""
-    spec = importlib.util.spec_from_file_location("block_dangerous_commands", HOOK_PATH)
-    if spec is None or spec.loader is None:  # pragma: no cover - defensive
-        raise RuntimeError(f"could not load hook from {HOOK_PATH}")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+@pytest.fixture(scope="module")
+def _hook_module() -> tuple[types.ModuleType, dict[str, object]]:
+    """Load the hook once for this file, with a snapshot of the globals it rebinds."""
+    module = load_hook(HOOK_PATH, "block_dangerous_commands")
+    return module, snapshot_rebound(module, rebound_globals(HOOK_PATH))
 
 
 @pytest.fixture
-def hook() -> Iterator[types.ModuleType]:
-    """Load a fresh copy of the hook module for each test."""
-    module = _load_hook()
+def hook(
+    _hook_module: tuple[types.ModuleType, dict[str, object]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> Iterator[types.ModuleType]:
+    """Hand the shared hook module to each test, with rebound globals reset."""
+    module, snapshot = _hook_module
+    reset_rebound(module, snapshot, monkeypatch)
     sys.modules["block_dangerous_commands"] = module
     try:
         yield module
     finally:
         sys.modules.pop("block_dangerous_commands", None)
+
+
+def test_hook_fixture_shares_one_module(
+    hook: types.ModuleType,
+    _hook_module: tuple[types.ModuleType, dict[str, object]],
+) -> None:
+    """The ``hook`` fixture hands out the one module loaded for the file (#1323)."""
+    assert hook is _hook_module[0]
 
 
 def _set_stdin(monkeypatch: pytest.MonkeyPatch, payload: str) -> None:
@@ -936,6 +950,128 @@ def test_redirect_fires_only_on_a_commit_heredoc(
 
 
 # ---------------------------------------------------------------------------
+# Heredoc-body hint (#1319)
+# ---------------------------------------------------------------------------
+
+_RELEASE = "doit " + "release"  # assembled so this file is not itself blocked
+_DATA_HEREDOC = f"cat > tmp/agents/claude/m.txt <<'EOF'\nfix: x\n\nthe {_RELEASE} task ran\nEOF"
+# The #1234 shape: an `mv` line, then a backtick span holding a pipe.
+_ISSUE_1234 = "cat > tmp/b.md <<'EOF'\nmv data/a data/b\n`a | b`\nEOF"
+
+
+def _blocked_stderr(
+    hook: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    command: str,
+) -> str:
+    """Run the hook through ``main()``, assert exit 2, return stderr."""
+    _set_stdin(monkeypatch, _bash_payload(command))
+    with pytest.raises(SystemExit) as exc_info:
+        sys.exit(hook.main())
+    assert exc_info.value.code == 2
+    return capsys.readouterr().err
+
+
+def test_data_heredoc_block_keeps_reason_and_adds_hint(
+    hook: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A heredoc written to a file gets the heredoc hint after the matched reason."""
+    err = _blocked_stderr(hook, monkeypatch, capsys, _DATA_HEREDOC)
+    assert "Releases must be run manually" in err
+    assert hook._HEREDOC_BODY_HINT in err
+    assert hook._COMMIT_HEREDOC_REDIRECT not in err
+
+
+def test_data_heredoc_then_commit_file_gets_generic_hint(
+    hook: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The heredoc's owner is ``cat``, so the commit wording does not apply."""
+    command = _DATA_HEREDOC + "\ngit commit -F tmp/agents/claude/m.txt"
+    err = _blocked_stderr(hook, monkeypatch, capsys, command)
+    assert hook._HEREDOC_BODY_HINT in err
+
+
+def test_commit_heredoc_keeps_original_reason_before_redirect(
+    hook: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The commit redirect is appended to, not substituted for, the matched reason."""
+    command = f"git commit -F - <<EOF\ndocs: the {_BLOCKED_FLAG} bypass\nEOF"
+    _, original = hook.check_command(command)
+    err = _blocked_stderr(hook, monkeypatch, capsys, command)
+    assert original.rstrip(".") in err
+    assert hook._COMMIT_HEREDOC_REDIRECT in err
+
+
+def test_issue_1234_shape_gets_hint(hook: types.ModuleType) -> None:
+    """The #1234 mv-then-backtick-pipe body is data and now names the heredoc."""
+    command = _ISSUE_1234
+    is_dangerous, reason = hook.check_command(command)
+    assert is_dangerous
+    assert hook._HEREDOC_BODY_HINT in hook.redirect_reason(command, reason)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        f"cat > m.txt <<'EOF'\nx\nEOF\n{_RELEASE}",
+        _RELEASE,
+        f"bash <<'EOF'\n{_RELEASE}\nEOF",
+        f"cat > m.txt <<EOF\nx $({_RELEASE}) y\nEOF",
+        f"git commit -F - <<EOF\nx `{_RELEASE}` y\nEOF",
+        f"cat > m.txt <<'EOF'\nthe {_RELEASE} task ran",
+        f"git commit -F - <<EOF\nx\nEOF\ngh pr merge 1 {_BLOCKED_FLAG}",
+    ],
+    ids=[
+        "heredoc-then-release",
+        "bare-release",
+        "shell-stdin-body",
+        "executed-dollar-paren",
+        "executed-backtick",
+        "unterminated",
+        "commit-heredoc-then-blocked",
+    ],
+)
+def test_other_causes_keep_the_plain_reason(hook: types.ModuleType, command: str) -> None:
+    """Executed bodies, substitutions and non-body causes get no heredoc hint."""
+    is_dangerous, reason = hook.check_command(command)
+    assert is_dangerous
+    assert hook.redirect_reason(command, reason) == reason
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        _DATA_HEREDOC,
+        _DATA_HEREDOC + "\ngit commit -F tmp/agents/claude/m.txt",
+        f"git commit -F - <<EOF\ndocs: the {_BLOCKED_FLAG} bypass\nEOF",
+        _ISSUE_1234,
+    ],
+)
+def test_hint_never_changes_the_verdict(hook: types.ModuleType, command: str) -> None:
+    """Detection only: every hinted command is still blocked."""
+    assert hook.check_command(command)[0] is True
+    assert hook.redirect_reason(command, "") == ""
+
+
+def test_copilot_deny_json_carries_the_hint(
+    hook: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A non-default output format carries the hint in its deny reason."""
+    code, out = _run_raw(hook, monkeypatch, capsys, _copilot_payload(_DATA_HEREDOC))
+    assert code == 0
+    assert hook._HEREDOC_BODY_HINT in json.dumps(json.loads(out))
+
+
+# ---------------------------------------------------------------------------
 # The merge rule reads each command on its own (#894)
 # ---------------------------------------------------------------------------
 
@@ -1079,6 +1215,13 @@ _DYNAMIC_TARGET_BLOCKED = [
     "git checkout HEAD~1 -- ~/src/repo",
     "git -C .. checkout HEAD~1 -- repo/",
     "git --work-tree=.. restore -s HEAD~1 repo/",
+    # #1251: a plain revision no longer hides what the pathspecs do
+    "cd x && git checkout HEAD~1 -- ../y",
+    "cd x && git checkout HEAD~1 -- .",
+    "git checkout HEAD~1 -- .envrc.local.example",
+    "cd x && git checkout HEAD~1 -- .envrc.local.example",
+    "git checkout .envrc.local.example -- src/a.py",
+    "git checkout HEAD~1 --pathspec-from-file=p",
 ]
 
 _DYNAMIC_TARGET_ALLOWED = [
@@ -1091,6 +1234,12 @@ _DYNAMIC_TARGET_ALLOWED = [
     "git checkout main",
     "git checkout -b feature/x",
     "git checkout main -- src/foo.py",
+    # #1251: the revision is no pathspec (`~`, `{`, a leading `:`)
+    "cd /work/repo && git checkout HEAD~1 -- src/pkg/module.py",
+    "cd /work/repo && git checkout HEAD~1 src/pkg/module.py",
+    "cd /work/repo && git checkout HEAD@{1} -- src/pkg/module.py",
+    'git checkout ":/fix bug" -- src/a.py',
+    "git checkout HEAD~1 -- src/pkg/module.py",
     "git restore src/foo.py",
     'git commit -m "a >> $f"',
     # Guard the everyday forms next to the #1061 gaps
@@ -3207,3 +3356,274 @@ def test_all_substitution_payloads_gives_up_past_the_limit(hook: types.ModuleTyp
     is_dangerous, reason = hook.check_command(command)
     assert is_dangerous
     assert "too deeply" in reason
+
+
+_UNRESOLVED_MARK = "cannot determine which file this command writes"
+_CONFIRMED_MARK = "writes to shell or project config files"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cp a/$f b/$f",
+        "for f in $(git diff --name-only); do git checkout -q -- $f; done",
+        "echo hi > $(pwd)/x",
+        "git apply tmp/agents/claude/not-created-yet.patch",
+        "patch -p1 -i tmp/agents/claude/not-created-yet.patch",
+    ],
+)
+def test_unresolvable_write_target_gets_its_own_reason(
+    hook: types.ModuleType, command: str
+) -> None:
+    """A block caused only by an unknown write target says so (#1240)."""
+    is_dangerous, reason = hook.check_command(command)
+    assert is_dangerous
+    assert _UNRESOLVED_MARK in reason
+    assert "literal paths" in reason
+    assert _CONFIRMED_MARK not in reason
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "echo x >> ~/.bashrc",
+        "cp a.txt .envrc.local",
+        "tee .envrc",
+    ],
+)
+def test_confirmed_write_keeps_the_config_message(hook: types.ModuleType, command: str) -> None:
+    """A confirmed write to a protected file keeps the original reason (#1240)."""
+    is_dangerous, reason = hook.check_command(command)
+    assert is_dangerous
+    assert _CONFIRMED_MARK in reason
+    assert _UNRESOLVED_MARK not in reason
+
+
+# --- the branch a merge/push is judged on is where the command runs (#1280) ---
+
+
+@pytest.fixture
+def branch_repos(tmp_path: Path) -> tuple[Path, Path]:
+    """Return ``(main_checkout, worktree)``: a repo on ``main`` and a worktree on ``fix/1-x``."""
+    repo = tmp_path / "repo"
+    wt = tmp_path / "wt"
+    env = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
+    for args in (
+        ["init", "-q", "-b", "main", str(repo)],
+        ["-C", str(repo), *env, "commit", "-q", "--allow-empty", "-m", "init"],
+        ["-C", str(repo), "worktree", "add", "-q", "-b", "fix/1-x", str(wt)],
+    ):
+        subprocess.run(["git", *args], check=True, capture_output=True)
+    return repo, wt
+
+
+def _hook_exit(command: str, process_cwd: Path, payload_cwd: Path | None = None) -> int:
+    """Run the hook script as a subprocess from *process_cwd* and return its exit code."""
+    payload: dict[str, object] = {"tool_name": "Bash", "tool_input": {"command": command}}
+    if payload_cwd is not None:
+        payload["cwd"] = str(payload_cwd)
+    proc = subprocess.run(
+        [sys.executable, str(HOOK_PATH)],
+        input=json.dumps(payload),
+        capture_output=True,
+        text=True,
+        cwd=process_cwd,
+        check=False,
+    )
+    return proc.returncode
+
+
+def test_merge_cd_to_worktree_from_main_passes(branch_repos: tuple[Path, Path]) -> None:
+    repo, wt = branch_repos
+    assert _hook_exit(f"cd {wt.as_posix()} && git merge --no-edit main", repo) == 0
+
+
+def test_merge_cd_to_main_from_worktree_blocks(branch_repos: tuple[Path, Path]) -> None:
+    repo, wt = branch_repos
+    assert _hook_exit(f"cd {repo.as_posix()} && git merge --no-edit fix/1-x", wt) == 2
+
+
+def test_merge_git_dash_c_main_from_worktree_blocks(branch_repos: tuple[Path, Path]) -> None:
+    repo, wt = branch_repos
+    assert _hook_exit(f"git -C {repo.as_posix()} merge --no-edit fix/1-x", wt) == 2
+
+
+def test_merge_git_dash_c_worktree_from_main_passes(branch_repos: tuple[Path, Path]) -> None:
+    repo, wt = branch_repos
+    assert _hook_exit(f"git -C {wt.as_posix()} merge --no-edit main", repo) == 0
+
+
+def test_every_merge_in_a_command_is_judged_git_dash_c(
+    branch_repos: tuple[Path, Path],
+) -> None:
+    repo, wt = branch_repos
+    cmd = f"git -C {wt.as_posix()} merge --no-edit main; git merge --no-edit fix/1-x"
+    assert _hook_exit(cmd, repo) == 2
+
+
+def test_every_merge_in_a_command_is_judged_cd_chain(
+    branch_repos: tuple[Path, Path],
+) -> None:
+    repo, wt = branch_repos
+    cmd = (
+        f"cd {wt.as_posix()} && git merge --no-edit main; "
+        f"cd {repo.as_posix()} && git merge --no-edit fix/1-x"
+    )
+    assert _hook_exit(cmd, repo) == 2
+
+
+def test_two_merges_on_non_protected_branch_pass(branch_repos: tuple[Path, Path]) -> None:
+    repo, wt = branch_repos
+    cmd = (
+        f"git -C {wt.as_posix()} merge --no-edit main; git -C {wt.as_posix()} merge --no-edit main"
+    )
+    assert _hook_exit(cmd, repo) == 0
+
+
+def test_push_cd_to_main_from_worktree_blocks(branch_repos: tuple[Path, Path]) -> None:
+    repo, wt = branch_repos
+    assert _hook_exit(f"cd {repo.as_posix()} && git push", wt) == 2
+
+
+def test_push_cd_to_worktree_from_main_passes(branch_repos: tuple[Path, Path]) -> None:
+    repo, wt = branch_repos
+    assert _hook_exit(f"cd {wt.as_posix()} && git push", repo) == 0
+
+
+@pytest.mark.parametrize("sep", ["; ", ";", " ; "])
+def test_semicolon_cd_resolves_for_push_and_merge(
+    branch_repos: tuple[Path, Path], sep: str
+) -> None:
+    # `cd X; git ...` tokenizes as `X;` on the shlex tokens: the `;` ends the path
+    repo, wt = branch_repos
+    assert _hook_exit(f"cd {wt.as_posix()}{sep}git push", repo) == 0
+    assert _hook_exit(f"cd {wt.as_posix()}{sep}git merge --no-edit main", repo) == 0
+    assert _hook_exit(f"cd {repo.as_posix()}{sep}git push", wt) == 2
+    assert _hook_exit(f"cd {repo.as_posix()}{sep}git merge --no-edit fix/1-x", wt) == 2
+
+
+def test_push_git_dash_c_main_from_worktree_blocks(branch_repos: tuple[Path, Path]) -> None:
+    repo, wt = branch_repos
+    assert _hook_exit(f"git -C {repo.as_posix()} push", wt) == 2
+
+
+def test_push_git_dash_c_worktree_from_main_passes(branch_repos: tuple[Path, Path]) -> None:
+    repo, wt = branch_repos
+    assert _hook_exit(f"git -C {wt.as_posix()} push", repo) == 0
+
+
+def test_payload_cwd_is_where_the_command_starts(branch_repos: tuple[Path, Path]) -> None:
+    repo, wt = branch_repos
+    # the process sits in the worktree; the host says the command runs in main
+    assert _hook_exit("git push", wt, payload_cwd=repo) == 2
+    assert _hook_exit("git merge --no-edit fix/1-x", wt, payload_cwd=repo) == 2
+    # and the other way round
+    assert _hook_exit("git push", repo, payload_cwd=wt) == 0
+    assert _hook_exit("git merge --no-edit main", repo, payload_cwd=wt) == 0
+
+
+def test_relative_cd_resolves_against_payload_cwd(
+    branch_repos: tuple[Path, Path],  # creates repo/ and wt/ under tmp_path
+    tmp_path: Path,
+) -> None:
+    assert _hook_exit("cd repo && git push", tmp_path, payload_cwd=tmp_path) == 2
+    assert _hook_exit("cd wt && git push", tmp_path, payload_cwd=tmp_path) == 0
+
+
+def test_relative_cd_with_cdpath_in_environment_fails_closed(
+    branch_repos: tuple[Path, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # bash may resolve a relative `cd wt` through CDPATH, somewhere else entirely
+    monkeypatch.setenv("CDPATH", str(tmp_path))
+    assert _hook_exit("cd wt && git push", tmp_path, payload_cwd=tmp_path) == 2
+    # CDPATH is not consulted for `./wt` or an absolute path
+    assert _hook_exit("cd ./wt && git push", tmp_path, payload_cwd=tmp_path) == 0
+    _repo, wt = branch_repos
+    assert _hook_exit(f"cd {wt.as_posix()} && git push", tmp_path) == 0
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        "builtin cd {wt} && {git}",
+        "command cd {wt} && {git}",
+        "CDPATH=/tmp; cd wt && {git}",
+        "GIT_DIR={wt}/.git {git}",
+        "git --git-dir={wt}/.git {git_args}",
+        "git --work-tree {wt} {git_args}",
+        "git --namespace=x -C {wt} {git_args}",
+        "cd $HOME && {git}",
+        "cd ~ && {git}",
+        "cd && {git}",
+        "cd .. && {git}",
+        "cd {wt}/../repo && {git}",
+        "cd {wt}/nonexistent && {git}",
+        "pushd {wt} && {git}",
+        "cd {wt} || {git}",
+        "env -C {wt} {git}",
+        "git -C $HOME {git_args}",
+        "git -C {wt}/nonexistent {git_args}",
+    ],
+)
+@pytest.mark.parametrize(
+    ("git", "git_args"),
+    [("git push", "push"), ("git merge --no-edit main", "merge --no-edit main")],
+)
+def test_unresolvable_directory_fails_closed(
+    branch_repos: tuple[Path, Path], template: str, git: str, git_args: str
+) -> None:
+    _repo, wt = branch_repos
+    command = template.format(wt=wt.as_posix(), git=git, git_args=git_args)
+    # even from a feature-branch worktree, an unknown directory is treated as protected
+    assert _hook_exit(command, wt) == 2
+
+
+def test_unresolvable_directory_still_allows_ff_only_and_explicit_push(
+    branch_repos: tuple[Path, Path],
+) -> None:
+    _repo, wt = branch_repos
+    assert _hook_exit("cd $HOME && git merge --ff-only main", wt) == 0
+    assert _hook_exit("cd $HOME && git push origin fix/1-x", wt) == 0
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        "false || ",
+        "true | ",
+        "true & ",
+        "if true; then ",
+        "while true; do ",
+        "case x in x) ",
+        "! ",
+        "echo x && ",
+    ],
+)
+@pytest.mark.parametrize(
+    ("git", "git_args"),
+    [("git push", "push"), ("git merge --no-edit main", "merge --no-edit main")],
+)
+def test_cd_outside_the_leading_chain_fails_closed(
+    branch_repos: tuple[Path, Path], prefix: str, git: str, git_args: str
+) -> None:
+    """Only an unconditional cd chain from the command start is followed (#1308)."""
+    repo, wt = branch_repos
+    del git_args
+    # from the main checkout, a followed `cd <wt>` would land on a feature branch
+    assert _hook_exit(f"{prefix}cd {wt.as_posix()} && {git}", repo) == 2
+
+
+def test_non_cd_command_before_a_cd_chain_fails_closed(
+    branch_repos: tuple[Path, Path],
+) -> None:
+    repo, wt = branch_repos
+    assert _hook_exit(f"echo x && cd {wt.as_posix()} && git push", repo) == 2
+    assert _hook_exit(f"cd {wt.as_posix()} && echo x && git push", repo) == 2
+
+
+def test_multi_cd_leading_chain_is_followed(branch_repos: tuple[Path, Path]) -> None:
+    repo, wt = branch_repos
+    assert _hook_exit(f"cd {repo.as_posix()} && cd {wt.as_posix()} && git push", repo) == 0
+    assert _hook_exit(f"cd {wt.as_posix()}; cd {repo.as_posix()}; git push", wt) == 2

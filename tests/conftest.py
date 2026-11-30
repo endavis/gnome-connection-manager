@@ -7,10 +7,14 @@ import os
 import sys
 import types
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
 from tests import xdisplay
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 # The tests taken from pyproject-template import their helper as `agent_roster`. That works
 # there because the template's tests/ is not a package, so pytest puts the folder itself on
@@ -347,3 +351,32 @@ def app_module(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     # until the functions were read against production.
 
     return module
+
+
+@pytest.fixture(autouse=True)
+def _isolated_git_config(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+    """Make every git subprocess ignore the developer's global and system config.
+
+    A developer's ``tag.gpgsign`` / ``commit.gpgsign`` / hooks would otherwise
+    make tests that run real ``git commit`` or ``git tag`` in ``tmp_path``
+    repositories depend on the machine (pyproject-template#1292).
+
+    It sets and restores only its own two variables, without ``monkeypatch``: as the
+    first autouse fixture to ask for ``monkeypatch``, this one would hold it until
+    after a module's own fixtures had put the environment back, and its undo would
+    then delete a variable a test had set with it. Measured, that broke
+    ``tests/test_main.py``'s check that its tests leave the environment as found.
+    """
+    config = tmp_path_factory.mktemp("git-config") / "gitconfig"
+    config.write_text("", encoding="utf-8")
+    values = {"GIT_CONFIG_GLOBAL": str(config), "GIT_CONFIG_NOSYSTEM": "1"}
+    saved = {name: os.environ.get(name) for name in values}
+    os.environ.update(values)
+    try:
+        yield
+    finally:
+        for name, value in saved.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value

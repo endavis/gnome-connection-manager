@@ -58,7 +58,9 @@ uv run doit worktree --branch=<type>/<n>-<short-description>
 ### Step 3: Run one background agent per issue
 
 Start one `general-purpose` subagent per issue with `run_in_background: true`, at most `--max=N` at a
-time (default 2). `doit test` already runs `pytest -n auto`, so one `doit check` uses every core.
+time (default 2). Overlapping `doit check` runs would each start a pytest-xdist worker per core
+(#1343), so compute the per-agent budget once: `k = max(1, cpus // max)`, with `cpus` from
+`uv run python -c "from tools.doit.testing import usable_cpu_count; print(usable_cpu_count())"`.
 Issues past the cap wait in a queue; start the next when an agent returns. `--max` counts only these
 phase 1 agents. You, the orchestrator, do no phase 1 coding.
 
@@ -70,7 +72,8 @@ Prompt each agent with this, filling in the issue number and absolute `$WORKTREE
 > absolute paths, start every shell command with `cd "<WORKTREE>" &&`, run everything through
 > `uv run` and never pass the active-environment flag, never use a bare `git stash`, and inspect the
 > main checkout only with `git -C`. Run Step 3's Planner or Plan-review brief and the Coder brief as nested
-> subagents (`implement-planner`, `implement-worker`); Step 4's inline exception does not apply, so always run the Coder brief in `implement-worker`. Run Steps 2 to 5, then Step 6's commit and
+> subagents (`implement-planner`, `implement-worker`); prefix every `doit check` and `doit test` you run with
+> `PYTEST_XDIST_AUTO_NUM_WORKERS=<k>`, so overlapping agents share the CPUs; Step 4's inline exception does not apply, so always run the Coder brief in `implement-worker`. Run Steps 2 to 5, then Step 6's commit and
 > `git push -u origin <branch>` only. Do not run `doit pr` or Step 7: this run opens no PR and runs no
 > CI loop. Finish with the Step 8 report, giving the branch name and pushed HEAD SHA in place of the PR
 > URL and CI state. You cannot ask the user. When an ask-first trigger fires, stop and make your final
