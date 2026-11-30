@@ -155,6 +155,12 @@ Traps to check for explicitly:
   their scope from `tests/agent_roster.py` — adopt that helper alongside them.
 - **Placeholders.** Any `__PACKAGE_NAME__` in copied content must become this project's package
   name.
+- **Dependency versions: minor in the sync, major through Dependabot.** `uv.lock` is in the drift
+  check's skip list, so it never appears in the report; versions change through the `pyproject.toml`
+  dependency specs you adopt and the `uv lock` that follows. Minor and patch bumps can land in the
+  sync. Keep a major bump out of the adopt set, even when the template has already taken it, and let
+  Dependabot raise it as its own PR so it is tested on its own. List each held-back major bump under
+  **Skip** in the Step 6 plan, with the reason.
 - **Intentional divergence stays.** If an ADR documents a deliberate difference from the template,
   respect it. If you find yourself re-applying the same upstream change every sync, propose adding
   it to `.config/pyproject_template/sync-exclude.toml` instead.
@@ -220,6 +226,16 @@ writing it.
 Apply the adopt set, in the Step 5 order. Apply what the plan says and nothing else — a change you
 discover mid-apply and think is a good idea goes back to Step 6 as an amendment, not into the diff.
 After each group, note what you changed and why; you will need it for the commit message.
+
+If `pyproject.toml` dependency specs changed, regenerate the lock and read what moved:
+
+```bash
+uv lock
+git diff uv.lock
+```
+
+If any package moved a major version, stop: take that bump back out of `pyproject.toml`, re-run
+`uv lock`, and record it under **Skip** in the plan before going on to Step 8.
 
 If `.pre-commit-config.yaml` changed, re-run the installer and verify:
 

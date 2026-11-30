@@ -45,6 +45,7 @@ Addresses #(issue)
 - [ ] I have updated the documentation accordingly
 - [ ] I have updated the CHANGELOG.md
 - [ ] My changes generate no new warnings
+- [ ] My commits are signed (see "Signed Commits" in CONTRIBUTING.md)
 
 ## Screenshots (if applicable)
 

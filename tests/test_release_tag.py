@@ -25,16 +25,18 @@ FAKE_GIT = """\
 #!/bin/sh
 case "$*" in
     "branch --show-current") echo main ;;
-    "pull" | "tag -l v9.9.9" | "tag v9.9.9" | "push origin v9.9.9") ;;
+    "pull" | "tag -l v9.9.9" | "cat-file -e 1234abcd^{commit}" | "tag v9.9.9 1234abcd" | "push origin v9.9.9") ;;
+    "rev-parse HEAD") echo 1234abcd ;;
     *) echo "unexpected: git $*" >&2; exit 1 ;;
 esac
 """
 
-# A merged release PR, as `gh pr list --json` gives it.
+# A merged release PR, as `gh pr list --json` gives it, with the merge commit the task
+# tags (pyproject-template#1192).
 FAKE_GH = """\
 #!/bin/sh
 [ "$1 $2" = "pr list" ] || { echo "unexpected: gh $*" >&2; exit 1; }
-echo '[{"title": "release: v9.9.9", "mergedAt": "2026-10-20T00:00:00Z", "headRefName": "release/v9.9.9"}]'
+echo '[{"title": "release: v9.9.9", "mergedAt": "2026-10-20T00:00:00Z", "headRefName": "release/v9.9.9", "mergeCommit": {"oid": "1234abcd"}}]'
 """
 
 

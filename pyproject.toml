@@ -136,14 +136,16 @@ ignore = [
 "tools/doit/*" = ["E741", "F401", "PTH"]
 "tools/pyproject_template/*" = ["E741", "F401", "PTH"]
 # The agent hooks, vendored as tools/doit/ is. Upstream's config does not select TC
-# (flake8-type-checking) either, which template-update-check.py does not pass (#420).
-"tools/hooks/ai/*" = ["TC"]
+# (flake8-type-checking) either, which template-update-check.py does not pass (#420),
+# nor PTH, which block-dangerous-commands.py does not pass since #580.
+"tools/hooks/ai/*" = ["TC", "PTH"]
 # Tests vendored from the template alongside the hooks and workflows they cover (#127).
 # Same reasoning as the tools/ entries above: they are replaced wholesale on a sync, and
 # upstream lints them under a config that selects neither TC (flake8-type-checking) nor
 # PTH, which test_hook_template_update_check.py does not pass (#420).
 "tests/test_hook_*.py" = ["TC", "PTH"]
 "tests/test_doc_scan.py" = ["TC"]
+"tests/test_junit_summary.py" = ["TC"]
 "tests/test_ci_workflow.py" = ["TC"]
 "tests/test_codeql_workflow.py" = ["TC"]
 "tests/test_workflow_action_pinning.py" = ["TC"]
@@ -214,24 +216,32 @@ disable_error_code = [
 ]
 
 [[tool.mypy.overrides]]
-# Taken from the template, which imports tests/doc_scan.py as `doc_scan`. tests/ is a
-# package here and not there, so mypy cannot find that module, types what comes from it
-# as Any, and reports each function returning it, 3 errors, measured (#385).
-module = ["tests.test_markdown_links", "tests.test_instruction_pointers"]
+# Taken from the template, which imports tests/doc_scan.py as `doc_scan` and
+# tests/hook_loader.py as `hook_loader`. tests/ is a package here and not there, so mypy
+# cannot find those modules, types what comes from them as Any, and reports each function
+# returning it: 3 errors, measured (#385), and 1 more for hook_loader (#580), reported
+# upstream as endavis/pyproject-template#1351: drop that module once a sync brings a fix.
+module = [
+    "tests.test_markdown_links",
+    "tests.test_instruction_pointers",
+    "tests.test_hook_dangerous_command_matrix",
+]
 disable_error_code = ["no-any-return"]
 
 # Bandit - security linter
 [tool.bandit]
+# Anchored `<name>/*`: bandit also substring-matches entries, so a bare `docs` skipped
+# tools/doit/docs.py (pyproject-template#1249).
 exclude_dirs = [
-    "tests",
-    "tmp",
-    ".venv",
-    "docs",
-    ".git",
-    ".github",
-    ".pytest_cache",
-    ".mypy_cache",
-    ".ruff_cache",
+    "tests/*",
+    "tmp/*",
+    ".venv/*",
+    "docs/*",
+    ".git/*",
+    ".github/*",
+    ".pytest_cache/*",
+    ".mypy_cache/*",
+    ".ruff_cache/*",
 ]
 # B603/B607 are what GCM is for: it spawns ssh, telnet and the user's shell, by design
 # and with an argv list rather than a shell string. B101 is asserts in our own tooling.

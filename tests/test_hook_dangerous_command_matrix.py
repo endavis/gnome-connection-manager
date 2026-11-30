@@ -19,7 +19,6 @@ CLIs actually invoke.
 
 from __future__ import annotations
 
-import importlib.util
 import io
 import json
 import re
@@ -31,11 +30,19 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from hook_loader import (
+    DANGEROUS_HOOK_PATH,
+    load_hook,
+    rebound_globals,
+    reset_rebound,
+    snapshot_rebound,
+)
+
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-HOOK_PATH = REPO_ROOT / "tools" / "hooks" / "ai" / "block-dangerous-commands.py"
+HOOK_PATH = DANGEROUS_HOOK_PATH
 
 # Branch the hook sees. The migrated cases were authored against a feature
 # branch; see the module docstring.
@@ -93,7 +100,7 @@ BASH_CASES = [
         "heredoc with --admin",
     ),
     (
-        "doit pr --body=\"$(cat <<'EOF'\n## Blocked Patterns\n- `--admin` (bypasses branch protection)\n- `rm -rf ~` (destructive)\nEOF\n)\"",  # noqa: E501 - migrated test data, kept verbatim
+        "doit pr --body=\"$(cat <<'EOF'\n## Blocked Patterns\n- `--admin` (bypasses branch protection)\n- `rm -rf ~` (destructive)\nEOF\n)\"",  # noqa: E501  # migrated test data, kept verbatim
         "ALLOW",
         "heredoc with markdown",
     ),
@@ -318,7 +325,7 @@ BASH_CASES = [
         "doit pr",
     ),
     (
-        "doit issue --type=bug",
+        "doit issue --type=fix",
         "ALLOW",
         "doit issue",
     ),
@@ -1064,22 +1071,25 @@ AGY_EDIT_FILE_CASES: list[tuple[str, dict[str, object], str, str]] = [
 
 
 def _load_hook() -> types.ModuleType:
-    """Load the hook script as a fresh module instance.
+    """Load the hook script as a fresh module instance."""
+    return load_hook(HOOK_PATH, "block_dangerous_commands")
 
-    The filename contains hyphens, so it is not importable by name.
-    """
-    spec = importlib.util.spec_from_file_location("block_dangerous_commands", HOOK_PATH)
-    if spec is None or spec.loader is None:  # pragma: no cover - defensive
-        raise RuntimeError(f"could not load hook from {HOOK_PATH}")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+
+@pytest.fixture(scope="module")
+def _hook_module() -> tuple[types.ModuleType, dict[str, object]]:
+    """Load the hook once for this file, with a snapshot of the globals it rebinds."""
+    module = _load_hook()
+    return module, snapshot_rebound(module, rebound_globals(HOOK_PATH))
 
 
 @pytest.fixture
-def hook() -> Iterator[types.ModuleType]:
-    """Load a fresh copy of the hook module for each test."""
-    module = _load_hook()
+def hook(
+    _hook_module: tuple[types.ModuleType, dict[str, object]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> Iterator[types.ModuleType]:
+    """Hand the shared hook module to each test, with rebound globals reset."""
+    module, snapshot = _hook_module
+    reset_rebound(module, snapshot, monkeypatch)
     sys.modules["block_dangerous_commands"] = module
     try:
         yield module

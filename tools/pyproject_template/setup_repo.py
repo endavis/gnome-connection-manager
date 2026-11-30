@@ -22,7 +22,7 @@ License: MIT
 
 import os
 import shutil
-import subprocess  # nosec B404
+import subprocess  # nosec B404  # subprocess is required to run git and gh
 import sys
 from pathlib import Path
 from typing import Any
@@ -35,13 +35,13 @@ if str(_script_dir) not in sys.path:
 # isort: off
 # Import cleanup helpers (used after development environment setup to
 # remove the template management suite from the spawned consumer project).
-from cleanup import (  # noqa: E402
+from cleanup import (  # noqa: E402  # sys.path is set up above
     CleanupMode,
     cleanup_template_files,
 )
 
 # Import repo settings functions (aliased to avoid shadowing class methods)
-from repo_settings import (  # noqa: E402
+from repo_settings import (  # noqa: E402  # sys.path is set up above
     configure_branch_protection as _configure_branch_protection,
     configure_repository_settings as _configure_repository_settings,
     enable_github_pages as _enable_github_pages,
@@ -49,7 +49,7 @@ from repo_settings import (  # noqa: E402
 )
 
 # Import shared utilities
-from utils import (  # noqa: E402
+from utils import (  # noqa: E402  # sys.path is set up above
     FILES_TO_UPDATE,
     TEMPLATE_REPO,
     Colors,
@@ -60,6 +60,7 @@ from utils import (  # noqa: E402
     prompt,
     prompt_confirm,
     remove_template_owned_tests,
+    reset_changelog,
     update_file,
     update_test_files,
 )
@@ -324,6 +325,9 @@ class RepositorySetup:
             # Define replacements
             owner = self.config["repo_owner"]
             pkg = self.config["package_name"]
+            # Repository identity comes from the repo name, never the package
+            # name: the two differ for names such as my-tool / mytool (#1268).
+            repo = self.config["repo_name"]
             replacements = {
                 # Marker tokens (unambiguous, used in prose files). These take
                 # priority because ``update_file()`` treats them as blind
@@ -335,17 +339,19 @@ class RepositorySetup:
                 "__AUTHOR_NAME__": self.config["author_name"],
                 "__AUTHOR_EMAIL__": self.config["author_email"],
                 "__DESCRIPTION__": self.config["description"],
-                "__REPO_URL__": f"https://github.com/{owner}/{pkg}",
-                "__REPO_SLUG__": f"{owner}/{pkg}",
+                "__REPO_NAME__": repo,
+                "__REPO_URL__": f"https://github.com/{owner}/{repo}",
+                "__REPO_SLUG__": f"{owner}/{repo}",
                 # URLs — kept for runtime-critical files (pyproject.toml,
                 # workflows, LICENSE, mkdocs.yml, dodo.py, .envrc,
                 # .pre-commit-config.yaml) that retain literal placeholders,
                 # and for downstream consumer projects that have not yet
                 # migrated to marker tokens.
-                "https://github.com/username/package_name": (f"https://github.com/{owner}/{pkg}"),
-                f"https://github.com/username/{pkg}": (f"https://github.com/{owner}/{pkg}"),
-                "gh username/package_name": f"gh {owner}/{pkg}",
-                "username/package_name": f"{owner}/{pkg}",
+                "https://github.com/username/package_name": (f"https://github.com/{owner}/{repo}"),
+                f"https://github.com/username/{pkg}": (f"https://github.com/{owner}/{repo}"),
+                "https://username.github.io/package_name": f"https://{owner}.github.io/{repo}",
+                "gh username/package_name": f"gh {owner}/{repo}",
+                "username/package_name": f"{owner}/{repo}",
                 "username": owner,
                 # Package names (literal forms; Python files receive
                 # word-boundary protection from ``update_file()``).
@@ -370,6 +376,9 @@ class RepositorySetup:
                 "security@example.com": self.config["author_email"],
                 "[INSERT CONTACT EMAIL]": self.config["author_email"],
             }
+
+            # Start the project's own release history (#1315).
+            reset_changelog(Path.cwd())
 
             # Update main configuration files (using shared constant from utils.py)
             for file_path in FILES_TO_UPDATE:
@@ -789,10 +798,10 @@ To reinstall the template-sync suite later, run:
         )
         print(f"      gh secret set TEST_PYPI_TOKEN --repo {self.config['repo_full']}")
         print()
+        print(f"  {Colors.YELLOW}[ ]{Colors.NC} Enable Codecov uploads (optional, uses OIDC):")
         print(
-            f"  {Colors.YELLOW}[ ]{Colors.NC} Add Codecov token to repository secrets (optional):"
+            f"      gh variable set CODECOV_ENABLED --body true --repo {self.config['repo_full']}"
         )
-        print(f"      gh secret set CODECOV_TOKEN --repo {self.config['repo_full']}")
         print()
         print(f"  {Colors.YELLOW}[ ]{Colors.NC} Review and adjust repository settings:")
         print(f"      https://github.com/{self.config['repo_full']}/settings")

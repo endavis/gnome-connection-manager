@@ -180,7 +180,7 @@ uv run doit release_tag
 2. ✅ Pulls latest changes
 3. ✅ Finds the most recently merged `release: vX.Y.Z` PR
 4. ✅ Extracts the version from the PR title (falls back to the branch name)
-5. ✅ Creates the git tag `vX.Y.Z` on `main`
+5. ✅ Creates the git tag `vX.Y.Z` on the release PR's merge commit, saying so when `main` has moved past it
 6. ✅ Pushes the tag, which triggers the publish workflow
 
 ### Pre-releases (TestPyPI)
@@ -263,8 +263,8 @@ new version in either case. Any later abort discards what the release changed be
 `main`, so a version-file bump is never carried back onto it.
 
 **Linking a release issue.** A release PR is exempt from the Validate Issue Link check by its
-`release/v*` branch, since a static-version release is no longer docs-only. A project that files
-an issue for each release can link it with `doit release --issue=<N>`, which writes
+`release/v*` branch. A project that files an issue for each release can link it with
+`doit release --issue=<N>`, which writes
 `Addresses #<N>` into the PR body; `doit pr_merge` then records it in the merge commit.
 
 ### Example Release Cycle

@@ -11,7 +11,6 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-from doit.action import CmdAction
 from doit.tools import title_with_actions
 from rich.console import Console
 
@@ -26,17 +25,36 @@ def task_build() -> dict[str, Any]:
     }
 
 
+def _publish_env() -> dict[str, str]:
+    """Return the parent environment plus ``UV_PUBLISH_TOKEN`` taken from ``PYPI_TOKEN``.
+
+    Raises ``RuntimeError`` when ``PYPI_TOKEN`` is unset or empty. Read when the
+    action runs, so ``doit list`` works without the token.
+    """
+    token = os.environ.get("PYPI_TOKEN")
+    if not token:
+        raise RuntimeError("PYPI_TOKEN environment variable must be set.")
+    return {**os.environ, "UV_PUBLISH_TOKEN": token}
+
+
+def _run_uv_publish() -> bool:
+    """Run ``uv publish`` with the token in the environment, never on the command line.
+
+    A command-line token would show in doit's printed title and the process
+    list, and needs shell quoting that differs between POSIX and cmd.exe.
+    """
+    result = subprocess.run(
+        ["uv", "publish"],
+        env=_publish_env(),
+        check=False,
+    )
+    return result.returncode == 0
+
+
 def task_publish() -> dict[str, Any]:
     """Build and publish package to PyPI."""
-
-    def publish_cmd() -> str:
-        token = os.environ.get("PYPI_TOKEN")
-        if not token:
-            raise RuntimeError("PYPI_TOKEN environment variable must be set.")
-        return "uv publish --token '{token}'"
-
     return {
-        "actions": ["uv build", CmdAction(publish_cmd)],
+        "actions": ["uv build", _run_uv_publish],
         "title": title_with_actions,
     }
 
@@ -128,7 +146,7 @@ def _git(args: list[str], cwd: Path | None = None) -> str:
 
     Raises ``ValueError`` naming the command and its output on a non-zero exit.
     """
-    result = subprocess.run(  # nosec B603 B607  # fixed argv, no shell
+    result = subprocess.run(
         ["git", *args],
         capture_output=True,
         text=True,
@@ -202,7 +220,7 @@ def _check_wheel(dist: str) -> list[str]:
                 _snapshot_source_tree(source_dir)
             except ValueError as exc:
                 return [f"could not snapshot the source tree to build from: {exc}"]
-            build_result = subprocess.run(  # nosec B603 B607  # fixed argv, no shell
+            build_result = subprocess.run(
                 ["uv", "build", "--wheel", "--out-dir", str(dist_dir)],
                 capture_output=True,
                 text=True,
@@ -224,7 +242,7 @@ def _check_wheel(dist: str) -> list[str]:
             )
 
         venv_dir = tmp_dir / "venv"
-        venv_result = subprocess.run(  # nosec B603 B607  # fixed argv, no shell
+        venv_result = subprocess.run(
             ["uv", "venv", str(venv_dir)],
             capture_output=True,
             text=True,
@@ -235,7 +253,7 @@ def _check_wheel(dist: str) -> list[str]:
             return failures
 
         python_path = _venv_python(venv_dir)
-        install_result = subprocess.run(  # nosec B603 B607  # fixed argv, no shell
+        install_result = subprocess.run(
             ["uv", "pip", "install", "--python", str(python_path), str(wheel_path)],
             capture_output=True,
             text=True,
@@ -248,7 +266,7 @@ def _check_wheel(dist: str) -> list[str]:
             )
             return failures
 
-        import_result = subprocess.run(  # nosec B603 B607  # fixed argv, no shell
+        import_result = subprocess.run(
             [
                 str(python_path),
                 "-c",
@@ -288,7 +306,7 @@ def _check_wheel(dist: str) -> list[str]:
             if not script_path.exists():
                 failures.append(f"console script {script!r} was not installed at {script_path}")
                 continue
-            help_result = subprocess.run(  # nosec B603 B607  # fixed argv, no shell
+            help_result = subprocess.run(
                 [str(script_path), "--help"],
                 capture_output=True,
                 text=True,

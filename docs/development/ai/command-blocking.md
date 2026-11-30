@@ -40,6 +40,7 @@ The hook uses Python's `shlex` module to properly parse shell quoting:
 4. **Check** for force push to protected branches (main/master) — including refspec forms (`HEAD:main`, `+main`) and commands preceded by git global options (`-C`, `-c`, `--git-dir`, …)
 5. **Check** for deletion of protected branches — also handles git global options
 6. **Check** for merge commits on protected branches (linear history)
+   - A bare `git push` and a `git merge` without `--ff-only` are judged on the branch checked out *where the command runs*: the payload's `cwd` (else the hook process's directory), with a leading `cd <path>` (joined by `&&` or `;`) and every git `-C <path>` applied in order (#1280). When that directory cannot be resolved — a `$`, backtick, glob or `~` in the path, `cd` with no path or `cd ..`, `pushd`/`popd`, a wrapper such as `env -C`, a `cd` inside a group or after `||`, `builtin cd` or `command cd`, a relative `cd` while `CDPATH` is set, `--git-dir`, `--work-tree`, `--namespace` or a `GIT_*` variable, or a directory that does not exist — the hook fails closed and blocks, since the branch is unknown. `git merge --ff-only` and a push that names its branch are not affected.
 7. **Recurse** into shell-wrapper payloads (`bash -c "..."`, `sh -c "..."`, `eval "..."`) — up to depth 3, so all checks above apply inside wrappers
 8. **Block** or **Allow** — Claude/Codex block via exit code 2; Copilot and Antigravity block via a stdout decision JSON (exit code 0)
 
@@ -139,13 +140,22 @@ argument. Four shapes, and they do not behave alike:
 
 The third row is why **commit messages go in a file**: a message describing `--admin` or
 `gh issue create` is refused as though it invoked one. That block names its alternative rather than
-giving the generic reason:
+giving the generic reason. The matched reason is kept and the hint is appended to it, so the
+agent still sees which pattern fired:
 
 ```
-Reason: A commit message passed by heredoc is scanned as command arguments, so a
-message naming a blocked pattern is refused. Write the message to
-tmp/agents/<agent-type>/ and pass it with `git commit -F <file>`.
+Reason: Releases must be run manually by the user, not by AI agents. A commit message
+passed by heredoc is scanned as command arguments, so a message naming a blocked
+pattern is refused. Write the message to tmp/agents/<agent-type>/ and pass it with
+`git commit -F <file>`.
 ```
+
+Any other data heredoc whose body alone trips a block (`cat > f.md <<EOF`) gets the same append
+with a general hint: the body is scanned as arguments, so write the file with the file-edit tool
+and pass it by path. That includes the #1234 shape below. The hint is detection only and runs after
+the verdict, so what is blocked does not change. It is withheld, leaving the plain reason, when
+something other than a data body is the cause: a body a shell executes (`bash <<EOF`), a command
+substitution in a body that really runs, or a blocked command outside the heredoc.
 
 See [Commit Guidelines — Passing the Message](../../../.github/CONTRIBUTING.md#commit-guidelines)
 for the convention, and
@@ -153,6 +163,24 @@ for the convention, and
 for why the scanner is not taught to recognise prose instead — the short version is that skipping
 bodies for a list of trusted receivers turns a mistake in that list into a bypass, and the flat
 scan is what covers interpreters nobody has listed.
+
+The same flat scan feeds the env-persistence check, so a data heredoc can also be refused as a
+write to a protected file. A body with an `mv` or `cp` line followed, on a later line, by a backtick
+span holding a `|` (a PR body with a migration step and a markdown table cell, say) is read as that
+`mv`/`cp` writing to the backtick word, and a backtick makes the target a wildcard that matches every
+protected file. Quoting the delimiter (`<<'EOF'`) does not help: the scan sees the body either way.
+This is an accepted false positive under
+[ADR-9019](../../decisions/9019-the-dangerous-command-hook-is-a-guardrail-not-a-security-boundary.md),
+rules 1 and 3, and was closed as such (#1234).
+Write the file with the agent's file-edit tool, or pass `--body-file=<path>`, instead of a heredoc:
+
+```bash
+# BLOCKED - the body is data, but the flat scan reads `mv` writing to "`a"
+cat > tmp/agents/claude/pr-body.md <<'EOF'
+mv data/a data/b
+`a | b`
+EOF
+```
 
 Finding the marker itself has to be quote-aware too: `echo "<<EOF"` is not a heredoc, it is an
 ordinary argument that happens to contain the characters `<<EOF`. `_heredoc_marker_match` walks
@@ -742,6 +770,8 @@ The hook sees the text of a write target, not what the shell expands it to, so i
 `git checkout <rev> [--] <path>` and `git restore [--source=<rev>] <path>` count as writes to `<path>`, which stops `.envrc.local.example` from being swapped for another version ahead of the allowed `cp`. With an explicit source, a broad pathspec covers the example too and is blocked: anything that normalizes to `.` or above it (`.`, `./.`, `src/..`, `../repo`), an absolute or `~` path, `:/` and any other `:` pathspec magic, and `--pathspec-from-file` (`git checkout HEAD~1 -- .`, `git restore --source=HEAD~1 :/`). Under `git -C` or `--work-tree` every pathspec counts as broad, since the root has moved. Abbreviated long options (`--sour=`, `--pathspec-from=`) are read as the full name. `git checkout main -- src/` stays allowed, since a subdirectory cannot hold a root file. Without a source the content comes from the index, so `git checkout -- .`, `git restore .` and `git restore --staged .` stay allowed.
 
 `patch`, `git apply` and `git am` count as writes too (#1105). `patch` writes its file operand, its `-o`/`--output` value (also under `--dry-run`) and its `-r` value; when `-o` is given those are the only targets. With an operand, the operand takes every hunk and the patch file is not read. Otherwise the hook reads the patch file (the `-i` value, the second operand, a `<` redirect, or for `git apply`/`git am` the file operands) and takes the paths in its headers as write targets, matching every candidate against the protected names, including with `--directory` or `-d` prefixes and under a moved work tree (`git -C`, `--work-tree`, `GIT_WORK_TREE=`: every `-C` is applied first, a relative work tree is resolved against the final directory, and `.` segments are folded). The work tree fails closed: it is an unknown write, and blocked, unless it is simple. That covers a `..` segment in a `-C`, `--work-tree`, `GIT_WORK_TREE` or `--directory` value (never folded), a value the hook cannot spell out, any `GIT_*` word before `git` other than a literal `GIT_WORK_TREE=<dir>` (`GIT_DIR`, `GIT_COMMON_DIR`, `GIT_CONFIG*`, `GIT_CEILING_DIRECTORIES`, …), any `-c`, `--config-env` or `--git-dir` option (unless a literal `--work-tree`/`GIT_WORK_TREE` names the tree), and a directory moved before `git` (`cd`, `pushd`, `env -C`, or any option given to a prefix wrapper such as `sudo -D`, `nsenter -w`, `unshare --wd`, `env -i`, and `chroot`) unless the final work tree root is absolute. A bare wrapper (`sudo git apply`, `env VAR=1 git apply`) does not count as a move. The file is read only when the command is the top-level, first command of a single line, at a literal path the command has not moved with `cd`, `git -C` or `env -C`, and it is a regular file under 4 MiB that names at least one path. Anything else is a write to an unknown target and is blocked, like `>> $f`: patches from stdin (a pipe, `xargs`, `-`, a heredoc), unreadable, empty or encoded (`base64`, `quoted-printable`) files, `git apply --unsafe-paths`, `git am --continue`/`--skip`/`--retry`, and the backup naming options `patch -B`/`-Y`/`-z`. A patch that is written earlier in the same command (`printf … > p.patch && git apply p.patch`) or inside `bash -c` is therefore blocked. Forms that write nothing stay allowed with no file needed: `git apply --check`/`--stat`/`--numstat`/`--summary` without `--apply`, `git am --abort`/`--quit`/`--show-current-patch`, and `patch --dry-run` without `-o`. The practical route is to write the patch with the file-edit tool beforehand and apply it in its own command. The file can change between the hook reading it and the command running, so this is a guardrail, not a boundary. A bare `patch` word with nothing after it reads as a patch from stdin, so `uv version --bump patch` is blocked too; that is an accepted over-match.
+
+A block caused only by an unknown write target (a runtime variable, a command substitution, or a patch file that is unreadable or not yet created) gets its own reason, "cannot determine which file this command writes", with the advice to use literal paths or create the patch file in an earlier command (#1240). The block decision is the same; a confirmed write to a protected file keeps the "writes to shell or project config files" message.
 
 Other git commands can rewrite the example as well (`stash pop`, `apply`, `am`, `cherry-pick`, `merge`, `checkout-index`, `read-tree -u`, `-c alias.*`). The hook does not list them, because most are everyday commands. It gates the sink instead: the allowed `cp .envrc.local.example .envrc.local` is blocked when the example's bytes differ from the raw HEAD blob (`git cat-file blob HEAD:./.envrc.local.example`), with CRLF read as LF on both sides (#1061). It compares bytes rather than asking `git diff`, which an index flag (`--skip-worktree`, `--assume-unchanged`) can silence, and it applies no git filters, which a worktree `.gitattributes` can choose. So `git stash pop` itself passes and the later `cp` is blocked. Inside a repo, an example that HEAD does not hold (untracked, or no commit yet) also blocks the copy. The gate fails open when git is missing, times out or the directory is not a repo, as the hook is a guardrail (ADR-9019). If you edited the example on purpose, commit or restore it, or run the copy yourself. The `echo ... >> .envrc.local` setup line is not gated. HEAD is the reference point, so committing a modified example first defeats the gate; that leaves a commit in history for a human to see, which is the line ADR-9019 draws.
 
