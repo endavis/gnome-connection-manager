@@ -25,7 +25,11 @@ This guide sets that up on a new Ubuntu:
 It was measured on Windows 11 (build 26200) with WSL 2.7.13.0, WSLg 1.0.73.2 and Ubuntu
 24.04.4 LTS. A step that would have changed that machine was run with a scratch home, a
 settings store of its own or a Windows temp folder instead, and a step that was not run at
-all says so.
+all says so. The same machine later moved to WSL 3.0.5.0, with WSLg 1.0.79 and kernel
+6.18.58.1. Two things were measured again there, and still held: the
+[scale probe](#setting-the-scale-on-a-high-dpi-screen) printed every monitor at scale 1, and
+`wslg.exe` and `msrdc.exe` are still in `C:\Program Files\WSL`. Every other step was last
+measured on WSL 2.7.13.0, and the Windows build was not read again.
 `wsl --list --online` also offers Ubuntu 26.04. The steps should be the same there, with
 the one difference [From a clone](#from-a-clone) describes for a clone, but GCM has not
 been tried on it.
@@ -42,6 +46,14 @@ WSLg version: 1.0.73.2
 
 If Ubuntu is not installed yet, `wsl --install -d Ubuntu-24.04` installs it, by the name
 `wsl --list --online` gives it. This guide started from one already installed.
+
+**Which Ubuntu.** The install line accepts an Ubuntu whose `python3` is at least the
+version the GCM it installs needs, and refuses any other before apt installs anything, with
+`GCM <version> needs Python <floor> or newer, and /usr/bin/python3 is Python <x.y>`. GCM
+2.3.0 needs Python 3.12. Ubuntu 24.04's `python3` is 3.12.3, so 24.04 is accepted, and so is
+a newer release. Ubuntu 22.04's is 3.10, so 22.04 is refused; that figure is from PR #565,
+not measured here. GCM's tests pass on Ubuntu 26.04, but in a container, as
+[Developing without a screen](HEADLESS-DEVELOPMENT.md) describes, not under WSL.
 
 The steps for [Nautilus](#opening-a-hosts-files-in-nautilus) need Ubuntu to run systemd,
 which Microsoft's documentation says an Ubuntu from `wsl --install` does.
@@ -430,6 +442,24 @@ Start only one GCM at a time, as [A shortcut](#a-shortcut) says.
 Preferences sets the consoles' font, and `Ctrl+scroll` zooms a single console, as
 [Font zoom](TERMINAL-USAGE.md#font-zoom) describes. Neither changes GCM's menus or dialogs.
 
+### Emoji in a console
+
+The fonts WSL's Ubuntu 24.04 installs, `fonts-dejavu-core`, `fonts-dejavu-mono` and
+`fonts-ubuntu`, have no emoji, so a program that prints one shows a box in its place. An
+agent CLI's status line is the usual one: Claude Code's, as this repository sets it up,
+shows 📁, 🐍, 🔀 and 💬. Install a colour emoji font:
+
+```bash
+sudo apt install fonts-noto-color-emoji
+```
+
+With only those three fonts beside it, it is the one font that has all four characters,
+measured with `fc-list ":charset=<code point>" family`. Pango falls back to it from the
+console's font, so Preferences needs no change: with it installed, Pango found a glyph for
+each of the four in Monospace 12, DejaVu Sans Mono 12 and FiraCode Nerd Font Mono 12.
+Restart GCM after installing it; whether a GCM already running picks it up was not
+measured.
+
 ## The window's buttons and font
 
 On Wayland, GTK takes the title bar's buttons and the interface font from GNOME's settings.
@@ -446,6 +476,9 @@ In WSL those keep GNOME's defaults until you change them.
 
 - **The font.** GNOME's default interface font is Cantarell 11, which may not be installed.
   Here it was not, and `fc-match Cantarell` named Noto Sans, the font that stands in for it.
+  That Noto Sans came from `fonts-noto-core`, which this machine had been given by hand, not
+  from the fonts WSL's Ubuntu installs; on a new Ubuntu another font stands in, and which
+  one was not measured.
   `sudo apt install fonts-cantarell` installs it. That was measured without installing
   anything: with the package's fonts unpacked into a scratch home, `fc-match Cantarell`
   named Cantarell. To choose another font, use
@@ -481,8 +514,10 @@ read with `wsl --system -- grep -a -o -F "WARN:COPY"`, holds `WARN:COPY` and no 
 PowerShell, and start GCM again. Started from a terminal, GCM says so on its console
 when the log shows that failure.
 
-**A grey rectangle is left on the Windows desktop after a tab is dragged.** It is a window
-WSLg keeps for a drag's icon (#401). From a GCM checkout in WSL, `doit wslg_windows` lists the
+**A grey rectangle is left on the Windows desktop after a tab is dragged.** It was a window
+WSLg kept for a drag's icon (#401), and GCM 2.3.0 fixed it, by beginning a tab's drag only
+once under Wayland (PR #504). A GCM older than 2.3.0 still leaves it: update GCM. Should a
+window be left behind all the same, from a GCM checkout in WSL, `doit wslg_windows` lists the
 windows of WSLg's `msrdc.exe` with their size and whether each is visible. It matches
 `C:\Program Files\WSL\msrdc.exe` by its whole path, so a Remote Desktop client's window is
 never listed; an `msrdc.exe` installed elsewhere is not matched either, but its path is shown
@@ -552,6 +587,9 @@ export UV_PYTHON=/usr/bin/python3
 uv venv --system-site-packages
 uv sync
 ```
+
+**A console shows boxes where a status line has emoji.** No installed font has them.
+Install `fonts-noto-color-emoji`, as [Emoji in a console](#emoji-in-a-console) describes.
 
 **A key does nothing in GCM.** Check whether a Windows shortcut has it: Windows takes a
 shortcut's key before any program sees it.

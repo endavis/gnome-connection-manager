@@ -1200,6 +1200,10 @@ What this means in practice:
 All four enable bracketed paste, so multi-line pastes arrive framed rather than being
 executed line by line.
 
+A status line with emoji, such as Claude Code's, shows boxes where no installed font has
+them. On WSL's Ubuntu none does until you install one, as
+[Emoji in a console](WSL-SETUP.md#emoji-in-a-console) describes.
+
 When a turn ends, only `codex` rings the bell. All four stop drawing as soon as they are
 done, though, and that is what **Mark tab when output stops for N seconds** watches for. An
 agent working in a tab you are not looking at marks the tab when it finishes (see
