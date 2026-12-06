@@ -2557,6 +2557,9 @@ print("OK")
 
 def run_scenario(scenario, tmp_path, display=None, **extra):
     """Run a scenario as GCM runs, and fail on what it raised or GLib complained of."""
+    # A scenario runs GTK, but mutmut's process has neither the real gi nor a display, so
+    # there a scenario exited 1 and printed nothing (#585). It skips there instead.
+    pytest.importorskip("gi", reason="PyGObject not available")
     environment = dict(os.environ)
     for name in ("XDG_CONFIG_HOME", "GDK_SCALE", "GDK_DPI_SCALE"):
         environment.pop(name, None)

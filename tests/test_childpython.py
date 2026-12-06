@@ -119,12 +119,18 @@ def test_the_folder_is_the_one_the_package_was_imported_from_and_not_its_target(
     program = (
         "import sys\n"
         "sys.path.insert(0, sys.argv[1])\n"
+        "sys.path.extend(sys.argv[2:])\n"
         "from gnome_connection_manager.utils import childpython\n"
         "print(childpython.package_root())\n"
     )
+    # mutmut's copy of the package imports mutmut, which `-S` leaves off the path, and the
+    # stats run failed on it every week from #416 to #585. Appended, it cannot stand in for
+    # the link.
+    mutmut = sys.modules.get("mutmut")
+    extra = [str(Path(inspect.getfile(mutmut)).parents[1])] if mutmut else []
 
     result = subprocess.run(
-        [sys.executable, "-I", "-S", "-c", program, str(link)],
+        [sys.executable, "-I", "-S", "-c", program, str(link), *extra],
         capture_output=True,
         text=True,
         timeout=60,
