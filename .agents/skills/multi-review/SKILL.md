@@ -76,7 +76,7 @@ Fetch the PR context every review reads, once, shared by your own inline run and
 one (`<PR_NUMBER>` is what Step 1 saved):
 
 ```bash
-doit delegation_context --kind=pr --n=<PR_NUMBER> --out=tmp/agents/<host>/multi-review-<PR_NUMBER>/
+doit agent_context --kind=pr --n=<PR_NUMBER> --out=tmp/agents/<host>/multi-review-<PR_NUMBER>/
 ```
 
 #### You (the agent running this skill)

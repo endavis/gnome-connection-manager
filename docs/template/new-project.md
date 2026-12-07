@@ -74,7 +74,7 @@ After the script completes, you'll need to:
 
 1. **Bootstrap PyPI publishing environments** (one step):
    ```bash
-   doit publish_setup
+   doit repo_publish_setup
    ```
    This creates the `testpypi` and `pypi` GitHub environments used for OIDC
    trusted publishing and prints the manual trusted-publisher registration
@@ -184,7 +184,7 @@ Enable tab completion for `doit` commands:
 
 ```bash
 # Generate and install completions to your shell config
-doit completions_install
+doit shell_completions_install
 ```
 
 This will:
@@ -228,13 +228,13 @@ curl -sSL https://raw.githubusercontent.com/endavis/pyproject-template/main/boot
 
 ```bash
 # Run all checks
-doit check
+doit code_check
 
 # Should see:
-# ✓ format_check
-# ✓ lint
-# ✓ type_check
-# ✓ test
+# ✓ code_format_check
+# ✓ code_lint
+# ✓ code_type_check
+# ✓ code_test
 # ✓ All checks passed!
 ```
 
@@ -252,7 +252,7 @@ Manually configure what the automated setup does automatically:
    - Require status checks
 
 3. **PyPI publishing environments**:
-   - Run `doit publish_setup` to create the `testpypi` and `pypi`
+   - Run `doit repo_publish_setup` to create the `testpypi` and `pypi`
      environments and print the trusted-publisher registration steps.
    - Follow the links in the printed output to register **three** trusted
      publishers — one per `(workflow, environment)` pair. See the

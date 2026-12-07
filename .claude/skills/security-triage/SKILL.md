@@ -1,11 +1,11 @@
 ---
 name: security-triage
-description: Use when `doit check`, `doit security` or `doit audit` reports a bandit or pip-audit finding, or when asked to triage, fix or justify a security scan result. For each bandit finding, fixes the pattern when it can or justifies it with a per-ID `# nosec <ID>  # <reason>` — never a bare `# nosec` and never a new `[tool.bandit] skips` entry without asking. For each pip-audit finding, upgrades to a fixed version or assesses reachability, and stops to ask before accepting `--ignore-vuln`. Confirms the security extra is installed and the scanner actually ran before trusting a clean result, then validates with `doit check`.
+description: Use when `doit code_check`, `doit code_security` or `doit deps_audit` reports a bandit or pip-audit finding, or when asked to triage, fix or justify a security scan result. For each bandit finding, fixes the pattern when it can or justifies it with a per-ID `# nosec <ID>  # <reason>` — never a bare `# nosec` and never a new `[tool.bandit] skips` entry without asking. For each pip-audit finding, upgrades to a fixed version or assesses reachability, and stops to ask before accepting `--ignore-vuln`. Confirms the security extra is installed and the scanner actually ran before trusting a clean result, then validates with `doit code_check`.
 ---
 
 # Security Triage
 
-Triage a finding from `doit security` (bandit) or `doit audit` (pip-audit): fixed, justified with a
+Triage a finding from `doit code_security` (bandit) or `doit deps_audit` (pip-audit): fixed, justified with a
 named reason, or escalated to the user. Never silenced by a suppression nobody can account for.
 
 The scanner to focus on, `bandit` or `pip-audit`, comes from the user's request or from the task
@@ -19,11 +19,11 @@ convention and pip-audit's advisory handling were unwritten before it (#834).
 
 ### Step 1: Run both scanners
 
-Run `doit security` and `doit audit` (or `doit check`, which runs both along with everything else).
+Run `doit code_security` and `doit deps_audit` (or `doit code_check`, which runs both along with everything else).
 
 Both need the `security` extra. Without it they print an install hint and exit 0, a pass that
 checked nothing. If you see the hint, run `doit install_dev` — never `uv sync --extra security`
-alone, which syncs to exactly that extra and uninstalls the `dev` extra's tools `doit check` itself
+alone, which syncs to exactly that extra and uninstalls the `dev` extra's tools `doit code_check` itself
 needs — and run the task again. Triage nothing until you have seen a real scan.
 
 A sample under `tmp/agents/<agent>/` is not a stand-in for the real file: `[tool.bandit]
@@ -70,12 +70,12 @@ For each vulnerability pip-audit reports:
    through `add-dependency`.
 4. If no fixed version exists at all, **assess reachability**: does this project actually call the
    vulnerable code path, or is the package present only for a feature this project does not use?
-5. **Stop and ask before ignoring a pip-audit advisory.** Adding `--ignore-vuln` to `doit audit` is
+5. **Stop and ask before ignoring a pip-audit advisory.** Adding `--ignore-vuln` to `doit deps_audit` is
    the user's decision, not yours to make by editing `tools/doit/security.py`.
 
 ### Step 4: Validate
 
-Run `doit check`. Stop at the first failure and report it. Never edit a test to make it pass, and
+Run `doit code_check`. Stop at the first failure and report it. Never edit a test to make it pass, and
 never weaken a bandit or pip-audit finding just to get a clean run — an unjustified suppression is
 the same shortcut this check exists to catch.
 

@@ -107,7 +107,7 @@ Add these tests to the module's existing test file when one exists — `greet`'s
 `tests/test_core.py`, which is already listed in `pytest_add_cli_args_test_selection` under
 `[tool.mutmut]` in `pyproject.toml`. A new test file that imports the package must be added to that
 same list, or `tests/test_mutmut_config.py::test_every_test_of_the_package_is_selected` fails and takes
-`doit check` down with it — see the "### Which Tests Run" section of
+`doit code_check` down with it — see the "### Which Tests Run" section of
 `docs/development/ci-cd-testing.md`.
 
 ### Step 4: Document the replacement
@@ -139,12 +139,12 @@ Delete `<old_name>` and its `__all__` entry. Leave `<new_name>` as the one remai
 
 Write a `BREAKING CHANGE:` footer in the commit message and a migration guide in the PR description,
 following [AGENTS.md — Breaking Changes Policy](../../../AGENTS.md#breaking-changes-policy). That policy also lists updating
-`CHANGELOG.md`; in this project that step is carried out by `doit release`, which writes the changelog
+`CHANGELOG.md`; in this project that step is carried out by `doit release_create`, which writes the changelog
 entry from commit history — not by hand-editing the file. The same is true of the version in
 `pyproject.toml`: it comes from git tags, never a hand edit. The agent's own part of the policy is the
-`BREAKING CHANGE:` footer above; `doit release`'s commitizen bump reads it to write the entry and
+`BREAKING CHANGE:` footer above; `doit release_create`'s commitizen bump reads it to write the entry and
 choose the version. Check `major_version_zero` in `[tool.commitizen]`: with `true`, the shipped
-default, that footer bumps MINOR, which is right while the project is on 0.x, and `doit release`
+default, that footer bumps MINOR, which is right while the project is on 0.x, and `doit release_create`
 refuses to release 1.0 or later until the setting is `false` (#881); with `false`, it bumps MAJOR.
 The agent tells the user which applies. Do not edit `pyproject.toml` to change it.
 

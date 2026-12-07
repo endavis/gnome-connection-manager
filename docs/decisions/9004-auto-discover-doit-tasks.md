@@ -30,3 +30,5 @@ Manual imports were error-prone - developers would forget to add imports for new
 ## Related Documentation
 
 - [Tools Reference](../template/tools-reference.md)
+
+- [ADR-9033: doit task names lead with the target they act on](9033-doit-task-names-lead-with-the-target-they-act-on.md) — renames every task to `<target>_<action>`; the discovery mechanism here is unchanged

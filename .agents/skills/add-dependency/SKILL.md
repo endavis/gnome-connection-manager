@@ -1,6 +1,6 @@
 ---
 name: add-dependency
-description: Use when a task needs a third-party Python package that is not a dependency yet, when the user asks to add or install a package or library, or when `uv add` is blocked by the dangerous-command hook. Rules out the standard library and existing dependencies, places the package in runtime dependencies or the dev or security extra, vets its license, maintenance and typing, hands the user the exact `uv add` command to run, then settles typing and runs `doit licenses`, `doit audit` and `doit check`.
+description: Use when a task needs a third-party Python package that is not a dependency yet, when the user asks to add or install a package or library, or when `uv add` is blocked by the dangerous-command hook. Rules out the standard library and existing dependencies, places the package in runtime dependencies or the dev or security extra, vets its license, maintenance and typing, hands the user the exact `uv add` command to run, then settles typing and runs `doit deps_licenses`, `doit deps_audit` and `doit code_check`.
 ---
 
 # Add Dependency
@@ -45,7 +45,7 @@ If the code imports it, it needs its own entry, and it goes through this skill.
 | :--- | :--- |
 | `[project] dependencies` | What code under `src/` imports at runtime. It ships to every user of the package. |
 | `[project.optional-dependencies] dev` | Tests, linting, type checking, docs, `doit` tasks — and type stubs, even for a runtime package. |
-| `[project.optional-dependencies] security` | The tools behind `doit audit`, `doit security`, `doit licenses` and `doit sbom`. |
+| `[project.optional-dependencies] security` | The tools behind `doit deps_audit`, `doit code_security`, `doit deps_licenses` and `doit deps_sbom`. |
 
 **Runtime only if the installed package imports it.** Anything that only tests or tooling use goes in
 an extra. This project has no `[dependency-groups]` table: place a package with `--optional <extra>`,
@@ -152,16 +152,16 @@ Once the user says the command ran:
    Do this before any check runs.
 3. **Check licenses and known vulnerabilities.**
    ```bash
-   doit licenses
-   doit audit
+   doit deps_licenses
+   doit deps_audit
    ```
    Both need the `security` extra. Without it they print an install hint and exit 0, a pass that
    checked nothing. If you see the hint, run `doit install_dev` and run them again. Read the
-   `doit licenses` output for the new package and for everything `git diff uv.lock` shows arriving
+   `doit deps_licenses` output for the new package and for everything `git diff uv.lock` shows arriving
    with it.
 4. **Validate.**
    ```bash
-   doit check
+   doit code_check
    ```
    Stop at the first failure and report it. Never edit a test to make it pass. If nothing imports
    the package yet, this run cannot prove the typing decision; run it again once the code that uses

@@ -4,7 +4,7 @@ description: >-
   Performs the planning step of the implement-issue skill when the issue needs
   a plan first, or the skill's Plan-review brief when the parent says so.
   Runs the skill's Planner brief: reads project rules and the
-  issue from the context directory the parent wrote with `doit delegation_context`,
+  issue from the context directory the parent wrote with `doit agent_context`,
   reads the relevant code, and returns the implementation plan text.
   Do NOT invoke directly — the implement-issue skill drives this subagent.
 model: opus
@@ -22,7 +22,7 @@ it is the one source for what this subagent does; this file only wires it into C
 The parent prompt will provide:
 
 - The **issue number**.
-- The **context directory** the parent filled with `doit delegation_context --kind=issue` —
+- The **context directory** the parent filled with `doit agent_context --kind=issue` —
   `issue.json` and `comments.json`. Read it; do not call `gh`.
 - The **worktree root**, an absolute path. Read code under it and prefix every shell call with
   `cd <root> &&`: your working directory resets between calls.

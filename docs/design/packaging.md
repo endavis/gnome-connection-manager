@@ -178,9 +178,9 @@ writes the version into the four files `tests/test_package.py` keeps equal, whic
 `[tool.commitizen]` in `pyproject.toml` names, and the test fails if the two lists part.
 The same section's `update_changelog_on_bump = false` keeps `CHANGELOG.md` hand-written
 (#311). Measured, `true` has `cz bump --files-only` write the changelog too, from commit
-subjects. False is commitizen's default, and the template's `doit release` reads a
+subjects. False is commitizen's default, and the template's `doit release_create` reads a
 missing key so since pyproject-template#992, so only `tests/test_package.py` would
-notice the key go. Not `doit release`, as yet. Before #324 it wrote no version, and its
+notice the key go. Not `doit release_create`, as yet. Before #324 it wrote no version, and its
 `cz changelog --incremental`, tried on a copy, replaced `CHANGELOG.md`'s hand-written
 `## [Unreleased]` with commit subjects. `--dry-run` showed only the new section, which
 hid that. The version #324 synced is meant to bump a static version with

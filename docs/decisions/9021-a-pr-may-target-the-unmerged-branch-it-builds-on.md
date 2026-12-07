@@ -18,9 +18,9 @@ Accepted
 **A PR may target the unmerged branch it builds on, but it merges only into `main`.**
 
 When issue B needs code from issue A's branch before A merges, B is branched from A and
-`doit pr --base=<A's branch>` opens B's PR against A's branch, so its diff shows only B's changes.
+`doit pr_create --base=<A's branch>` opens B's PR against A's branch, so its diff shows only B's changes.
 
-1. **The up-to-date check follows the base.** With `--base`, `doit pr` requires the branch to be
+1. **The up-to-date check follows the base.** With `--base`, `doit pr_create` requires the branch to be
    up to date with `origin/<base>`, so the PR contains the tip of the branch it builds on. Without
    `--base`, nothing changes: the PR targets `main` and the check uses `origin/main`.
 2. **Merging stays `main`-only.** `doit pr_merge` refuses a PR whose base is not the default
@@ -60,11 +60,11 @@ worth having, a diff that shows one layer, without any of that.
   follow-up.
 
 ## Related Issues
-- Issue #855: add `--base` to `doit pr` for work that builds on an unmerged branch
+- Issue #855: add `--base` to `doit pr_create` for work that builds on an unmerged branch
 - Issue #853: `doit pr_merge` refuses a PR whose base isn't the default branch
 - Issue #847: GitHub native stacked PRs, trialled and not adopted
 
 ## Related Documentation
 - [CONTRIBUTING.md](../../.github/CONTRIBUTING.md) — Development Workflow, step 4, has the steps
-- [Doit Tasks Reference](../development/doit-tasks-reference.md) — the `--base` option of `doit pr`
+- [Doit Tasks Reference](../development/doit-tasks-reference.md) — the `--base` option of `doit pr_create`
 - [ADR-9008](9008-pr-based-development-workflow.md) — the PR-based workflow this extends

@@ -10,10 +10,10 @@ ensure_utf8_streams()
 globals().update(discover_tasks())
 
 # Project-specific overrides, applied after discovery so they win regardless of the order
-# rglob returns the task modules in. See tools/doit/gcm.py for why audit, check and
-# worktree differ here.
-from tools.doit.gcm import task_audit, task_check, task_worktree  # noqa: E402
+# rglob returns the task modules in. See tools/doit/gcm.py for why deps_audit, code_check and
+# worktree_create differ here.
+from tools.doit.gcm import task_code_check, task_deps_audit, task_worktree_create  # noqa: E402
 
-globals()["task_audit"] = task_audit
-globals()["task_check"] = task_check
-globals()["task_worktree"] = task_worktree
+globals()["task_deps_audit"] = task_deps_audit
+globals()["task_code_check"] = task_code_check
+globals()["task_worktree_create"] = task_worktree_create

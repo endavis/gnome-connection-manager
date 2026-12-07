@@ -22,7 +22,7 @@ When creating new code (functions, modules, commands, features), Claude MUST use
 **Required todo items for any code task:**
 1. Implementation file(s)
 2. Test file(s) - NEVER skip this
-3. Run `doit check` to verify
+3. Run `doit code_check` to verify
 4. Manual verification/testing
 
 **Why this is mandatory:**
@@ -41,7 +41,7 @@ When creating new code (functions, modules, commands, features), Claude MUST use
 - [ ] Create src/__PACKAGE_NAME__/cli.py
 - [ ] Create tests/test_cli.py with comprehensive tests
 - [ ] Update pyproject.toml (if needed)
-- [ ] Run doit check to verify all tests pass
+- [ ] Run doit code_check to verify all tests pass
 - [ ] Test command manually
 
 # DEVELOPMENT WORKFLOW (MANDATORY)
@@ -62,7 +62,7 @@ When asked to create a commit or PR, Claude MUST:
 3. Draft commit message following the exact format specified
 4. Commit with `git commit` and a message in the conventional format from step 1 —
    `-F <file>` under `tmp/agents/claude/` for anything longer than a one-liner (see
-   CONTRIBUTING.md "Passing the Message"). Never `doit commit`: it wraps commitizen,
+   CONTRIBUTING.md "Passing the Message"). Never `doit code_commit`: it wraps commitizen,
    whose prompts need a terminal the agent's shell tool does not have. Never
    `git commit` without that format.
 

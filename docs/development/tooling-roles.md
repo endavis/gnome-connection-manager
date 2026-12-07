@@ -49,7 +49,7 @@ itself (and needs to be tested as runtime code).
 | **Application console script** | The package's user-facing command-line interface, defined as a `[project.scripts]` entry under `src/__PACKAGE_NAME__/`. | End users of the published package. | Development workflow tasks. See the [CLI Guide](../usage/cli.md) for the application CLI. |
 | **`doit`** | Development task runner. Wraps tests, linting, type-checking, releases, issue and PR creation, and other contributor workflows. | Contributors and CI. | Fronting the application's user-facing CLI. doit is a *dev* surface, not a runtime surface. |
 | **`uv`** | Package and environment management. Installs dependencies, runs Python, manages the lockfile. | Contributors and CI. | Replacing the application's runtime entry point. |
-| **`gh`** | GitHub API access for operations not wrapped by `doit` (read-only queries, ad-hoc API calls). | Contributors and CI. | Write operations that already have a `doit` wrapper (e.g. use `doit pr` not `gh pr create`). |
+| **`gh`** | GitHub API access for operations not wrapped by `doit` (read-only queries, ad-hoc API calls). | Contributors and CI. | Write operations that already have a `doit` wrapper (e.g. use `doit pr_create` not `gh pr create`). |
 | **`git`** | Version control. | Contributors and CI. | Workflow shortcuts that bypass branch protection or signed-commit requirements. |
 | **Raw shell commands** | Last resort when nothing above covers the need. | Contributors and CI. | Anything a higher-level tool already wraps. |
 
@@ -76,8 +76,8 @@ The template is opinionated about a small number of things:
   add subcommands.
 - **ADRs document the *why*.** When a tooling decision is non-obvious, it
   gets an ADR under `docs/decisions/`. Template-meta decisions use the
-  9XXX-series (created via `doit adr --template`); project-level decisions
-  use the 0001-series (created via `doit adr`).
+  9XXX-series (created via `doit adr_create --template`); project-level decisions
+  use the 0001-series (created via `doit adr_create`).
 
 ## Dependency placement
 

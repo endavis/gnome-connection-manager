@@ -14,7 +14,7 @@ _DIRENV_POST_INSTALL_MESSAGE = (
 )
 
 
-def task_install() -> dict[str, Any]:
+def task_install_project() -> dict[str, Any]:
     """Install package with dependencies."""
     return {
         "actions": [
@@ -24,10 +24,10 @@ def task_install() -> dict[str, Any]:
     }
 
 
-def task_env_check() -> dict[str, Any]:
+def task_deps_check() -> dict[str, Any]:
     """Warn, without failing, when the installed environment has drifted from ``uv.lock``.
 
-    `doit check` and `doit test` depend on this task first (#1033): it is the
+    `doit code_check` and `doit code_test` depend on this task first (#1033): it is the
     on-purpose replacement for the `uv-sync-on-pull`/`uv-sync-on-checkout`
     pre-commit hooks that used to run `uv sync` automatically on `git
     checkout`/`git pull`. It runs only when a developer runs a `doit` task on

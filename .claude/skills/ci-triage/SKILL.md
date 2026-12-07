@@ -34,9 +34,9 @@ the log.
 Name one class before touching anything, from the log, not from the job's name:
 
 - a test failure
-- a lint-family step (`doit lint`, `format_check`, `type_check`, `deadcode`, `spell_check`, `security`, `audit`)
+- a lint-family step (`doit code_lint`, `code_format_check`, `code_type_check`, `code_deadcode`, `code_spell_check`, `code_security`, `deps_audit`)
 - an install or lock problem (`uv sync`, `uv.lock` out of date)
-- a Windows-only `doit` step (`format_check`, `security`, `cleanup` on the Windows leg)
+- a Windows-only `doit` step (`code_format_check`, `code_security`, `code_cleanup` on the Windows leg)
 - infra, a cancelled run or a timeout
 - flaky: the same test passes on other legs of the matrix
 

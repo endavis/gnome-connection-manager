@@ -1,7 +1,7 @@
-"""Tests for `tools/doit/skills.py` and the `doit skills_sync` task.
+"""Tests for `tools/doit/skills.py` and the `doit agent_skills_sync` task.
 
 Shared workflow skills are written once, in `.agents/skills/<name>/SKILL.md`.
-Claude Code does not read that directory, so `doit skills_sync` generates a
+Claude Code does not read that directory, so `doit agent_skills_sync` generates a
 byte-identical copy at `.claude/skills/<name>/SKILL.md`. These tests cover the
 pure sync/drift functions against a disposable `tmp_path` tree, the task
 wrapper's `--check` and not-wired behavior, and a handful of repo-level
@@ -22,7 +22,7 @@ from tools.doit.skills import (
     claude_is_wired,
     drifted_skills,
     sync_skills,
-    task_skills_sync,
+    task_agent_skills_sync,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -135,7 +135,7 @@ class TestClaudeIsWired:
 
 
 class TestSkillsSyncTask:
-    """`task_skills_sync`'s action: not-wired no-op, `--check` drift report, and sync."""
+    """`task_agent_skills_sync`'s action: not-wired no-op, `--check` drift report, and sync."""
 
     def test_does_nothing_when_claude_is_not_wired(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -151,7 +151,7 @@ class TestSkillsSyncTask:
             "sync_skills",
             lambda: pytest.fail("sync_skills must not run when Claude is not wired"),
         )
-        run = task_skills_sync()["actions"][0]
+        run = task_agent_skills_sync()["actions"][0]
 
         run(check=False)
 
@@ -162,7 +162,7 @@ class TestSkillsSyncTask:
     ) -> None:
         monkeypatch.setattr(skills_module, "claude_is_wired", lambda: True)
         monkeypatch.setattr(skills_module, "drifted_skills", lambda: ["widget"])
-        run = task_skills_sync()["actions"][0]
+        run = task_agent_skills_sync()["actions"][0]
 
         with pytest.raises(SystemExit) as excinfo:
             run(check=True)
@@ -175,7 +175,7 @@ class TestSkillsSyncTask:
     ) -> None:
         monkeypatch.setattr(skills_module, "claude_is_wired", lambda: True)
         monkeypatch.setattr(skills_module, "drifted_skills", lambda: [])
-        run = task_skills_sync()["actions"][0]
+        run = task_agent_skills_sync()["actions"][0]
 
         run(check=True)  # must not raise
 
@@ -186,7 +186,7 @@ class TestSkillsSyncTask:
     ) -> None:
         monkeypatch.setattr(skills_module, "claude_is_wired", lambda: True)
         monkeypatch.setattr(skills_module, "sync_skills", lambda: ["widget", "gadget"])
-        run = task_skills_sync()["actions"][0]
+        run = task_agent_skills_sync()["actions"][0]
 
         run(check=False)
 

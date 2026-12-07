@@ -1,6 +1,6 @@
 ---
 title: "ADR-9025: Delegated agents receive GitHub data from the host and run without network"
-description: The host fetches GitHub issue/PR data with doit delegation_context and writes it to files, so delegated agent prompts read those instead of calling gh
+description: The host fetches GitHub issue/PR data with doit agent_context and writes it to files, so delegated agent prompts read those instead of calling gh
 date: 2026-10-21
 audience:
   - contributors
@@ -20,11 +20,11 @@ Accepted
 `gh` — fetches the GitHub data a delegated agent needs before delegating, writes it to files, and
 the delegated prompt reads those files instead of calling `gh` itself.**
 
-1. A new doit task, `delegation_context` (`tools/doit/github.py`), centralizes the fetch:
-   - `doit delegation_context --kind=issue --n=<n> --out=<dir>` writes `issue.json`
+1. A new doit task, `agent_context` (`tools/doit/github.py`), centralizes the fetch:
+   - `doit agent_context --kind=issue --n=<n> --out=<dir>` writes `issue.json`
      (number/title/body/labels/assignees) and `comments.json` (`{"comments": [...]}}`) from one
      `gh issue view --json ...,comments` call.
-   - `doit delegation_context --kind=pr --n=<n> --out=<dir>` writes `pr.json`
+   - `doit agent_context --kind=pr --n=<n> --out=<dir>` writes `pr.json`
      (number/title/body/baseRefName/headRefName) from `gh pr view` and `diff.txt` from `gh pr diff`.
    - A missing or inaccessible issue/PR aborts the task with a clear error and exit code 1 — never a
      silent empty file.
@@ -41,7 +41,7 @@ the delegated prompt reads those files instead of calling `gh` itself.**
 4. **Prompts updated to stop calling `gh`:**
    - `implement-issue`'s Planner brief (step 2) and Coder brief (step 2) read
      `<context-dir>/issue.json`/`comments.json` instead of running `gh issue view`. The caller
-     (`implement-issue`'s own Step 3/Step 4, or `multi-plan`) runs `doit delegation_context` first.
+     (`implement-issue`'s own Step 3/Step 4, or `multi-plan`) runs `doit agent_context` first.
    - `multi-plan`'s and `multi-review`'s delegated ("every agent remaining") prompt points at the
      context directory instead of telling the agent to run `gh issue view` / `gh pr view` + `gh pr
      diff`. `multi-adversarial-review`'s delegated prompt already used only `git`/local reads and is
@@ -82,18 +82,18 @@ CLI or sandbox it runs in.
 A fixed, generous fetch (rather than a request/response protocol where the delegated agent asks for
 specific fields) matches how these skills already work: synchronous, sequential delegation with no
 cheap mid-run channel back to the host. The three fields each brief already named explicitly (issue
-body + comments; PR metadata + diff) are exactly what `delegation_context` fetches, so there is no
+body + comments; PR metadata + diff) are exactly what `agent_context` fetches, so there is no
 information lost by pre-fetching rather than fetching inline — only a difference in *who* makes the
 one `gh` call and *when*.
 
 ## Consequences
 
-- **Not a breaking change.** No public command, flag, or file was removed; `doit delegation_context`
+- **Not a breaking change.** No public command, flag, or file was removed; `doit agent_context`
   is additive, and the six bridge files plus `multi-plan`/`multi-review`/`implement-issue` changed
   only their internal prompt text. See [Consumer Notes](../template/consumer-notes.md) for the
   (non-breaking) behavior note.
 - **One more step before every delegation.** `implement-issue`, `multi-plan`, and `multi-review` each
-  gain a `doit delegation_context` call (and, for `implement-issue`, a second one before the Coder
+  gain a `doit agent_context` call (and, for `implement-issue`, a second one before the Coder
   brief, to pick up the plan comment the Planner brief just posted) and a cleanup step that deletes
   the context directory once every agent using it has returned.
 - **Headless-Codex-host delegation is *not* fixed by this ADR.** A headless Codex host still cannot
@@ -122,7 +122,7 @@ one `gh` call and *when*.
   convention](../development/ai/cross-agent-delegation.md#context-file-convention) — the
   specification this ADR implements
 - [`doit-tasks-reference.md` —
-  `delegation_context`](../development/doit-tasks-reference.md#delegation_context) — the task
+  `agent_context`](../development/doit-tasks-reference.md#agent_context) — the task
   reference
 - [AI Command Blocking — Codex CLI](../development/ai/command-blocking.md#codex-cli) — the measured
   sandbox-network facts `.codex/rules/gh.rules` routes around for host-side reads

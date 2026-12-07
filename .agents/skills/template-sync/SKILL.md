@@ -1,6 +1,6 @@
 ---
 name: template-sync
-description: Use when the user wants to upgrade this project to the latest pyproject-template, sync with upstream template changes, or adopt template improvements. Refreshes the management suite, runs the drift check, triages the diff into a plan posted on a tracking issue for the repo admin to review, applies what is approved, validates with `doit check`, and records the new sync point.
+description: Use when the user wants to upgrade this project to the latest pyproject-template, sync with upstream template changes, or adopt template improvements. Refreshes the management suite, runs the drift check, triages the diff into a plan posted on a tracking issue for the repo admin to review, applies what is approved, validates with `doit code_check`, and records the new sync point.
 ---
 
 # Template Sync
@@ -10,7 +10,7 @@ Upgrade this project to the latest `pyproject-template`.
 Drives the sync tooling end to end: refreshes the management suite, runs the drift check, triages
 the diff into a plan the repo admin reviews, applies what they approve, validates, and records the
 new sync point. It does not reimplement any of that machinery — `bootstrap.py --sync`,
-`manage.py check`, `manage.py sync` and `doit check` do the work. This skill supplies the ordering,
+`manage.py check`, `manage.py sync` and `doit code_check` do the work. This skill supplies the ordering,
 the questions, and the review gate.
 
 ## When to use
@@ -57,7 +57,7 @@ The full reference is `docs/template/ai-sync-checklist.md`; read it if any step 
    Working tree must be clean. If it is not, stop and ask — a sync produces a large diff and
    unrelated pending edits will be impossible to separate afterwards.
 
-4. **Confirm the current state passes** with `doit check`. A failure that predates the sync must be
+4. **Confirm the current state passes** with `doit code_check`. A failure that predates the sync must be
    understood before you add a hundred changed files on top of it. Stop and report if it fails.
 
 5. **Read `docs/template/consumer-notes.md`** — the breaking changes and one-off actions that
@@ -78,7 +78,7 @@ gh api repos/endavis/pyproject-template/commits/<ref> --jq .sha
 
 ```bash
 git checkout main && git pull
-doit issue --type=chore --title="chore: synchronize with pyproject-template <short-sha>" --body-file=<file>
+doit issue_create --type=chore --title="chore: synchronize with pyproject-template <short-sha>" --body-file=<file>
 git checkout -b chore/<issue#>-sync-pyproject-template
 ```
 
@@ -165,7 +165,7 @@ Traps to check for explicitly:
   respect it. If you find yourself re-applying the same upstream change every sync, propose adding
   it to `.config/pyproject_template/sync-exclude.toml` instead.
 
-**Ask rather than guess.** A wrong adoption is silent: it passes `doit check` and surfaces weeks
+**Ask rather than guess.** A wrong adoption is silent: it passes `doit code_check` and surfaces weeks
 later as a threshold nobody chose or a workflow nobody wanted. Batch every open question into one
 round and put it to the user before drafting the plan — do not ask them one at a time, and do not
 resolve them by picking the template's answer because it is the template's.
@@ -215,7 +215,7 @@ Include, in this order:
   each requires.
 - **Open questions** — the Step 5 questions and the user's answers, or the questions still
   outstanding.
-- **Risk** — what could break, and what `doit check` will and will not catch.
+- **Risk** — what could break, and what `doit code_check` will and will not catch.
 
 **Stop here.** Do not apply a single file until the repo admin has approved the plan on the issue.
 The plan comment is the artifact they review; applying first and asking after defeats the point of
@@ -250,7 +250,7 @@ conventional-commit enforcement silently does not run.
 ### Step 8: Validate
 
 ```bash
-doit check
+doit code_check
 ```
 
 Stop at the first failure and report it. **Never edit a test to make it pass.** A test that broke
@@ -276,11 +276,11 @@ before moving on.
 ### Step 10: Summarize, then finalize
 
 Report against the plan, not from memory: what was adopted, what was skipped, where you deviated
-and why, the `doit check` result, and the old and new template SHAs.
+and why, the `doit code_check` result, and the old and new template SHAs.
 
 Then return to the `implement-issue` run, or commit and open a PR per `.github/CONTRIBUTING.md`.
 The commit subject and the PR title both use the Step 2 short SHA, matching the issue title (for
-example `doit pr --title="chore: synchronize with pyproject-template <short-sha>" --body-file=<file>`).
+example `doit pr_create --title="chore: synchronize with pyproject-template <short-sha>" --body-file=<file>`).
 The commit message should list the upstream changes taken:
 
 ```

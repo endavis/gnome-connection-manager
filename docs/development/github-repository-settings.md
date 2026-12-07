@@ -101,17 +101,17 @@ sync instead of an update to its existing one (#1034).
 
 Labels are used by issue templates, workflows, release notes, and Dependabot.
 
-**Source of truth:** `.github/labels.yml`. The file is a flat list of entries with `name`, `color` (6-char hex, no leading `#`), and `description`. Run `doit labels_sync` to reconcile the repository's labels with the file.
+**Source of truth:** `.github/labels.yml`. The file is a flat list of entries with `name`, `color` (6-char hex, no leading `#`), and `description`. Run `doit repo_labels_sync` to reconcile the repository's labels with the file.
 
 ```bash
-doit labels_sync --dry-run   # Preview changes
-doit labels_sync             # Create missing labels, update drift
-doit labels_sync --prune     # Also delete labels not in the file
+doit repo_labels_sync --dry-run   # Preview changes
+doit repo_labels_sync             # Create missing labels, update drift
+doit repo_labels_sync --prune     # Also delete labels not in the file
 ```
 
 The task is idempotent — running it twice in a row is a no-op the second time. Color comparison is case-insensitive. `--prune` is off by default because deletion is destructive.
 
-To add a label: edit `.github/labels.yml`, run `doit labels_sync --dry-run` to preview, then `doit labels_sync` to apply.
+To add a label: edit `.github/labels.yml`, run `doit repo_labels_sync --dry-run` to preview, then `doit repo_labels_sync` to apply.
 
 | Label | Color | Description | Used By |
 | :--- | :--- | :--- | :--- |
@@ -146,7 +146,7 @@ To add a label: edit `.github/labels.yml`, run `doit labels_sync --dry-run` to p
 | Chore / Maintenance | `chore`, `needs-triage` |
 
 **Automated:** Yes. `manage.py repo` (`update_all_repo_settings()`) runs
-`uv run doit labels_sync` against the project's own `.github/labels.yml`. That
+`uv run doit repo_labels_sync` against the project's own `.github/labels.yml`. That
 creates missing labels *and* updates ones whose color or description drifted. It
 replaced an earlier `replicate_labels()` copy that only created labels: its `POST`
 to an existing label failed with 422 and the error was swallowed, so an existing
@@ -156,6 +156,15 @@ label kept its old color and description (#1034).
 `doit` as a subprocess rather than importing it. When `uv` or `.github/labels.yml`
 is missing, it falls back to `replicate_labels()` with a warning. `setup_repo.py`
 calls `replicate_labels()` directly, since it runs before the repository is cloned.
+
+## Actions Event Policy
+
+**Automated:** Yes. `manage.py repo` (`update_all_repo_settings()`) runs `uv run doit repo_actions_policy`,
+and `setup_repo.py` runs it after cloning, because the task needs the checkout and its environment.
+It creates the policy that lets the two dependabot workflows use `pull_request_target`, or updates it
+when it drifted. A failure (for example a token without the right to administer Actions settings)
+warns and names the manual steps; it does not stop setup. See
+[Dependabot Auto-merge → Required Actions event policy](dependabot-automerge.md#required-actions-event-policy).
 
 ## GitHub Actions Workflows
 
@@ -171,7 +180,7 @@ each workflow, its trigger, and required permissions.
 | **PR Validation** | `pr-checks.yml` | PR (opened, edited, synchronize) | `contents: read`, `pull-requests: read` |
 | **Breaking Change Detection** | `breaking-change-detection.yml` | PR (opened, synchronize, edited) | `contents: read`, `issues: write`, `pull-requests: write` |
 | **Benchmark** | `benchmark.yml` | Push to `main`, PR to `main`, `workflow_dispatch` | `contents: read` (per job: `contents: write` on `store`) |
-| **Mutation Testing** | `mutation.yml` | Scheduled (Sunday midnight UTC), `workflow_dispatch` | `contents: read` |
+| **Mutation Testing** | `mutation.yml` | Scheduled (Sunday midnight UTC), `workflow_dispatch` | `contents: read` (per job: `issues: write` on `report`) |
 | **Release** | `release.yml` | Tag push (`v*.*.*`), `workflow_dispatch` | `contents: read`, `id-token: write` (per job: `contents: write`) |
 | **TestPyPI** | `testpypi.yml` | Tag push (`v*-*`), `workflow_dispatch` | `contents: read`, `id-token: write` |
 
@@ -223,10 +232,10 @@ pre-releases still work, but the first production release fails at the
 `release.yml` TestPyPI canary step with `403 Invalid API Token: OIDC
 scoped token is not valid for project`.
 
-**Automated:** Partial. Run `doit publish_setup` to create the `testpypi`
+**Automated:** Partial. Run `doit repo_publish_setup` to create the `testpypi`
 and `pypi` environments in one step (idempotent). Trusted publishers must
 still be configured manually on PyPI and TestPyPI — see the instructions
-printed by `doit publish_setup` and the
+printed by `doit repo_publish_setup` and the
 [release automation guide](release-and-automation.md#github-environments-trusted-publishing).
 
 ## Secrets and Variables
@@ -401,10 +410,11 @@ PRs with these labels are excluded from auto-generated notes:
 After creating a new repository from the template, these items require manual
 configuration:
 
-1. **Environments** -- Run `doit publish_setup` to create the `testpypi` and `pypi` environments in one step
+1. **Environments** -- Run `doit repo_publish_setup` to create the `testpypi` and `pypi` environments in one step
 2. **OIDC Trusted Publishers** -- Configure on PyPI and TestPyPI
 3. **Variables and secrets** -- Optionally set `CODECOV_ENABLED=true` ([Codecov opt-in](#codecov-opt-in)) and add release app credentials
 4. **CODEOWNERS** -- Replace `@username` with the actual owner
 5. **Dependabot** -- Verify Dependabot is enabled in repository settings
+6. **Actions event policy** (public repositories) -- Automated by setup. For an existing repository, run `doit repo_actions_policy` once; without the policy auto-merge never starts. See [Dependabot Auto-merge → Required Actions event policy](dependabot-automerge.md#required-actions-event-policy)
 
 For the full post-setup checklist, see the [New Project Setup](../template/new-project.md) guide.

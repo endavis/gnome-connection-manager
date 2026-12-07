@@ -104,7 +104,7 @@ exclude = [
 - Three shipped tests also read it: `tests/test_markdown_links.py`,
   `tests/test_documented_paths.py` and `tests/test_instruction_pointers.py` skip a link or
   documented-path target that matches a pattern here, so adopting a shared skill or ADR that
-  names an excluded upstream file does not fail `doit check` (ADR-9026). They discover markdown
+  names an excluded upstream file does not fail `doit code_check` (ADR-9026). They discover markdown
   through `git ls-files` rather than walking the filesystem, so a git-ignored file is never read
   in the first place.
 
@@ -216,7 +216,7 @@ Follow the Issue → Branch → PR workflow:
 
 ```bash
 # Create an issue
-doit issue --type=chore --title='chore: sync template state'
+doit issue_create --type=chore --title='chore: sync template state'
 
 # Create branch and commit
 git checkout -b chore/<issue#>-sync-template-state
@@ -225,7 +225,7 @@ git commit -m 'chore: sync template state'
 git push -u origin HEAD
 
 # Create PR
-doit pr --title='chore: sync template state'
+doit pr_create --title='chore: sync template state'
 ```
 
 ## Settings File

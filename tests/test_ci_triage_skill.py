@@ -1,8 +1,8 @@
 """The two `ci-triage` bodies must agree and carry the triage procedure (#1330).
 
 Two surfaces carry it: `.agents/skills/` for Codex, Antigravity and Copilot, and `.claude/skills/`
-for Claude, generated from the former by `doit skills_sync`. Scoped to the agents a project wires,
-per `tests/agent_roster.py` (#690).
+for Claude, generated from the former by `doit agent_skills_sync`. Scoped to the agents a project
+wires, per `tests/agent_roster.py` (#690).
 """
 
 from __future__ import annotations

@@ -1,6 +1,6 @@
 """A throwaway configuration to run the checkout's GCM against (#506).
 
-`doit sandbox` runs GCM with a HOME under the checkout's `tmp/`, holding a folder of many
+`doit app_sandbox` runs GCM with a HOME under the checkout's `tmp/`, holding a folder of many
 hosts and a folder of a few, so a menu, a scroll or a tree can be tried without touching
 `~/.config/gcm`. This module is pure and GTK-free; `tools/doit/gcm.py` wraps it.
 

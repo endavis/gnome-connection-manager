@@ -155,7 +155,7 @@ _VERSION_PATTERN = r"v?(\d+\.\d+\.\d+(?:[ab]\d+|rc\d+|\.dev\d+|-(?:alpha|beta|rc
 def _extract_version_from_release_pr(pr_title: str, branch_name: str) -> str | None:
     """Extract a release version from a PR title or fall back to the branch name.
 
-    Recognizes the shapes produced by ``task_release`` (and by hand):
+    Recognizes the shapes produced by ``task_release_create`` (and by hand):
       - PR title: ``release: v<version>``
       - Branch:   ``release/v<version>``
 
@@ -214,7 +214,7 @@ def _build_cz_get_next_cmd(increment: str, prerelease: str) -> list[str]:
 def _repo_has_version_tags() -> bool:
     """Return ``True`` if the repo has at least one ``v*`` tag.
 
-    Used by ``task_release`` to refuse the ``--prerelease`` combination on
+    Used by ``task_release_create`` to refuse the ``--prerelease`` combination on
     a fresh repo: without an anchor tag, ``cz bump --get-next --yes
     --prerelease alpha`` silently returns the production first-version
     (``0.1.0``) and drops the ``--prerelease`` flag, producing a
@@ -458,7 +458,7 @@ def _abort_release_branch(branch_name: str) -> None:
     subprocess.run(["git", "branch", "-D", branch_name], capture_output=True)
 
 
-def task_release() -> dict[str, Any]:
+def task_release_create() -> dict[str, Any]:
     """Create a release PR with changelog updates (PR-based release flow).
 
     This is the single supported release entry point. It creates a release
@@ -557,10 +557,10 @@ def task_release() -> dict[str, Any]:
                 "  [cyan]1.[/cyan] Seed a baseline tag and retry:\n"
                 "     [dim]git tag v0.0.0 <commit>[/dim]\n"
                 "     [dim]git push origin v0.0.0[/dim]\n"
-                "     [dim]doit release --prerelease=" + prerelease + "[/dim]\n"
+                "     [dim]doit release_create --prerelease=" + prerelease + "[/dim]\n"
                 "  [cyan]2.[/cyan] Drop --prerelease to cut a production first "
                 "release (v0.1.0):\n"
-                "     [dim]doit release[/dim]"
+                "     [dim]doit release_create[/dim]"
             )
             sys.exit(1)
 
@@ -603,7 +603,7 @@ def task_release() -> dict[str, Any]:
         # Run all checks
         console.print("\n[cyan]Running all pre-release checks...[/cyan]")
         try:
-            run_streamed(["doit", "check"])
+            run_streamed(["doit", "code_check"])
             console.print("[green]✓ All checks passed.[/green]")
         except subprocess.CalledProcessError:
             console.print(
@@ -653,7 +653,7 @@ def task_release() -> dict[str, Any]:
             )
             console.print(
                 "[yellow]Set it to false in pyproject.toml, merge that, then re-run "
-                "doit release.[/yellow]"
+                "doit release_create.[/yellow]"
             )
             sys.exit(1)
 
@@ -779,7 +779,7 @@ def task_release() -> dict[str, Any]:
             console.print("[bold red]❌ Failed to push branch.[/bold red]")
             sys.exit(1)
 
-        # Create PR using doit pr
+        # Create PR using doit pr_create
         console.print("\n[cyan]Creating pull request...[/cyan]")
         try:
             pr_title = f"release: v{next_version}"
@@ -910,7 +910,7 @@ def task_release_tag() -> dict[str, Any]:
         console.print("\n[cyan]Finding merged release PR...[/cyan]")
         try:
             # Match PRs whose head branch starts with ``release/`` — the naming
-            # convention ``doit release`` uses. Do NOT use a title-substring
+            # convention ``doit release_create`` uses. Do NOT use a title-substring
             # search that includes the literal "release" prefix plus a colon
             # and space: GitHub's search parses the colon as a qualifier
             # separator (like ``head:``, ``author:``) and returns zero

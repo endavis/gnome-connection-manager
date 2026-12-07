@@ -17,14 +17,14 @@ Accepted
 ## Decision
 
 **`implement-issue` always works in a per-issue worktree under `worktrees/`, created with
-`doit worktree`, so several issues can run at once and the main checkout is never switched.**
+`doit worktree_create`, so several issues can run at once and the main checkout is never switched.**
 
 1. Step 1 resumes in place when the session is already on `<type>/<n>-*`, in the main checkout or a
    worktree. Otherwise it `cd`s into an existing worktree on that branch. If a local branch exists
-   with no worktree it stops and asks, because `doit worktree` uses `git worktree add -b`, which
+   with no worktree it stops and asks, because `doit worktree_create` uses `git worktree add -b`, which
    fails on an existing branch. If none of these hold it runs
-   `uv run doit worktree --branch=<type>/<n>-<desc>` and `cd`s into the new worktree.
-2. The old `git checkout main && git pull` is gone: `doit worktree` fetches `origin/main` itself and
+   `uv run doit worktree_create --branch=<type>/<n>-<desc>` and `cd`s into the new worktree.
+2. The old `git checkout main && git pull` is gone: `doit worktree_create` fetches `origin/main` itself and
    branches from it with `--no-track`.
 3. Every later step runs from the worktree through `uv run`, never with `--active`. The delegation
    context directory is an absolute path inside the worktree, and the Planner and Coder briefs
@@ -47,7 +47,7 @@ using a worktree has one path.
 - `$CLAUDE_PROJECT_DIR` hooks run from the main checkout, so a PR that changes a hook does not run
   its own hook version in that session.
 - `ruff-fix-on-edit.py` skips paths under `worktrees/`, which fail its allowed roots (read from the
-  code, not run); `uv run doit lint` inside `doit check` is the backstop.
+  code, not run); `uv run doit code_lint` inside `doit code_check` is the backstop.
 - Whether a shell `cd` persists is unverified on Copilot, Codex and `agy`, so the skill treats the
   working directory as non-persistent on every host.
 - Two worktrees changing the same file still conflict at merge time.
@@ -69,6 +69,6 @@ using a worktree has one path.
 - [First 5 Minutes](../development/ai/first-5-minutes.md) — the walkthrough step that creates the worktree
 - [Slash Commands and Workflows](../development/ai/slash-commands.md) — the `implement issue N` entry
 - [Cross-Agent Delegation Matrix](../development/ai/cross-agent-delegation.md) — the context directory inside the worktree
-- [doit tasks reference: worktree](../development/doit-tasks-reference.md#worktree)
+- [doit tasks reference: worktree](../development/doit-tasks-reference.md#worktree_create)
 - [ADR-9022](9022-worktrees-live-in-worktrees-each-with-its-own-environment.md) — where worktrees live
 - [ADR-9024](9024-one-implement-issue-skill-takes-an-issue-to-a-green-pr.md) — the skill this changes

@@ -972,7 +972,7 @@ def test_agents_md_does_not_claim_tests_are_manual():
     text = AGENTS.read_text().lower()
 
     assert "tests are manual" not in text
-    assert "doit test" in text
+    assert "doit code_test" in text
 
 
 # Every agent loads AGENTS.md at every start, so it keeps what any change can trip over,
@@ -1271,9 +1271,9 @@ def _command_lines(body: str) -> list[str]:
 
 def test_documented_doit_tasks_all_exist():
     """A named task that does not exist is the failure #146 was made of: `just run`
-    became `doit launch`, and nothing would have caught a doc that kept saying `run`."""
+    became `doit launch` (now `doit app_launch`), and nothing would have caught a doc that kept saying `run`."""
     known = _defined_task_names() | _DOIT_BUILTINS
-    assert "launch" in known, "task discovery found nothing; the parser is wrong"
+    assert "app_launch" in known, "task discovery found nothing; the parser is wrong"
 
     unknown = {}
     for relative in _MARKDOWN_DOCS:

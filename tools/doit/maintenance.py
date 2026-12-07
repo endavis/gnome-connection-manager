@@ -67,7 +67,7 @@ def task_default() -> dict[str, Any]:
     }
 
 
-def task_cleanup() -> dict[str, Any]:
+def task_code_cleanup() -> dict[str, Any]:
     """Clean build and cache artifacts (deep clean)."""
 
     def clean_artifacts() -> None:
@@ -152,7 +152,7 @@ def task_cleanup() -> dict[str, Any]:
     }
 
 
-def task_update_deps() -> dict[str, Any]:
+def task_deps_update() -> dict[str, Any]:
     """Update dependencies and run tests to verify."""
 
     def update_dependencies() -> None:
@@ -192,7 +192,7 @@ def task_update_deps() -> dict[str, Any]:
         print()
 
         # Run all checks
-        check_result = subprocess.run(["doit", "check"])
+        check_result = subprocess.run(["doit", "code_check"])
 
         print()
         if check_result.returncode == 0:
@@ -221,7 +221,7 @@ def task_update_deps() -> dict[str, Any]:
     }
 
 
-def task_fmt_pyproject() -> dict[str, Any]:
+def task_pyproject_format() -> dict[str, Any]:
     """Format pyproject.toml with pyproject-fmt."""
     return {
         "actions": ["uv run pyproject-fmt pyproject.toml"],
@@ -229,7 +229,7 @@ def task_fmt_pyproject() -> dict[str, Any]:
     }
 
 
-def task_completions() -> dict[str, Any]:
+def task_shell_completions() -> dict[str, Any]:
     """Generate shell completion scripts for doit tasks."""
 
     def generate_completions() -> None:
@@ -285,8 +285,8 @@ def task_completions() -> dict[str, Any]:
     }
 
 
-def task_completions_install() -> dict[str, Any]:
-    """Install doit completions to your shell config (~/.bashrc or ~/.zshrc)."""
+def task_shell_completions_install() -> dict[str, Any]:
+    """Install doit shell_completions to your shell config (~/.bashrc or ~/.zshrc)."""
 
     def install_completions() -> None:
         console = Console()
@@ -304,7 +304,7 @@ def task_completions_install() -> dict[str, Any]:
         # Check if completions exist
         if not os.path.exists(bash_completion) or not os.path.exists(zsh_completion):
             console.print("[yellow]Completions not found. Generating...[/yellow]")
-            subprocess.run(["doit", "completions"], check=True)
+            subprocess.run(["doit", "shell_completions"], check=True)
             console.print()
 
         # Source line to add (with unique marker for identification)

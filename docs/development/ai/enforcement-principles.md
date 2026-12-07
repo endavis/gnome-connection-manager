@@ -20,7 +20,7 @@ AI agents do not follow `AGENTS.md` consistently. Instructions alone are insuffi
 
 ### Why Instructions Alone Are Insufficient
 
-Even when `AGENTS.md` explicitly states "use `doit pr` instead of `gh pr create`", AI agents frequently ignore this guidance. The reasons include:
+Even when `AGENTS.md` explicitly states "use `doit pr_create` instead of `gh pr create`", AI agents frequently ignore this guidance. The reasons include:
 
 - **Context window limitations**: Instructions may fall out of context during long conversations
 - **Training data bias**: Models default to commonly-used patterns from their training
@@ -156,7 +156,7 @@ When hooks aren't available for a particular agent, fall back to agent-specific 
 type = "command"
 pattern = "gh\\s+pr\\s+create"
 action = "deny"
-reason = "BLOCKED: Use 'doit pr' instead of 'gh pr create'. See AGENTS.md."
+reason = "BLOCKED: Use 'doit pr_create' instead of 'gh pr create'. See AGENTS.md."
 ```
 
 ## Currently Enforced Processes
@@ -186,10 +186,10 @@ These patterns are blocked across all AI agents. Claude and Copilot both use the
 | Force push to protected branch | `git push --force origin main` | Hook | Hook | Hook + Config | Hook |
 | Delete protected branch | `git push origin --delete main`, `git branch -D main` | Hook | Hook | Hook | Hook |
 | Merge commit on protected branch | `git merge` (without `--ff-only`) on `main` | Hook | Hook | Hook | Hook |
-| `gh pr create` | Use `doit pr` instead | Hook | Hook | Hook + Config | Hook |
-| `gh issue create` | Use `doit issue` instead | Hook | Hook | Hook + Config | Hook |
+| `gh pr create` | Use `doit pr_create` instead | Hook | Hook | Hook + Config | Hook |
+| `gh issue create` | Use `doit issue_create` instead | Hook | Hook | Hook + Config | Hook |
 | `uv add` | User runs manually | Hook | Hook | Hook + Config | Hook |
-| `doit release*` | User runs manually | Hook | Hook | Hook + Config | Hook |
+| `doit release_create*` | User runs manually | Hook | Hook | Hook + Config | Hook |
 
 > **Note**: "Hook" = `block-dangerous-commands.py` through each agent's hook wiring. For Codex, "Config" refers to the additional approval-policy rules in `.codex/config.toml`.
 
@@ -252,7 +252,7 @@ Does the rule apply to ALL contributors (humans + AI)?
 | 2 | Prefer shared enforcement | One hook for multiple agents is better than separate configs |
 | 3 | Block by default | Allowlists are safer than denylists |
 | 4 | Fail closed | If enforcement fails, block the action rather than allow it |
-| 5 | Test enforcement | Hook tests run in CI via `doit check`; no manual step |
+| 5 | Test enforcement | Hook tests run in CI via `doit code_check`; no manual step |
 
 ## Block and Redirect Pattern
 
@@ -260,14 +260,14 @@ When blocking a command, provide an approved alternative when possible. This pro
 
 | Blocked Command | Alternative | What the Alternative Enforces |
 |-----------------|-------------|-------------------------------|
-| `gh issue create` | `doit issue --type=<type>` | Issue template format, required sections, auto-labeling |
-| `gh pr create` | `doit pr` | PR template format, proper description structure |
-| `doit release` | User runs manually | Human approval for releases |
+| `gh issue create` | `doit issue_create --type=<type>` | Issue template format, required sections, auto-labeling |
+| `gh pr create` | `doit pr_create` | PR template format, proper description structure |
+| `doit release_create` | User runs manually | Human approval for releases |
 | `uv add` | User runs manually | Human approval for new dependencies |
 
 **Why wrappers instead of just blocking?**
 
-1. **Enforces structure**: `doit issue` validates required sections, `doit pr` ensures proper format
+1. **Enforces structure**: `doit issue_create` validates required sections, `doit pr_create` ensures proper format
 2. **Reduces friction**: Agents can still complete tasks, just through compliant paths
 3. **Consistent output**: All issues/PRs follow the same template regardless of who creates them
 4. **Audit trail**: Wrapper can add metadata, logging, or additional checks

@@ -517,7 +517,7 @@ when the log shows that failure.
 **A grey rectangle is left on the Windows desktop after a tab is dragged.** It was a window
 WSLg kept for a drag's icon (#401), and GCM 2.3.0 fixed it, by beginning a tab's drag only
 once under Wayland (PR #504). A GCM older than 2.3.0 still leaves it: update GCM. Should a
-window be left behind all the same, from a GCM checkout in WSL, `doit wslg_windows` lists the
+window be left behind all the same, from a GCM checkout in WSL, `doit wslg_list` lists the
 windows of WSLg's `msrdc.exe` with their size and whether each is visible. It matches
 `C:\Program Files\WSL\msrdc.exe` by its whole path, so a Remote Desktop client's window is
 never listed; an `msrdc.exe` installed elsewhere is not matched either, but its path is shown

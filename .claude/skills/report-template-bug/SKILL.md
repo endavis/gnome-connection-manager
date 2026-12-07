@@ -1,6 +1,6 @@
 ---
 name: report-template-bug
-description: Use when, in a project made from pyproject-template, you find a bug in template-shipped tooling (`tools/doit/`, `tools/hooks/`, AI agent config, skills), or when the user says "report this upstream". Confirms the bug is upstream's by diffing the local file against the template at the recorded commit, reproduces it, checks whether a newer template already fixes it, looks for a duplicate, stops on a security finding, and files it with `doit issue --upstream`. Never patches the template file silently and never runs `gh issue create`.
+description: Use when, in a project made from pyproject-template, you find a bug in template-shipped tooling (`tools/doit/`, `tools/hooks/`, AI agent config, skills), or when the user says "report this upstream". Confirms the bug is upstream's by diffing the local file against the template at the recorded commit, reproduces it, checks whether a newer template already fixes it, looks for a duplicate, stops on a security finding, and files it with `doit issue_create --upstream`. Never patches the template file silently and never runs `gh issue create`.
 ---
 
 # Report a Template Bug
@@ -22,7 +22,7 @@ Not for a bug in this project's own code, and not for a feature request.
 
 Run `gh repo view --json nameWithOwner --jq .nameWithOwner`. If it prints
 `endavis/pyproject-template`, this is the template itself and there is no upstream: stop and file
-with `doit issue` as usual. `doit issue --upstream` refuses there too.
+with `doit issue_create` as usual. `doit issue_create --upstream` refuses there too.
 
 ### Step 1: Confirm it is upstream's bug
 
@@ -61,7 +61,7 @@ confirm the comment) instead of filing a new one.
 If the bug is a security finding (a vulnerability, a hook bypass, an injection, a leaked secret),
 file nothing public. Draft the report to a local file under `tmp/agents/<agent>/` and stop for the
 user, who submits it by the template's security policy,
-`https://github.com/endavis/pyproject-template/security/policy`. `doit issue --upstream` also
+`https://github.com/endavis/pyproject-template/security/policy`. `doit issue_create --upstream` also
 refuses security-related content.
 
 ### Step 6: File it
@@ -69,7 +69,7 @@ refuses security-related content.
 Write the body with the sections of the upstream bug template, then:
 
 ```bash
-uv run doit issue --upstream --type=fix --title="fix: <subject>" --body-file=tmp/agents/<agent>/upstream-issue.md
+uv run doit issue_create --upstream --type=fix --title="fix: <subject>" --body-file=tmp/agents/<agent>/upstream-issue.md
 ```
 
 The command validates the body against the upstream template, applies its labels, adds a footer

@@ -35,18 +35,18 @@ If you are not sure what state you are in, run `/ghi-status` at any time (Claude
 
 ### 2. Pick an issue
 
-Every change starts from an issue. Either list the open backlog with `gh issue list` and pick one, or create a new issue with `doit issue --type=<type>` (types are `feat`, `fix`, `refactor`, `docs`, `chore`). The template enforces Issue → Branch → Commit → PR → Merge; there is no supported path that skips the issue.
+Every change starts from an issue. Either list the open backlog with `gh issue list` and pick one, or create a new issue with `doit issue_create --type=<type>` (types are `feat`, `fix`, `refactor`, `docs`, `chore`). The template enforces Issue → Branch → Commit → PR → Merge; there is no supported path that skips the issue.
 
 For the rest of this walkthrough assume you have picked issue number `42`.
 
 ### 3. "implement issue 42"
 
-Say "implement issue 42" in the main conversation — no slash command, just natural language. The shared `implement-issue` skill (`.agents/skills/implement-issue/SKILL.md`, generated for Claude by `doit skills_sync`) takes it from there:
+Say "implement issue 42" in the main conversation — no slash command, just natural language. The shared `implement-issue` skill (`.agents/skills/implement-issue/SKILL.md`, generated for Claude by `doit agent_skills_sync`) takes it from there:
 
-1. It creates a [worktree](../doit-tasks-reference.md#worktree) at `worktrees/<type>/42-…` on a new branch whose type is derived from the issue's labels — for example, a `feature` issue becomes `worktrees/feat/42-add-caching-layer` — and does all the work there. Your main checkout is left as it is, not switched and not pulled. If you are already on a branch for this issue, or a worktree for it exists, it resumes there instead.
+1. It creates a [worktree](../doit-tasks-reference.md#worktree_create) at `worktrees/<type>/42-…` on a new branch whose type is derived from the issue's labels — for example, a `feature` issue becomes `worktrees/feat/42-add-caching-layer` — and does all the work there. Your main checkout is left as it is, not switched and not pulled. If you are already on a branch for this issue, or a worktree for it exists, it resumes there instead.
 2. It decides whether to plan first: the issue carries `needs-adr`, the change touches more than about three files or adds a module, or more than one approach is reasonable. **There is no approval wait** — if it plans, the plan is posted straight to the issue as a comment with the header `## Implementation Plan for #42: <title>`. A planner subagent writes it, unless the host already posted a findings comment this run and cites it, in which case the host writes it and a review-only pass checks the draft first.
-3. It spawns a subagent (Claude's is `implement-worker`) to do the heavy work: re-read `AGENTS.md`, fetch the plan (or use the issue body directly), create files, write tests, and run only the touched tests, `doit lint` and `doit type_check`, fixing failures rather than giving up. It does not run `doit check`. The main conversation context receives only the subagent's summary.
-4. It runs the single full `doit check` and `doit docs_build`, commits with `git commit` in the CONTRIBUTING format, pushes, and opens the PR with `doit pr` — `Addresses #42` included. **There is no approval wait here either** — this is the trade for collapsing three commands into one.
+3. It spawns a subagent (Claude's is `implement-worker`) to do the heavy work: re-read `AGENTS.md`, fetch the plan (or use the issue body directly), create files, write tests, and run only the touched tests, `doit code_lint` and `doit code_type_check`, fixing failures rather than giving up. It does not run `doit code_check`. The main conversation context receives only the subagent's summary.
+4. It runs the single full `doit code_check` and `doit docs_build`, commits with `git commit` in the CONTRIBUTING format, pushes, and opens the PR with `doit pr_create` — `Addresses #42` included. **There is no approval wait here either** — this is the trade for collapsing three commands into one.
 5. It watches `gh pr checks` and fixes any failing job other than `require-label` for up to 3 rounds, then stops and reports whatever is still red.
 
 What you'll see at the end (illustrative — yours will look different):
@@ -74,7 +74,7 @@ If your checkout holds work you want left alone, do not run this step there: see
 
 ### 4. Review the PR
 
-Review the diff on GitHub. If you have a second agent CLI installed and want another opinion, run `/multi-review claude codex` to have both agents independently review the PR and synthesize their findings for your approval before posting, or `/multi-adversarial-review claude codex` for an adversarial challenge instead. For small fixes, just edit directly, run `doit check`, commit, and push — there is no need to re-run the whole skill.
+Review the diff on GitHub. If you have a second agent CLI installed and want another opinion, run `/multi-review claude codex` to have both agents independently review the PR and synthesize their findings for your approval before posting, or `/multi-adversarial-review claude codex` for an adversarial challenge instead. For small fixes, just edit directly, run `doit code_check`, commit, and push — there is no need to re-run the whole skill.
 
 ### 5. Merge
 
@@ -92,10 +92,10 @@ That is the full loop.
 
 ## When your checkout holds other work
 
-Step 3 already gives each issue its own [worktree](../doit-tasks-reference.md#worktree), so this is the rare manual case: you want to create the worktree yourself, or start the session inside one. Create it before step 3 and start Claude Code there:
+Step 3 already gives each issue its own [worktree](../doit-tasks-reference.md#worktree_create), so this is the rare manual case: you want to create the worktree yourself, or start the session inside one. Create it before step 3 and start Claude Code there:
 
 ```bash
-doit worktree --branch=feat/42-add-caching-layer
+doit worktree_create --branch=feat/42-add-caching-layer
 cd worktrees/feat/42-add-caching-layer
 direnv allow  # direnv users: switches the shell to the worktree's .venv
 claude

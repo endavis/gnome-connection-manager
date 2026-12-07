@@ -2,7 +2,7 @@
 
 `main()` sets `GCM_DATA_DIR`, `GCM_GLADE_DIR` and `GCM_SCRIPTS_DIR` for the GCM it starts,
 and a shell in a GCM tab inherits them. `app.py` takes its data folder from the first when
-it is imported, so `doit check` run from a tab tested the checkout's code against the
+it is imported, so `doit code_check` run from a tab tested the checkout's code against the
 running GCM's glade file and scripts. `pytest_configure` clears the three.
 
 Nothing here imports the package or takes `app_module`, and it tests no code mutmut mutates,
@@ -25,7 +25,7 @@ DATA_VARIABLES = ("GCM_DATA_DIR", "GCM_GLADE_DIR", "GCM_SCRIPTS_DIR")
 def test_the_suite_does_not_inherit_the_data_paths_a_gcm_tab_sets() -> None:
     """With them inherited the suite read the running GCM's `data/`, not the checkout's.
 
-    Run from a GCM tab, `doit check` then failed tests that pass without them. Nothing sets
+    Run from a GCM tab, `doit code_check` then failed tests that pass without them. Nothing sets
     them on CI, so this passes there whatever `pytest_configure` does: the next test is the
     one that can fail there.
     """

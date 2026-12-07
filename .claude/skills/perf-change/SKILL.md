@@ -1,6 +1,6 @@
 ---
 name: perf-change
-description: Use when optimizing performance-sensitive code, when asked to make something faster, or before claiming a speedup for a change. Takes a measured baseline with `doit benchmark_save`, profiles with the standard library's cProfile to find where the time goes, makes the change, then compares with `doit benchmark_compare` and pastes the table into the PR. Requires a benchmark for the changed path in `tests/benchmarks/` before optimizing it, and `doit check` to pass, since a faster wrong answer is a regression.
+description: Use when optimizing performance-sensitive code, when asked to make something faster, or before claiming a speedup for a change. Takes a measured baseline with `doit benchmark_save`, profiles with the standard library's cProfile to find where the time goes, makes the change, then compares with `doit benchmark_compare` and pastes the table into the PR. Requires a benchmark for the changed path in `tests/benchmarks/` before optimizing it, and `doit code_check` to pass, since a faster wrong answer is a regression.
 ---
 
 # Perf Change
@@ -12,7 +12,7 @@ The function or path to make faster, and why (what's slow, or where it came from
 report, a benchmark trend), come from the user's request or the task that needs it. If neither says,
 ask what needs to be faster and why before doing anything else.
 
-This project ships `tests/benchmarks/`, `doit benchmark`, `doit benchmark_save`, `doit
+This project ships `tests/benchmarks/`, `doit benchmark_run`, `doit benchmark_save`, `doit
 benchmark_compare`, and a benchmark-tracking CI workflow — none of it measures anything unless you run
 it, in the order that keeps a claimed speedup honest. The `verified-claims` skill exists to stop
 exactly the failure this skill is for: an agent reporting a speedup it never measured.
@@ -39,7 +39,7 @@ default (`--benchmark-disable` in `pyproject.toml`'s `addopts`; see `tests/bench
 and `tests/test_mutmut_config.py` leaves that directory out of mutation testing on purpose — they time
 the package and assert nothing, so they cannot kill a mutant.
 
-Run `doit benchmark` once to confirm the benchmark collects and passes before you rely on it.
+Run `doit benchmark_run` once to confirm the benchmark collects and passes before you rely on it.
 
 ### Step 2: Baseline
 
@@ -92,10 +92,10 @@ rerun until the number looks better.
 ### Step 6: Validate and record
 
 ```bash
-doit check
+doit code_check
 ```
 
-**`doit check` must pass; a faster wrong answer is a regression.** Never edit a test to make it pass.
+**`doit code_check` must pass; a faster wrong answer is a regression.** Never edit a test to make it pass.
 Stop and report the failure instead.
 
 Carry the comparison table, what Step 3 found, and what Step 4 changed into the PR description; a

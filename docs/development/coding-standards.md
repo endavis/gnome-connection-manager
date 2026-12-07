@@ -30,7 +30,7 @@ Guidelines for exceptions, typing, structure, testing, and documentation to keep
 
 - Use typed functions with explicit return types
 - Prefer specific exceptions over generic ones
-- Run `doit format && doit lint && uv run pytest` before submitting
+- Run `doit code_format && doit code_lint && uv run pytest` before submitting
 
 ## Coding Standards
 
@@ -207,8 +207,8 @@ def process_file(path: str) -> None:
 ### Coverage Requirements
 
 - **Minimum coverage target**: ≥70%
-- **Commands**: `uv run pytest` or `doit test`
-- **Coverage report**: `doit coverage`
+- **Commands**: `uv run pytest` or `doit code_test`
+- **Coverage report**: `doit code_coverage`
 
 ### Testing Guidelines
 
@@ -309,13 +309,13 @@ Run these before every commit:
 
 ```bash
 # Format code
-doit format
+doit code_format
 
 # Lint code
-doit lint
+doit code_lint
 
 # Type check
-doit type_check
+doit code_type_check
 
 # Run tests
 uv run pytest
@@ -333,7 +333,7 @@ All checks should pass in CI:
 
 ### Known gate blind spot: unused module-level constants
 
-`doit check` does **not** detect an unused module-level constant whose name begins with an
+`doit code_check` does **not** detect an unused module-level constant whose name begins with an
 underscore. Verified against each tool in the stack:
 
 | Tool | Behaviour |
@@ -352,7 +352,7 @@ Lowering that threshold is not a workable fix: at 60% this repo produces 57 find
 
 **What this means in practice:** an editor with a Python language server will grey out an unused
 private constant, but CI will not fail on it. Treat the "unused symbol" hint as real signal even
-though `doit check` is green. See issue #700.
+though `doit code_check` is green. See issue #700.
 
 ### Import Compatibility
 
@@ -450,7 +450,7 @@ This project uses [vulture](https://github.com/jendrikseipp/vulture) to detect u
 
 ```bash
 # Run dead code detection
-doit deadcode
+doit code_deadcode
 ```
 
 ### What Vulture Detects
@@ -514,7 +514,7 @@ Vulture may report false positives for code that's used dynamically. Common exam
 
 ### Best Practices
 
-- Run `doit deadcode` periodically during development
+- Run `doit code_deadcode` periodically during development
 - Remove genuinely unused code promptly
 - Document why code is kept if it appears unused but is needed
 - Keep the confidence threshold at 80+ to avoid noise
@@ -529,10 +529,10 @@ This project uses [radon](https://radon.readthedocs.io/) to analyze code complex
 
 ```bash
 # Analyze cyclomatic complexity (A-F grades)
-doit complexity
+doit code_complexity
 
 # Analyze maintainability index (A-F grades)
-doit maintainability
+doit code_maintainability
 ```
 
 ### Metrics Explained
@@ -603,7 +603,7 @@ def process(data, mode):
 
 ### Best Practices
 
-- Run `doit complexity` before submitting PRs
+- Run `doit code_complexity` before submitting PRs
 - Refactor functions with CC > 10
 - Document exceptions where high complexity is justified
 - Use maintainability index to identify modules needing attention
@@ -619,12 +619,12 @@ def process(data, mode):
 ### Lint/Format Failures
 
 **Symptom**: Ruff reports violations
-**Fix**: Run `doit format && doit lint` and address the violations
+**Fix**: Run `doit code_format && doit code_lint` and address the violations
 
 ### Coverage Drop
 
 **Symptom**: Coverage below threshold
-**Fix**: Add/adjust tests for new code paths; use `doit coverage` to see coverage report
+**Fix**: Add/adjust tests for new code paths; use `doit code_coverage` to see coverage report
 
 ### Import Breakage After Refactor
 

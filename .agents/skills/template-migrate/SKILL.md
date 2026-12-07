@@ -144,11 +144,11 @@ Do not change anything. Establish:
   owner's rules win unless they say otherwise.
 - **Entry points** — console scripts, plugin entry points.
 - **Versioning** — hardcoded `__version__`, `setup.py` version, setuptools-scm, bumpversion. The
-  template derives the version from git tags via hatch-vcs, but `doit release` also supports a
+  template derives the version from git tags via hatch-vcs, but `doit release_create` also supports a
   static version (`version_provider` other than `"scm"`, plus `version_files` in
   `[tool.commitizen]`). Which one this project keeps is a Step 4 question.
 - **Changelog** — hand-written, generated, or none. The template sets
-  `update_changelog_on_bump = true`, so `doit release` regenerates `CHANGELOG.md` from commit
+  `update_changelog_on_bump = true`, so `doit release_create` regenerates `CHANGELOG.md` from commit
   subjects; `false` keeps a hand-written one.
 - **Docs** — Sphinx, mkdocs, none. The template ships mkdocs.
 - **License and changelog** — both are merge-don't-overwrite files.
@@ -177,11 +177,11 @@ Ask about at least these, whenever the inventory leaves them open:
   agent configuration. Ask whether to merge the template's rules into theirs, keep theirs untouched,
   or take the template's wholesale — and default to preserving theirs.
 - **Versioning.** Adopt the template's tag-derived version (hatch-vcs), or keep a static version
-  through `version_provider` and `version_files`? Both work with `doit release`; see the template's
+  through `version_provider` and `version_files`? Both work with `doit release_create`; see the template's
   `docs/development/release-and-automation.md`, section "Downstream opt-ins: static version and
   hand-written changelog". Fetch it from `$RAW/` like the rest.
 - **Changelog.** Keep a hand-written `CHANGELOG.md` (`update_changelog_on_bump = false`), or let
-  `doit release` generate it from commit subjects (the template's default, which rewrites the file)?
+  `doit release_create` generate it from commit subjects (the template's default, which rewrites the file)?
 - **`authors` vs `maintainers`.** The template ships `authors` only and the configurator asks for
   one name. If the project distinguishes them, that split has to be restored by hand.
 - **The flat → `src/` move**, if applicable. It is the most invasive step and worth confirming they
@@ -237,8 +237,8 @@ Requirements for the plan body:
 - **Carry the traps** the checklist and consumer notes name:
   - With the template's default versioning, the version comes from git tags via hatch-vcs. Never
     edit the version in `pyproject.toml`. A project that keeps a static version sets
-    `version_provider` and `version_files` instead, and `doit release` bumps them.
-  - With `update_changelog_on_bump = true`, the template's default, `doit release` regenerates
+    `version_provider` and `version_files` instead, and `doit release_create` bumps them.
+  - With `update_changelog_on_bump = true`, the template's default, `doit release_create` regenerates
     `CHANGELOG.md`. A merged hand-written changelog needs that key set to `false`.
   - `manage.py configure` installs the template's `README.template.md` as `README.md`. The
     owner's README content, backed up to `README.md.old`, is merged into that file afterwards.
@@ -247,7 +247,7 @@ Requirements for the plan body:
   - `doit pre_commit_install` must be run — and re-run after any later config change, because the
     config declares `commit-msg` among its hook types, and an older install lacks it.
   - `manage.py repo` applies the GitHub-side configuration a migrated project does not get
-    automatically; `doit publish_setup` handles PyPI trusted publishing. Both are separate steps
+    automatically; `doit repo_publish_setup` handles PyPI trusted publishing. Both are separate steps
     after the migration commit.
   - Record the template commit as the sync point with
     `python tools/pyproject_template/manage.py sync`, or `template-sync` has no baseline
@@ -278,8 +278,8 @@ If and only if the owner approves:
    project**, which rewrites placeholders and renames `src/package_name` to the real package. This
    is the one mechanical step that is properly automated; use it rather than hand-editing.
 4. Work the judgement steps one at a time, stopping after each for the owner to look.
-5. `uv sync --all-extras --dev`, `doit pre_commit_install`, `doit check`.
-6. Follow the plan's "After the migration" section for `manage.py repo` and `doit publish_setup`.
+5. `uv sync --all-extras --dev`, `doit pre_commit_install`, `doit code_check`.
+6. Follow the plan's "After the migration" section for `manage.py repo` and `doit repo_publish_setup`.
 
 **Never edit a test to make it pass.** A test that breaks during migration is telling you an import
 moved or a dependency did not survive the merge. Fix the cause.

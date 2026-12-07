@@ -1,4 +1,4 @@
-"""What `doit worktree` builds, and what `doit pr_merge` leaves of it (#327, #332).
+"""What `doit worktree_create` builds, and what `doit pr_merge` leaves of it (#327, #332).
 
 The vendored task builds the worktree's .venv with `uv sync` alone, which leaves out the
 system's site packages, the only place PyGObject comes from. In a worktree `gi` did not
@@ -62,7 +62,7 @@ def faked(tmp_path, monkeypatch):
 
 def create_worktree():
     """Run the task's actions in order, as doit does."""
-    for action in gcm.task_worktree()["actions"]:
+    for action in gcm.task_worktree_create()["actions"]:
         action(branch=BRANCH)
 
 
@@ -118,12 +118,14 @@ def test_a_failed_build_keeps_the_worktree_and_says_what_to_run(faked, capsys):
 
 
 def test_dodo_installs_the_override_whichever_task_discovery_finds(monkeypatch):
-    """Both git.py and gcm.py define task_worktree, and discovery's order is rglob's."""
-    monkeypatch.setattr("tools.doit.discover_tasks", lambda: {"task_worktree": git.task_worktree})
+    """Both git.py and gcm.py define task_worktree_create, and discovery's order is rglob's."""
+    monkeypatch.setattr(
+        "tools.doit.discover_tasks", lambda: {"task_worktree_create": git.task_worktree_create}
+    )
 
     tasks = runpy.run_path(str(REPO / "dodo.py"))
 
-    assert tasks["task_worktree"] is gcm.task_worktree
+    assert tasks["task_worktree_create"] is gcm.task_worktree_create
 
 
 def git_in(folder, *args):
@@ -189,7 +191,7 @@ def exporting_uv(tmp_path, monkeypatch):
 
 def run_audit():
     """Run the task's actions in order, as doit does, stopping at a failed one."""
-    return all(action() is not False for action in gcm.task_audit()["actions"])
+    return all(action() is not False for action in gcm.task_deps_audit()["actions"])
 
 
 def test_the_audit_reads_an_export_made_outside_the_tree_and_removes_it(exporting_uv):
@@ -227,7 +229,7 @@ def test_a_failed_export_or_audit_fails_the_task_and_leaves_nothing(exporting_uv
 
 
 def test_a_sandbox_under_tmp_does_not_keep_the_worktree(scratch):
-    """`doit sandbox` (#506) keeps its HOME in tmp/sandbox_cache, which `*_cache` covers."""
+    """`doit app_sandbox` (#506) keeps its HOME in tmp/sandbox_cache, which `*_cache` covers."""
     home = scratch / "tmp" / "sandbox_cache"
     (home / ".config" / "gcm").mkdir(parents=True)
     (home / ".config" / "gcm" / "gcm.conf").write_text("[options]\n")

@@ -33,7 +33,9 @@ import yaml
 CONFIG_PATH = Path(__file__).parent.parent / ".github" / "dependabot.yml"
 
 AUTOMERGE_CONFIG_PATH = Path(__file__).parent.parent / ".github" / "automerge-config.json"
-CATCH_ALL_GROUP = "minor-and-patch"
+# Catch-all group per ecosystem. The names differ so the two weekly PRs do not
+# both read "the minor-and-patch group" and look like duplicates (issue #1363).
+CATCH_ALL_GROUPS = {"uv": "uv-minor-and-patch", "github-actions": "actions-minor-and-patch"}
 
 # The two halves of the CodeQL action that must always bump together.
 CODEQL_SUBACTIONS = ("github/codeql-action/init", "github/codeql-action/analyze")
@@ -161,7 +163,7 @@ class TestCatchAllGroup:
     def test_each_ecosystem_has_catch_all(self) -> None:
         """Each ecosystem batches minor and patch bumps into one group."""
         for eco in self.ECOSYSTEMS:
-            spec = _ecosystem_block(eco)["groups"][CATCH_ALL_GROUP]
+            spec = _ecosystem_block(eco)["groups"][CATCH_ALL_GROUPS[eco]]
             assert spec["patterns"] == ["*"], eco
             assert spec["update-types"] == ["minor", "patch"], eco
 
@@ -170,8 +172,8 @@ class TestCatchAllGroup:
     # ``github/codeql-action*``, can never match a sensitive glob.
     SENSITIVE_PARITY_GROUPS = (
         ("uv", "dev-dependencies"),
-        ("uv", CATCH_ALL_GROUP),
-        ("github-actions", CATCH_ALL_GROUP),
+        ("uv", CATCH_ALL_GROUPS["uv"]),
+        ("github-actions", CATCH_ALL_GROUPS["github-actions"]),
     )
 
     def test_groups_exclude_exactly_the_sensitive_dependencies(self) -> None:
@@ -187,6 +189,20 @@ class TestCatchAllGroup:
                 "automerge-config.json; a sensitive bump would hold the whole batch"
             )
 
+    def test_group_names_are_unique_across_ecosystems(self) -> None:
+        """No two ecosystems share a group name (issue #1363).
+
+        Groups are scoped per ecosystem, so a shared name never merges PRs; it
+        only makes two separate PRs look like duplicates.
+        """
+        seen: dict[str, str] = {}
+        updates: list[dict[str, Any]] = _load_config()["updates"]
+        for block in updates:
+            eco = block["package-ecosystem"]
+            for name in block.get("groups", {}):
+                assert name not in seen, f"group {name!r} is in both {seen[name]} and {eco}"
+                seen[name] = eco
+
     def test_catch_all_is_last_group(self) -> None:
         """A dependency matching several groups goes to the first listed.
 
@@ -194,17 +210,17 @@ class TestCatchAllGroup:
         """
         for eco in self.ECOSYSTEMS:
             names = list(_ecosystem_block(eco)["groups"])
-            assert names[-1] == CATCH_ALL_GROUP, f"{eco}: catch-all must be last, got {names}"
+            assert names[-1] == CATCH_ALL_GROUPS[eco], f"{eco}: catch-all must be last, got {names}"
 
     def test_codeql_precedes_catch_all(self) -> None:
         """``codeql-action`` is listed before the catch-all so the pair bumps together."""
         names = list(_github_actions_block()["groups"])
-        assert names.index("codeql-action") < names.index(CATCH_ALL_GROUP)
+        assert names.index("codeql-action") < names.index(CATCH_ALL_GROUPS["github-actions"])
 
     def test_uv_dev_dependencies_precede_catch_all(self) -> None:
         """``dev-dependencies`` keeps its members ahead of the catch-all."""
         names = list(_ecosystem_block("uv")["groups"])
-        assert names.index("dev-dependencies") < names.index(CATCH_ALL_GROUP)
+        assert names.index("dev-dependencies") < names.index(CATCH_ALL_GROUPS["uv"])
 
 
 class TestSemverUnclassifiableUpdates:

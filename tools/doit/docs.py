@@ -35,7 +35,7 @@ def task_docs_deploy() -> dict[str, Any]:
     }
 
 
-def task_spell_check() -> dict[str, Any]:
+def task_code_spell_check() -> dict[str, Any]:
     """Check spelling in code and documentation."""
     return {
         "actions": [

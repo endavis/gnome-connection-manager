@@ -145,7 +145,7 @@ See [`docs/development/ai/rule-files.md`](../../docs/development/ai/rule-files.m
 
 ## What NOT to put in a rule-shaped skill
 
-- **Broad workflow rules** — things like "never commit to main" or "always run `doit check`" belong
+- **Broad workflow rules** — things like "never commit to main" or "always run `doit code_check`" belong
   in `AGENTS.md`, not here. Rule-shaped skills are for stack-specific self-checks, not universal
   workflow.
 - **Generic best-practices** — "prefer composition over inheritance", "write type annotations" —

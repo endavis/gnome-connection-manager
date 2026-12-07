@@ -53,8 +53,8 @@ jobs:
             const pr = context.payload.pull_request;
             const body = pr.body || '';
 
-            // `doit release` opens release PRs from release/vX.Y.Z;
-            // `doit release --issue=N` links an issue when a project tracks one per release.
+            // `doit release_create` opens release PRs from release/vX.Y.Z;
+            // `doit release_create --issue=N` links an issue when a project tracks one per release.
             if (pr.head.ref.startsWith('release/v')) {
               console.log('✅ Release PR - issue link not required');
               return;

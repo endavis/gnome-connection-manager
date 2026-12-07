@@ -2,9 +2,9 @@
   "version": "2.0.0",
   "tasks": [
     {
-      "label": "doit check",
+      "label": "doit code_check",
       "type": "shell",
-      "command": "doit check",
+      "command": "doit code_check",
       "group": {
         "kind": "test",
         "isDefault": true
@@ -16,9 +16,9 @@
       }
     },
     {
-      "label": "doit test",
+      "label": "doit code_test",
       "type": "shell",
-      "command": "doit test",
+      "command": "doit code_test",
       "group": "test",
       "problemMatcher": [],
       "presentation": {
@@ -27,9 +27,9 @@
       }
     },
     {
-      "label": "doit format",
+      "label": "doit code_format",
       "type": "shell",
-      "command": "doit format",
+      "command": "doit code_format",
       "group": "build",
       "problemMatcher": [],
       "presentation": {
@@ -38,9 +38,9 @@
       }
     },
     {
-      "label": "doit lint",
+      "label": "doit code_lint",
       "type": "shell",
-      "command": "doit lint",
+      "command": "doit code_lint",
       "group": "build",
       "problemMatcher": [
         "$eslint-compact"

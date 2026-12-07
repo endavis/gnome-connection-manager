@@ -77,7 +77,7 @@ Before generating any plan, fetch the issue context the Planner brief reads, onc
 agent (your own inline run and every delegated one):
 
 ```bash
-doit delegation_context --kind=issue --n=<issue> --out=tmp/agents/<host>/multi-plan-<issue>/
+doit agent_context --kind=issue --n=<issue> --out=tmp/agents/<host>/multi-plan-<issue>/
 ```
 
 #### You (the agent running this skill)

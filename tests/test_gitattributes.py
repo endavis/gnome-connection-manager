@@ -1,7 +1,7 @@
 """Guard the repo-root ``.gitattributes`` that keeps working files LF (#1288).
 
 Without it, ``core.autocrlf=true`` on Windows checks files out CRLF and
-``doit format_check`` fails against ruff's ``line-ending = "lf"``.
+``doit code_format_check`` fails against ruff's ``line-ending = "lf"``.
 """
 
 from __future__ import annotations

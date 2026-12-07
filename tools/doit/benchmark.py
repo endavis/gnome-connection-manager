@@ -5,7 +5,7 @@ from typing import Any
 from doit.tools import title_with_actions
 
 
-def task_benchmark() -> dict[str, Any]:
+def task_benchmark_run() -> dict[str, Any]:
     """Run performance benchmarks."""
     return {
         "actions": ["uv run pytest tests/benchmarks/ --benchmark-enable --benchmark-only -v"],

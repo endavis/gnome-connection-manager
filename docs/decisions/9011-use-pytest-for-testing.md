@@ -32,4 +32,4 @@ pytest minimizes boilerplate (plain functions, no classes required), has a power
 
 - [CI/CD Testing Guide](../development/ci-cd-testing.md)
 - [Coding Standards](../development/coding-standards.md)
-- [ADR-9032](9032-doit-test-divides-xdist-workers-among-the-users-live-test-runs.md): how many xdist workers `doit test` starts
+- [ADR-9032](9032-doit-test-divides-xdist-workers-among-the-users-live-test-runs.md): how many xdist workers `doit code_test` starts

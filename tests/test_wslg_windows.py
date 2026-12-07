@@ -1,4 +1,4 @@
-"""`doit wslg_windows` (#510): the windows of WSLg's own msrdc.exe, listed from WSL.
+"""`doit wslg_list` (#510): the windows of WSLg's own msrdc.exe, listed from WSL.
 
 Nothing here reaches a real PowerShell: `subprocess.run` raises in both modules that could
 call it, and the lister's output is made up. Its run on WSL is recorded on #510.
@@ -262,7 +262,7 @@ def test_run_powershell_asks_subprocess_for_utf8_text(monkeypatch: pytest.Monkey
 
 
 def test_the_task_runs_main_and_fails_outside_wsl(monkeypatch: pytest.MonkeyPatch) -> None:
-    task = gcm.task_wslg_windows()
+    task = gcm.task_wslg_list()
     assert task["verbosity"] == 2
     (action,) = task["actions"]
     calls: list[Sequence[str] | None] = []

@@ -99,7 +99,7 @@ tests and drift-checking the project did not already distinguish.
   import that cannot resolve.
 - **A project without a git working tree cannot run these three tests.** `committed_markdown_files`
   raises rather than silently scanning nothing; this is already true in effect today, since
-  `doit check`/CI always run inside a checkout.
+  `doit code_check`/CI always run inside a checkout.
 
 ## Related Issues
 

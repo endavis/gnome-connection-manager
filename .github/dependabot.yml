@@ -50,7 +50,7 @@ updates:
       # must equal `sensitive_dependencies` in .github/automerge-config.json
       # (tests/test_dependabot_config.py asserts it), or one sensitive bump would
       # hold the whole batch from auto-merge.
-      minor-and-patch:
+      uv-minor-and-patch:
         patterns:
           - "*"
         exclude-patterns:
@@ -89,7 +89,7 @@ updates:
         patterns:
           - "github/codeql-action*"
       # Catch-all, last on purpose; see the uv ecosystem above and issue #1221.
-      minor-and-patch:
+      actions-minor-and-patch:
         patterns:
           - "*"
         exclude-patterns:

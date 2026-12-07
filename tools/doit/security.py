@@ -13,7 +13,7 @@ def _make_tmp_dir() -> None:
     Path("tmp").mkdir(parents=True, exist_ok=True)
 
 
-def task_audit() -> dict[str, Any]:
+def task_deps_audit() -> dict[str, Any]:
     """Run security audit with pip-audit (requires security extras)."""
     return {
         "actions": [
@@ -28,7 +28,7 @@ def task_audit() -> dict[str, Any]:
     }
 
 
-def task_security() -> dict[str, Any]:
+def task_code_security() -> dict[str, Any]:
     """Run security checks with bandit (requires security extras)."""
     return {
         "actions": [
@@ -46,7 +46,7 @@ def task_security() -> dict[str, Any]:
     }
 
 
-def task_licenses() -> dict[str, Any]:
+def task_deps_licenses() -> dict[str, Any]:
     """Check licenses of dependencies (requires security extras)."""
     return {
         "actions": [
@@ -61,7 +61,7 @@ def task_licenses() -> dict[str, Any]:
     }
 
 
-def task_sbom() -> dict[str, Any]:
+def task_deps_sbom() -> dict[str, Any]:
     """Generate SBOM in CycloneDX format (requires security extras)."""
     return {
         "actions": [

@@ -953,7 +953,7 @@ def test_redirect_fires_only_on_a_commit_heredoc(
 # Heredoc-body hint (#1319)
 # ---------------------------------------------------------------------------
 
-_RELEASE = "doit " + "release"  # assembled so this file is not itself blocked
+_RELEASE = "doit " + "release_create"  # assembled so this file is not itself blocked
 _DATA_HEREDOC = f"cat > tmp/agents/claude/m.txt <<'EOF'\nfix: x\n\nthe {_RELEASE} task ran\nEOF"
 # The #1234 shape: an `mv` line, then a backtick span holding a pipe.
 _ISSUE_1234 = "cat > tmp/b.md <<'EOF'\nmv data/a data/b\n`a | b`\nEOF"
@@ -3027,7 +3027,7 @@ _QUALIFIED_RULES = [
     "gh pr merge 1",
     "gh issue create --title x",
     "uv add requests",
-    "doit release",
+    "doit release_create",
     "gh pr edit 1 --add-label ready-to-merge",
     "git merge feature/x",
     "printenv",

@@ -13,7 +13,7 @@ REPO = Path(__file__).resolve().parents[1]
 def test_coverage_measures_with_ctrace_not_sysmon() -> None:
     # Under sysmon, coverage's default on Python 3.14, every import of app.py that
     # app_module makes kept its memory: 533 MB over 200 tests against 239 MB under ctrace,
-    # measured. With every xdist worker growing so, two `doit check` runs filled the
+    # measured. With every xdist worker growing so, two `doit code_check` runs filled the
     # container (#523).
     settings = tomllib.loads((REPO / "pyproject.toml").read_text())
     assert settings["tool"]["coverage"]["run"]["core"] == "ctrace"

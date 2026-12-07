@@ -25,7 +25,7 @@ Based on the branch name, determine the workflow state:
 
 **If on `main`:**
 - No active work in progress
-- Suggest: start planning an issue (the current agent's plan workflow), or create one with `doit issue`
+- Suggest: start planning an issue (the current agent's plan workflow), or create one with `doit issue_create`
 
 **If on a feature branch (e.g., `feat/245-description`):**
 1. Extract the issue number from the branch name
@@ -76,6 +76,6 @@ Present a status summary and suggest what to do next:
 - **PR:** None
 
 ## Suggested next step
-Say "implement issue 245" to resume — it will pick up the uncommitted changes, run `doit check`,
+Say "implement issue 245" to resume — it will pick up the uncommitted changes, run `doit code_check`,
 commit, push, and open the PR.
 ```

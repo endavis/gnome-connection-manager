@@ -2,7 +2,7 @@
 
 Each shared workflow skill in :data:`SHARED_SKILLS` is written once, in
 `.agents/skills/<name>/SKILL.md`. Claude Code does not read `.agents/skills/`
-(verified against Claude Code 2.1.304), so :func:`task_skills_sync` copies each
+(verified against Claude Code 2.1.304), so :func:`task_agent_skills_sync` copies each
 one, byte for byte, to `.claude/skills/<name>/SKILL.md` — the path Claude does
 read. See ADR for the decision this task implements.
 """
@@ -98,7 +98,7 @@ def sync_skills(names: tuple[str, ...] = SHARED_SKILLS, root: Path = REPO_ROOT) 
     return written
 
 
-def task_skills_sync() -> dict[str, Any]:
+def task_agent_skills_sync() -> dict[str, Any]:
     """Generate Claude's `.claude/skills/` copies from the `.agents/skills/` source.
 
     Shared workflow skills are written once, in `.agents/skills/<name>/SKILL.md`.
@@ -127,7 +127,7 @@ def task_skills_sync() -> dict[str, Any]:
                 console.print(verbatim(f"Drifted: {', '.join(drifted)}", "red"))
                 console.print(
                     verbatim(
-                        "Run `doit skills_sync` to regenerate .claude/skills/ "
+                        "Run `doit agent_skills_sync` to regenerate .claude/skills/ "
                         "from .agents/skills/.",
                         "red",
                     )

@@ -150,6 +150,7 @@ ignore = [
 "tests/test_codeql_workflow.py" = ["TC"]
 "tests/test_workflow_action_pinning.py" = ["TC"]
 "tests/test_dependabot_*.py" = ["TC"]
+"tests/test_mutation_issue.py" = ["TC"]
 # The template's own tests, taken whole into a folder of their own (#324).
 "tests/template/*" = ["TC"]
 
@@ -214,19 +215,6 @@ disable_error_code = [
     "func-returns-value",
     "unused-ignore",
 ]
-
-[[tool.mypy.overrides]]
-# Taken from the template, which imports tests/doc_scan.py as `doc_scan` and
-# tests/hook_loader.py as `hook_loader`. tests/ is a package here and not there, so mypy
-# cannot find those modules, types what comes from them as Any, and reports each function
-# returning it: 3 errors, measured (#385), and 1 more for hook_loader (#580), reported
-# upstream as endavis/pyproject-template#1351: drop that module once a sync brings a fix.
-module = [
-    "tests.test_markdown_links",
-    "tests.test_instruction_pointers",
-    "tests.test_hook_dangerous_command_matrix",
-]
-disable_error_code = ["no-any-return"]
 
 # Bandit - security linter
 [tool.bandit]

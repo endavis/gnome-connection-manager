@@ -38,7 +38,7 @@ exclude = [
     # benchmarks: GCM releases by tag alone, as a wheel cannot supply GTK, and tests on the one
     # Ubuntu whose PyGObject it is built for. Then GitHub's release-notes categories, for
     # releases GCM does not make; the devcontainer, whose Python image has no GTK; and the shell
-    # completions, generated from the template's own task list, where `doit completions` writes
+    # completions, generated from the template's own task list, where `doit shell_completions` writes
     # GCM's.
     ".github/workflows/release.yml",
     ".github/workflows/testpypi.yml",

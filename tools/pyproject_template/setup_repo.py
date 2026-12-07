@@ -42,6 +42,7 @@ from cleanup import (  # noqa: E402  # sys.path is set up above
 
 # Import repo settings functions (aliased to avoid shadowing class methods)
 from repo_settings import (  # noqa: E402  # sys.path is set up above
+    configure_actions_event_policy as _configure_actions_event_policy,
     configure_branch_protection as _configure_branch_protection,
     configure_repository_settings as _configure_repository_settings,
     enable_github_pages as _enable_github_pages,
@@ -494,7 +495,7 @@ chore: configure project from template
                 Logger.info("You can install manually with: uv run pre-commit install")
 
             # Fix linting issues (including import ordering)
-            # Note: We run ruff directly with --fix because doit lint only checks,
+            # Note: We run ruff directly with --fix because doit code_lint only checks,
             # doesn't auto-fix. This fixes import ordering (I001) and other auto-fixable issues.
             Logger.info("Fixing linting issues with ruff...")
             subprocess.run(
@@ -506,7 +507,7 @@ chore: configure project from template
             # Format pyproject.toml using doit task
             Logger.info("Formatting pyproject.toml...")
             subprocess.run(
-                ["uv", "run", "doit", "fmt_pyproject"],
+                ["uv", "run", "doit", "pyproject_format"],
                 capture_output=True,
                 text=True,
             )
@@ -514,15 +515,15 @@ chore: configure project from template
             # Format code using doit task
             Logger.info("Formatting code with ruff...")
             subprocess.run(
-                ["uv", "run", "doit", "format"],
+                ["uv", "run", "doit", "code_format"],
                 capture_output=True,
                 text=True,
             )
 
             # Run validation checks BEFORE committing
-            Logger.info("Running validation checks (doit check)...")
+            Logger.info("Running validation checks (doit code_check)...")
             check_result = subprocess.run(
-                ["uv", "run", "doit", "check"],
+                ["uv", "run", "doit", "code_check"],
                 capture_output=False,
                 text=True,
             )
@@ -610,7 +611,7 @@ chore: apply code formatting
             print("  cd", self.config["repo_name"])
             print("  uv sync --all-extras")
             print("  uv run pre-commit install")
-            print("  uv run doit check")
+            print("  uv run doit code_check")
             print()
         except Exception as e:
             Logger.error(f"Development environment setup failed: {e}")
@@ -624,7 +625,7 @@ chore: apply code formatting
             print("  cd", self.config["repo_name"])
             print("  uv sync --all-extras")
             print("  uv run pre-commit install")
-            print("  uv run doit check")
+            print("  uv run doit code_check")
             print()
 
     def cleanup_template_suite(self) -> None:
@@ -697,15 +698,15 @@ To reinstall the template-sync suite later, run:
             traceback.print_exc()
 
     def verify_post_cleanup(self) -> None:
-        """Run ``doit check`` after template suite cleanup; log on failure.
+        """Run ``doit code_check`` after template suite cleanup; log on failure.
 
-        The wizard already runs ``doit check`` inside
+        The wizard already runs ``doit code_check`` inside
         :meth:`setup_development_environment`, but that runs *before*
         :meth:`cleanup_template_suite` removes ``bootstrap.py`` and the
         template management suite. Any task command that references files
         which cleanup just deleted would slip through undetected.
 
-        This method re-runs ``uv run doit check`` in the cloned project
+        This method re-runs ``uv run doit code_check`` in the cloned project
         directory after cleanup. Failure is treated leniently — matching the
         pattern in :meth:`setup_development_environment`: the wizard prints
         a clear diagnostic and continues to :meth:`print_manual_steps`. It
@@ -713,11 +714,11 @@ To reinstall the template-sync suite later, run:
         created and partially configured; forcing an exit here would leave
         the user with a half-set-up remote and no friendly path forward.
         """
-        Logger.step("Verifying project after cleanup (doit check)...")
+        Logger.step("Verifying project after cleanup (doit code_check)...")
 
         try:
             check_result = subprocess.run(
-                ["uv", "run", "doit", "check"],
+                ["uv", "run", "doit", "code_check"],
                 capture_output=False,
                 text=True,
             )
@@ -727,17 +728,18 @@ To reinstall the template-sync suite later, run:
             Logger.warning(f"Post-cleanup validation could not run: {e}")
             Logger.info(
                 "Validation failed *after* cleanup — the repo was created but "
-                "`doit check` currently fails; see output above"
+                "`doit code_check` currently fails; see output above"
             )
             return
 
         if check_result.returncode != 0:
             Logger.warning(
-                f"Post-cleanup `doit check` returned non-zero exit status {check_result.returncode}"
+                f"Post-cleanup `doit code_check` returned non-zero exit status "
+                f"{check_result.returncode}"
             )
             Logger.info(
                 "Validation failed *after* cleanup — the repo was created but "
-                "`doit check` currently fails; see output above"
+                "`doit code_check` currently fails; see output above"
             )
             return
 
@@ -758,6 +760,14 @@ To reinstall the template-sync suite later, run:
             repo_full=self.config["repo_full"],
             template_repo=self.TEMPLATE_FULL,
         )
+
+    def configure_actions_event_policy(self) -> None:
+        """Create the Actions event policy the dependabot workflows need.
+
+        Runs in the clone, so ``uv run doit repo_actions_policy`` has a checkout and
+        environment to run in; it never raises.
+        """
+        _configure_actions_event_policy(repo_full=self.config["repo_full"])
 
     def replicate_labels(self) -> None:
         """Replicate labels from template."""
@@ -845,9 +855,10 @@ To reinstall the template-sync suite later, run:
         1. Create GitHub repository (fail fast if there are auth/permission issues)
         2. Configure all GitHub settings (before cloning to avoid partial setup)
         3. Clone repository locally
-        4. Configure local files and development environment
+        4. Configure local files and development environment, then the Actions
+           event policy (needs the clone)
         5. Remove template management suite from the consumer project
-        6. Re-run ``doit check`` to confirm the post-cleanup tree is valid
+        6. Re-run ``doit code_check`` to confirm the post-cleanup tree is valid
         """
         self.print_banner()
         self.check_requirements()
@@ -869,12 +880,17 @@ To reinstall the template-sync suite later, run:
         self.configure_placeholders()
         self.setup_development_environment()
 
+        # The Actions event policy runs `uv run doit repo_actions_policy`, which needs
+        # the clone and its installed environment, so it cannot join the GitHub steps
+        # above that run before clone_repository().
+        self.configure_actions_event_policy()
+
         # Remove the template management suite from the spawned project.
         # Consumers don't use or maintain the template's own tooling; they
         # can re-install it later with `bootstrap.py --sync` if desired.
         self.cleanup_template_suite()
 
-        # Re-run `doit check` after cleanup to catch any stale references
+        # Re-run `doit code_check` after cleanup to catch any stale references
         # that survived the template-suite removal. Lenient — logs a
         # diagnostic and continues on failure so the wizard still reaches
         # print_manual_steps.

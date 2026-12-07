@@ -17,7 +17,7 @@ Accepted
 ## Decision
 
 **One shared skill, `implement-issue` (`.agents/skills/implement-issue/SKILL.md`, generated for
-Claude by `doit skills_sync`, ADR-9023), takes an open GitHub issue to an open PR in a single run,
+Claude by `doit agent_skills_sync`, ADR-9023), takes an open GitHub issue to an open PR in a single run,
 replacing `/<ai>:plan`, `/<ai>:implement`, `/ghi-finalize`, and the 28-file per-agent plan/implement
 matrix.**
 
@@ -29,9 +29,9 @@ matrix.**
 3. The coding step runs in a subagent (the skill's Coder brief; Claude's is
    `.claude/agents/implement-worker.md`). "Implement issue N with \<agent\>" hands only this step
    to that agent's CLI; every other step still runs in the host that received the request.
-4. The skill runs `doit check` and `doit docs_build`, commits with `git commit` in the
-   `.github/CONTRIBUTING.md` format (not `doit commit`, which is interactive), pushes, and opens the
-   PR with `doit pr`, carrying `Addresses #<n>`.
+4. The skill runs `doit code_check` and `doit docs_build`, commits with `git commit` in the
+   `.github/CONTRIBUTING.md` format (not `doit code_commit`, which is interactive), pushes, and opens the
+   PR with `doit pr_create`, carrying `Addresses #<n>`.
 5. It then watches `gh pr checks` and fixes any job other than `require-label` for **up to 3
    rounds**, stopping after the third to report every job still failing with a log excerpt.
 6. The skill **never** applies `ready-to-merge`, never merges, and never closes the issue — those
@@ -53,12 +53,12 @@ Getting from an issue to a PR used to take three commands, two of which waited f
 mode (approve the plan), then implement (no wait), then `ghi-finalize` (approve the commit and PR
 body). Each of the four agents also carried its own copy of the plan and implement files — 28 files
 differing only in invocation syntax — so a change to the shared contract (the plan-comment header,
-the branch-name pattern, `doit check`) had to be applied 28 times and checked by
+the branch-name pattern, `doit code_check`) had to be applied 28 times and checked by
 `tests/test_cross_agent_contract.py` doing the same thing 28 times over.
 
 Collapsing plan, implement, and finalize into one skill removes both costs at once: one approval
 wait rather than two, and one file per behavior rather than one file per (agent, action) cell. The
-behavior itself does not need four variants — deciding whether to plan, running `doit check`, and
+behavior itself does not need four variants — deciding whether to plan, running `doit code_check`, and
 opening a PR are not agent-specific decisions, the same insight ADR-9023 already applied to twelve
 other near-identical workflows. `implement-issue` is SHARED_SKILLS entry fourteen.
 

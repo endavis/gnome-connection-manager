@@ -1,4 +1,4 @@
-"""`doit translate` must compile the catalogs, and must not claim to when it has not (#101).
+"""`doit lang_compile` must compile the catalogs, and must not claim to when it has not (#101).
 
 The original justfile recipe iterated `lang/*/LC_MESSAGES/*.po`, which matches nothing --
 the sources are `lang/<lang>_<REGION>.po` and that directory holds the compiled `.mo`
@@ -80,7 +80,7 @@ def test_doit_reports_the_empty_case_as_a_failure(tmp_path):
     shutil.copytree(REPO / "tools", tree / "tools", ignore=shutil.ignore_patterns("__pycache__"))
 
     result = subprocess.run(
-        [sys.executable, "-m", "doit", "translate"],
+        [sys.executable, "-m", "doit", "lang_compile"],
         cwd=tree,
         capture_output=True,
         text=True,

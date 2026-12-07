@@ -92,10 +92,10 @@ teammate's machine, or CI, none of which ever see that local database.
 
 ```bash
 uv run pytest -m property <path>
-doit check
+doit code_check
 ```
 
-Run the scoped property tests first for fast feedback, then `doit check` before finishing. Stop at the
+Run the scoped property tests first for fast feedback, then `doit code_check` before finishing. Stop at the
 first failure and report it. Never edit a test to make it pass.
 
 ## Notes
