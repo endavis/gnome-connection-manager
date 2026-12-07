@@ -27,37 +27,71 @@ doit help <task_name>
 doit <task_name>
 ```
 
+## Naming Rule
+
+A task name is `<target>_<action>`: the first word names what the task acts on, the rest names what it does. Tasks for one target sort together in `doit list`, and the name tells you what a task touches before you read its help. `default` is the only exception, because `DOIT_CONFIG["default_tasks"]` wires it. Old names were removed with no aliases.
+
+The rule and its list of targets live in `tools/doit/naming.py`. `tests/template/test_doit_naming.py` fails when a discovered task breaks it. The rationale and the full old-to-new migration table are in [ADR-9033](../decisions/9033-doit-task-names-lead-with-the-target-they-act-on.md).
+
+| Target | Acts on |
+|--------|---------|
+| `adr` | Architecture decision records |
+| `agent` | AI agent skills, commands and delegation context |
+| `benchmark` | Performance benchmarks |
+| `ci` | CI run data |
+| `code` | Source code: tests, linting, formatting, analysis, commits |
+| `deps` | Dependencies: updates, audits, licenses, SBOM, the environment check |
+| `docs` | The documentation site |
+| `install` | Installing the project and dev tools |
+| `issue` | GitHub issues |
+| `package` | The built distribution |
+| `pr` | Pull requests |
+| `pre_commit` | Pre-commit hooks |
+| `pyproject` | `pyproject.toml` |
+| `release` | Releases, versions and the changelog |
+| `repo` | The GitHub repository: labels, Actions policy, environments, publishing setup |
+| `shell` | Shell completions |
+| `template` | Template cleanup |
+| `worktree` | Git worktrees |
+
 ## Task Categories
 
-| Category | Tasks | Description |
-|----------|-------|-------------|
-| [Testing](#testing-tasks) | `test`, `coverage`, `mutate` | Run tests, coverage, and mutation testing |
-| [Benchmarking](#benchmarking-tasks) | `benchmark`, `benchmark_save`, `benchmark_compare` | Performance benchmarks |
-| [Code Quality](#code-quality-tasks) | `format`, `lint`, `type_check`, `check` | Code formatting and linting |
-| [Code Analysis](#code-analysis-tasks) | `complexity`, `maintainability`, `deadcode` | Code metrics and analysis |
-| [Security](#security-tasks) | `security`, `audit`, `licenses`, `sbom` | Security scanning and SBOM |
-| [Documentation](#documentation-tasks) | `docs_serve`, `docs_build`, `docs_deploy`, `docs_toc` | Documentation management |
-| [Dependencies](#dependency-tasks) | `install`, `install_dev`, `update_deps` | Package management |
-| [GitHub Workflow](#github-workflow-tasks) | `issue`, `pr`, `pr_merge`, `adr`, `labels_sync`, `delegation_context`, `ci_timings`, `agent_cmd`, `env_create`, `env_list`, `publish_setup` | Issue, PR, and environment management |
-| [Release](#release-tasks) | `release`, `release_tag`, `publish` | Version and release management |
-| [Version](#version-tasks) | `bump`, `changelog` | Version bumping and changelog |
-| [Setup](#setup-tasks) | `pre_commit_install`, `completions`, `install_direnv`, `install_jq`, `worktree` | Development environment |
-| [Maintenance](#maintenance-tasks) | `cleanup`, `template_clean` | Project cleanup |
+| Target | Tasks | Description |
+|--------|-------|-------------|
+| `adr` | `adr_create` | Create an ADR |
+| `agent` | `agent_cmd`, `agent_context`, `agent_skills_sync` | Agent commands, delegation context and skills |
+| `benchmark` | `benchmark_run`, `benchmark_save`, `benchmark_compare` | Performance benchmarks |
+| `ci` | `ci_timings` | CI run timings |
+| `code` | `code_test`, `code_coverage`, `code_mutate`, `code_format`, `code_format_check`, `code_lint`, `code_type_check`, `code_spell_check`, `code_check`, `code_complexity`, `code_maintainability`, `code_deadcode`, `code_security`, `code_commit`, `code_cleanup` | Testing, quality, analysis, security scan, commit and cleanup |
+| `deps` | `deps_check`, `deps_update`, `deps_audit`, `deps_licenses`, `deps_sbom` | Dependency environment, updates, audit, licenses and SBOM |
+| `docs` | `docs_serve`, `docs_build`, `docs_deploy`, `docs_toc` | Documentation management |
+| `install` | `install_project`, `install_dev`, `install_direnv`, `install_gh`, `install_jq` | Project and dev tool installation |
+| `issue` | `issue_create` | Create an issue |
+| `package` | `package_build`, `package_publish`, `package_wheel_check` | Build, publish and verify the distribution |
+| `pr` | `pr_create`, `pr_merge` | Create and merge pull requests |
+| `pre_commit` | `pre_commit_install`, `pre_commit_run` | Pre-commit hooks |
+| `pyproject` | `pyproject_format` | Format `pyproject.toml` |
+| `release` | `release_create`, `release_tag`, `release_bump`, `release_changelog` | Version, changelog and release management |
+| `repo` | `repo_labels_sync`, `repo_actions_policy`, `repo_env_create`, `repo_env_list`, `repo_publish_setup` | Repository settings and environments |
+| `shell` | `shell_completions`, `shell_completions_install` | Shell completions |
+| `template` | `template_clean` | Template cleanup |
+| `worktree` | `worktree_create` | Create a git worktree |
+| (exception) | `default` | Runs when no task is named |
 
 ---
 
 ## Testing Tasks
 
-### `test`
+### `code_test`
 
 Run pytest with parallel execution for faster test runs.
 
 ```bash
-doit test
+doit code_test
 ```
 
 **What it does:**
-- Depends on `env_check` first, which warns (without failing) if `uv.lock` has drifted (#1033)
+- Depends on `deps_check` first, which warns (without failing) if `uv.lock` has drifted (#1033)
 - Runs `pytest -n <N> -q -rfE --tb=short` for parallel test execution with terse failure output: short tracebacks and a failure summary, no line per passing test (#1075)
 - `<N>` is the number of CPUs this process may use (`usable_cpu_count()` in `tools/doit/testing.py`), not `-n auto`: when psutil is installed, xdist's `auto` counts the host's physical cores, which in a CPU-limited container exceeds the CPUs the run may use (#1343)
 - When other pytest-xdist runs by the same user are live, `<N>` is `usable CPUs // (live xdist runs + 1)`, at least 1 (#1344). Runs are counted from live processes: `/proc` on Linux, `ps` on macOS; Windows and any failure count 0. Two runs that start in the same second can both see none. See [ADR-9032](../decisions/9032-doit-test-divides-xdist-workers-among-the-users-live-test-runs.md)
@@ -69,12 +103,12 @@ uv run pytest -n <N> -q -rfE --tb=short
 ```
 For per-test output, run pytest directly: `uv run pytest -n auto -v`.
 
-### `coverage`
+### `code_coverage`
 
 Run tests with coverage reporting.
 
 ```bash
-doit coverage
+doit code_coverage
 ```
 
 **What it does:**
@@ -92,12 +126,12 @@ uv run pytest --cov=src --cov-report=term-missing --cov-report=html:tmp/htmlcov 
 - HTML: `tmp/htmlcov/index.html`
 - XML: `tmp/coverage.xml`
 
-### `mutate`
+### `code_mutate`
 
 Run mutation testing with mutmut.
 
 ```bash
-doit mutate
+doit code_mutate
 ```
 
 **What it does:**
@@ -119,12 +153,12 @@ See [Mutation Testing](ci-cd-testing.md#mutation-testing) for details on interpr
 
 ## Benchmarking Tasks
 
-### `benchmark`
+### `benchmark_run`
 
 Run performance benchmarks.
 
 ```bash
-doit benchmark
+doit benchmark_run
 ```
 
 **What it does:**
@@ -176,12 +210,12 @@ uv run pytest tests/benchmarks/ --benchmark-enable --benchmark-only --benchmark-
 
 ## Code Quality Tasks
 
-### `format`
+### `code_format`
 
 Format code with ruff.
 
 ```bash
-doit format
+doit code_format
 ```
 
 **What it does:**
@@ -196,12 +230,12 @@ uv run ruff check --fix src/ tests/ tools/ bootstrap.py examples/
 `bootstrap.py` and `examples/` are appended only when present at the repo root — see
 `optional_root_files` / `optional_root_dirs` in `tools/doit/base.py`.
 
-### `format_check`
+### `code_format_check`
 
 Check code formatting without making changes.
 
 ```bash
-doit format_check
+doit code_format_check
 ```
 
 **What it does:**
@@ -214,12 +248,12 @@ uv run ruff format --check src/ tests/ tools/ bootstrap.py examples/
 ```
 `bootstrap.py` and `examples/` are appended only when present at the repo root.
 
-### `lint`
+### `code_lint`
 
 Run ruff linting checks.
 
 ```bash
-doit lint
+doit code_lint
 ```
 
 **What it does:**
@@ -232,12 +266,12 @@ uv run ruff check --output-format=concise src/ tests/ tools/ bootstrap.py exampl
 ```
 `bootstrap.py` and `examples/` are appended only when present at the repo root.
 
-### `type_check`
+### `code_type_check`
 
 Run mypy type checking.
 
 ```bash
-doit type_check
+doit code_type_check
 ```
 
 **What it does:**
@@ -249,12 +283,12 @@ doit type_check
 uv run mypy src/
 ```
 
-### `check`
+### `code_check`
 
 Run all quality checks in sequence.
 
 ```bash
-doit check
+doit code_check
 ```
 
 **What it does:**
@@ -263,22 +297,24 @@ doit check
 - Stops on first failure
 
 **Task dependencies:**
-- `env_check`
-- `format_check`
-- `lint`
-- `type_check`
-- `security` (if available)
-- `spell_check`
-- `wheel_check`
+- `deps_check`
+- `code_format_check`
+- `code_lint`
+- `code_type_check`
+- `code_deadcode`
+- `code_security` (if available)
+- `deps_audit`
+- `code_spell_check`
+- `package_wheel_check`
 - `docs_build`
-- `test`
+- `code_test`
 
-### `env_check`
+### `deps_check`
 
 Warn, without failing, when the installed environment has drifted from `uv.lock`.
 
 ```bash
-doit env_check
+doit deps_check
 ```
 
 **What it does:**
@@ -288,7 +324,7 @@ doit env_check
 
 **Why it exists (#1033):** it replaces the `uv-sync-on-pull`/`uv-sync-on-checkout` pre-commit hooks,
 which auto-ran `uv sync --all-extras --dev` on `git pull`/`git checkout`, before anyone had
-reviewed the branch. `check` and `test` both depend on this task first, so the reminder runs only
+reviewed the branch. `code_check` and `code_test` both depend on this task first, so the reminder runs only
 when a developer runs `doit` themselves, on a branch they have already decided to trust.
 
 **Equivalent command:**
@@ -296,12 +332,12 @@ when a developer runs `doit` themselves, on a branch they have already decided t
 uv sync --all-extras --dev --check
 ```
 
-### `spell_check`
+### `code_spell_check`
 
 Check spelling in code and documentation.
 
 ```bash
-doit spell_check
+doit code_spell_check
 ```
 
 **What it does:**
@@ -315,12 +351,12 @@ skip = ".git,*.lock,tmp,htmlcov"
 ignore-words-list = "crate"
 ```
 
-### `fmt_pyproject`
+### `pyproject_format`
 
 Format `pyproject.toml` with pyproject-fmt.
 
 ```bash
-doit fmt_pyproject
+doit pyproject_format
 ```
 
 **What it does:**
@@ -332,12 +368,12 @@ doit fmt_pyproject
 
 ## Code Analysis Tasks
 
-### `complexity`
+### `code_complexity`
 
 Analyze cyclomatic complexity with radon.
 
 ```bash
-doit complexity
+doit code_complexity
 ```
 
 **What it does:**
@@ -363,12 +399,12 @@ doit complexity
 uv run radon cc src/ -a -s
 ```
 
-### `maintainability`
+### `code_maintainability`
 
 Analyze maintainability index with radon.
 
 ```bash
-doit maintainability
+doit code_maintainability
 ```
 
 **What it does:**
@@ -390,12 +426,12 @@ doit maintainability
 uv run radon mi src/ -s
 ```
 
-### `deadcode`
+### `code_deadcode`
 
 Detect unused code with vulture.
 
 ```bash
-doit deadcode
+doit code_deadcode
 ```
 
 **What it does:**
@@ -423,12 +459,12 @@ See [Coding Standards - Dead Code Detection](coding-standards.md#dead-code-detec
 
 ## Security Tasks
 
-### `security`
+### `code_security`
 
 Run static security analysis with bandit.
 
 ```bash
-doit security
+doit code_security
 ```
 
 **What it does:**
@@ -439,12 +475,12 @@ doit security
 
 **Requires:** the `security` extra, which `doit install_dev` installs
 
-### `audit`
+### `deps_audit`
 
 Run dependency vulnerability audit with pip-audit.
 
 ```bash
-doit audit
+doit deps_audit
 ```
 
 **What it does:**
@@ -453,12 +489,12 @@ doit audit
 
 **Requires:** the `security` extra, which `doit install_dev` installs
 
-### `licenses`
+### `deps_licenses`
 
 Check licenses of all dependencies.
 
 ```bash
-doit licenses
+doit deps_licenses
 ```
 
 **What it does:**
@@ -467,12 +503,12 @@ doit licenses
 
 **Requires:** the `security` extra, which `doit install_dev` installs
 
-### `sbom`
+### `deps_sbom`
 
 Generate a Software Bill of Materials (SBOM) in CycloneDX format.
 
 ```bash
-doit sbom
+doit deps_sbom
 ```
 
 **What it does:**
@@ -566,12 +602,12 @@ doit docs_toc
 
 ## Dependency Tasks
 
-### `install`
+### `install_project`
 
 Install package with dependencies.
 
 ```bash
-doit install
+doit install_project
 ```
 
 **What it does:**
@@ -610,12 +646,12 @@ does not install the pre-commit hooks; run `doit pre_commit_install` for those.
 > it on every build, but git treats it as untracked rather than a modified
 > tracked file, so it does not appear in `git status`.
 
-### `update_deps`
+### `deps_update`
 
 Update dependencies and verify with tests.
 
 ```bash
-doit update_deps
+doit deps_update
 ```
 
 **What it does:**
@@ -639,17 +675,17 @@ uv run pytest
 
 ## GitHub Workflow Tasks
 
-### `issue`
+### `issue_create`
 
 Create a GitHub issue from a template.
 
 ```bash
 # Interactive mode (opens $EDITOR)
-doit issue --type=feat
+doit issue_create --type=feat
 
 # Non-interactive mode (for scripts/AI)
-doit issue --type=feat --title="feat: add feature" --body="## Problem\n..."
-doit issue --type=fix --title="fix: fix bug" --body-file=issue.md
+doit issue_create --type=feat --title="feat: add feature" --body="## Problem\n..."
+doit issue_create --type=fix --title="fix: fix bug" --body-file=issue.md
 ```
 
 **Issue types:**
@@ -682,23 +718,23 @@ message naming the replacement (`feat`, `fix`).
 - `--include-origin`: With `--upstream`, add this repository's `owner/repo` to the footer. Off by
   default because a project may be private.
 
-### `pr`
+### `pr_create`
 
 Create a pull request from a template.
 
 ```bash
 # Interactive mode (opens $EDITOR)
-doit pr
+doit pr_create
 
 # Non-interactive mode
-doit pr --title="feat: add feature" --body="## Description\n..."
-doit pr --title="fix: bug fix" --body-file=pr.md
+doit pr_create --title="feat: add feature" --body="## Description\n..."
+doit pr_create --title="fix: bug fix" --body-file=pr.md
 
 # Create draft PR
-doit pr --draft
+doit pr_create --draft
 
 # Open against the unmerged branch this work builds on
-doit pr --base=feat/42-add-parser
+doit pr_create --base=feat/42-add-parser
 ```
 
 **Features:**
@@ -819,21 +855,21 @@ See [ADR-9031](../decisions/9031-a-project-adds-rebuildable-names-for-worktree-r
 - `--delete-branch`: Delete the source branch after merge (default: `true`)
 - `--auto-close`: Close linked issues (parsed from `Addresses #XX` at the start of a line in the PR body) after a successful merge (default: `false`)
 
-### `adr`
+### `adr_create`
 
 Create an Architecture Decision Record.
 
 ```bash
 # Interactive mode (project-level 0XXX ADR)
-doit adr
+doit adr_create
 
 # Non-interactive mode
-doit adr --title="Use Redis for caching" --body="## Status\nAccepted\n..."
-doit adr --title="Use Redis" --body-file=adr.md
+doit adr_create --title="Use Redis for caching" --body="## Status\nAccepted\n..."
+doit adr_create --title="Use Redis" --body-file=adr.md
 
 # Template-meta ADR (9XXX series) — decisions about the template itself
-doit adr --title="Use some tool" --template
-doit adr --title="Use some tool" --template --body-file=adr.md
+doit adr_create --title="Use some tool" --template
+doit adr_create --title="Use some tool" --template --body-file=adr.md
 ```
 
 **What it does:**
@@ -841,7 +877,7 @@ doit adr --title="Use some tool" --template --body-file=adr.md
 - Auto-numbers based on existing ADRs in the chosen series
 - Uses ADR template format
 - Starts the ADR with the template's frontmatter, with the title and date filled in. A body
-  that starts with its own frontmatter keeps it, and `doit adr` sets its title. If the
+  that starts with its own frontmatter keeps it, and `doit adr_create` sets its title. If the
   description is still the template's placeholder, it says so; write one sentence that says
   what was decided, because `docs/TABLE_OF_CONTENTS.md` lists it next to the title
 - Replaces a body's first `# ADR-...` heading with the numbered one, including an `# ADR-NNNN:`
@@ -870,22 +906,22 @@ See [ADR Documentation](../decisions/README.md) for more information.
 
 ---
 
-### `labels_sync`
+### `repo_labels_sync`
 
 Reconcile GitHub labels with `.github/labels.yml` (idempotent).
 
 ```bash
 # Preview changes without touching GitHub
-doit labels_sync --dry-run
+doit repo_labels_sync --dry-run
 
 # Create missing labels and update drift (no deletion)
-doit labels_sync
+doit repo_labels_sync
 
 # Also delete labels present on GitHub but absent from the file
-doit labels_sync --prune
+doit repo_labels_sync --prune
 
 # Use a different labels file
-doit labels_sync --file=.github/labels.custom.yml
+doit repo_labels_sync --file=.github/labels.custom.yml
 ```
 
 **What it does:**
@@ -903,7 +939,34 @@ See [GitHub Repository Settings → Labels](github-repository-settings.md#labels
 
 ---
 
-### `delegation_context`
+### `repo_actions_policy`
+
+Create or update the repository Actions event policy the two dependabot workflows need (idempotent).
+
+```bash
+# Preview the planned create/update, no write call
+doit repo_actions_policy --dry-run
+
+# Create the policy, or update it when it differs
+doit repo_actions_policy
+```
+
+**What it does:**
+- Reads the `on:` block of `.github/workflows/dependabot-automerge.yml` and `.github/workflows/dependabot-blocked-label.yml` and builds the policy body, with `allowed_events` as the union of their events.
+- Lists the repository's policies (`gh api repos/{owner}/{repo}/actions/policies`) and looks for the one named in the body.
+- Creates it when missing, updates it when `enforcement`, the workflow paths or the allowed events differ, and makes no write call when it matches. Running twice is a no-op.
+- The update call (`PUT .../actions/policies/<id>`) is unverified; only the GET, POST and DELETE calls were checked against GitHub.
+
+**Token:** it needs a token that can administer the repository's Actions settings. A classic PAT got HTTP 403 "Resource not accessible by personal access token". On an HTTP 403 or 404 the task prints a hint and exits 1.
+
+**Options:**
+- `--dry-run`: Print the planned action, make no write call.
+
+See [Dependabot Auto-merge → Required Actions event policy](dependabot-automerge.md#required-actions-event-policy).
+
+---
+
+### `agent_context`
 
 Fetch GitHub data a delegated agent needs and write it to files it reads instead of calling `gh`
 itself.
@@ -915,10 +978,10 @@ writes instead of shelling out to `gh` itself.
 
 ```bash
 # Issue context: issue.json + comments.json
-doit delegation_context --kind=issue --n=985 --out=tmp/agents/claude/multi-plan-985
+doit agent_context --kind=issue --n=985 --out=tmp/agents/claude/multi-plan-985
 
 # PR context: pr.json + diff.txt
-doit delegation_context --kind=pr --n=42 --out=tmp/agents/claude/multi-review-42
+doit agent_context --kind=pr --n=42 --out=tmp/agents/claude/multi-review-42
 ```
 
 **What it does:**
@@ -992,13 +1055,13 @@ task before delegating, and `docs/decisions/` for the ADR that introduced it.
 
 ---
 
-### `env_create`
+### `repo_env_create`
 
 Create a GitHub environment by name (idempotent).
 
 ```bash
-doit env_create --name=pypi
-doit env_create --name=testpypi
+doit repo_env_create --name=pypi
+doit repo_env_create --name=testpypi
 ```
 
 **What it does:**
@@ -1016,12 +1079,12 @@ See [GitHub Environments & Trusted Publishing](release-and-automation.md#github-
 
 ---
 
-### `env_list`
+### `repo_env_list`
 
 List GitHub environments for the current repository.
 
 ```bash
-doit env_list
+doit repo_env_list
 ```
 
 **What it does:**
@@ -1036,12 +1099,12 @@ See [GitHub Environments & Trusted Publishing](release-and-automation.md#github-
 
 ---
 
-### `publish_setup`
+### `repo_publish_setup`
 
 Bootstrap GitHub environments for PyPI/TestPyPI trusted publishing.
 
 ```bash
-doit publish_setup
+doit repo_publish_setup
 ```
 
 **What it does:**
@@ -1058,29 +1121,29 @@ See [GitHub Environments & Trusted Publishing](release-and-automation.md#github-
 
 ## Release Tasks
 
-Releases follow a single PR-based flow: `doit release` opens a release PR,
+Releases follow a single PR-based flow: `doit release_create` opens a release PR,
 and `doit release_tag` tags `main` once the PR is merged.
 
-### `release`
+### `release_create`
 
 Open a release PR with the version bump and changelog updates.
 
 ```bash
 # Auto-detect the next version from conventional commits
-doit release
+doit release_create
 
 # Force a specific increment
-doit release --increment=major   # 1.0.0 → 2.0.0
-doit release --increment=minor
-doit release --increment=patch
+doit release_create --increment=major   # 1.0.0 → 2.0.0
+doit release_create --increment=minor
+doit release_create --increment=patch
 
 # Cut a pre-release PR (TestPyPI)
-doit release --prerelease=alpha  # 1.0.0 → 1.0.1a0
-doit release --prerelease=beta
-doit release --prerelease=rc
+doit release_create --prerelease=alpha  # 1.0.0 → 1.0.1a0
+doit release_create --prerelease=beta
+doit release_create --prerelease=rc
 
 # Force a pre-release of a specific bump type (see issue #475)
-doit release --prerelease=alpha --increment=minor  # 1.0.0 → 1.1.0a0
+doit release_create --prerelease=alpha --increment=minor  # 1.0.0 → 1.1.0a0
 ```
 
 **What it does:**
@@ -1089,7 +1152,7 @@ doit release --prerelease=alpha --increment=minor  # 1.0.0 → 1.1.0a0
 3. Checks for uncommitted changes
 4. Pulls latest changes
 5. Runs governance validations (merge commit format, issue links)
-6. Runs all quality checks (`doit check`)
+6. Runs all quality checks (`doit code_check`)
 7. Asks commitizen for the next version (`cz bump --get-next`)
 8. Creates a `release/vX.Y.Z` branch and updates `CHANGELOG.md`
 9. Commits the changelog, pushes the branch, and opens PR `release: vX.Y.Z`
@@ -1138,12 +1201,12 @@ doit release_tag
    PyPI/TestPyPI. Otherwise nothing builds or publishes from the tag, and the
    task says so instead — the tag is the release (#993).
 
-### `publish`
+### `package_publish`
 
 Build and publish package to PyPI.
 
 ```bash
-doit publish
+doit package_publish
 ```
 
 **What it does:**
@@ -1160,12 +1223,12 @@ doit publish
 
 ## Version Tasks
 
-### `bump`
+### `release_bump`
 
 Bump version based on conventional commits.
 
 ```bash
-doit bump
+doit release_bump
 ```
 
 **What it does:**
@@ -1178,12 +1241,12 @@ doit bump
 - `feat` → Minor
 - `fix`, `refactor`, `perf` → Patch
 
-### `changelog`
+### `release_changelog`
 
 Generate CHANGELOG from conventional commits.
 
 ```bash
-doit changelog
+doit release_changelog
 ```
 
 **What it does:**
@@ -1220,7 +1283,7 @@ never installed cannot fail. Run this task again to pick it up, then confirm wit
 `.pre-commit-config.yaml` from whatever is checked out, so a hook of either type — ours, or one an
 untrusted branch supplies in its own copy of the file — runs before anyone has reviewed that
 branch. No change to what the hook does closes that; only not installing the type does. `doit
-check` and `doit test` warn instead, without failing, when `uv.lock` has drifted from the installed
+code_check` and `doit code_test` warn instead, without failing, when `uv.lock` has drifted from the installed
 environment.
 
 **Equivalent command:**
@@ -1246,12 +1309,12 @@ doit pre_commit_run
 uv run pre-commit run --all-files
 ```
 
-### `completions`
+### `shell_completions`
 
 Generate shell completion scripts.
 
 ```bash
-doit completions
+doit shell_completions
 ```
 
 **What it does:**
@@ -1262,12 +1325,12 @@ doit completions
 - `completions/doit.bash` - Bash completions
 - `completions/doit.zsh` - Zsh completions
 
-### `completions_install`
+### `shell_completions_install`
 
 Install shell completions to your shell config.
 
 ```bash
-doit completions_install
+doit shell_completions_install
 ```
 
 **What it does:**
@@ -1325,12 +1388,12 @@ doit install_jq)` instead of rendering — see
 This task uses the reusable install_tools framework with a per-OS `url_template`
 — see [install_tools framework](install-tools-framework.md) for details.
 
-### `commit`
+### `code_commit`
 
 Interactive commit with commitizen.
 
 ```bash
-doit commit
+doit code_commit
 ```
 
 **What it does:**
@@ -1343,26 +1406,26 @@ doit commit
 uv run cz commit
 ```
 
-### `worktree`
+### `worktree_create`
 
 Create a git worktree with its own environment, for working on a branch while the main checkout
 holds other work. The `implement-issue` skill uses it to give every issue its own worktree
 ([ADR-9027](../decisions/9027-implement-issue-works-in-a-per-issue-worktree.md)).
 
 ```bash
-doit worktree --branch=feat/42-add-export
+doit worktree_create --branch=feat/42-add-export
 ```
 
 **What it does:**
 1. Checks the branch name with `git check-ref-format`
 2. Fetches `origin/main` and creates `worktrees/<branch>` in the main checkout, on a new branch
-   with no upstream, so `doit pr` pushes it
+   with no upstream, so `doit pr_create` pushes it
 3. Runs `uv sync --all-extras --dev` inside the worktree with `VIRTUAL_ENV` unset, so the worktree
    gets its own `.venv` and the main checkout's is left alone
 4. Prints how to work there, and how to merge its PR so that the worktree is removed
 
 **Working in a worktree:**
-- Run everything through `uv run` (for example `uv run doit check`), which uses the worktree's
+- Run everything through `uv run` (for example `uv run doit code_check`), which uses the worktree's
   `.venv`. The shell's `VIRTUAL_ENV` and `PATH` still point at the main checkout's environment,
   so a bare `pytest` or `doit` runs from that environment instead.
 - Never pass `--active` to `uv`. It installs the worktree's copy of the project into the main
@@ -1372,9 +1435,9 @@ doit worktree --branch=feat/42-add-export
   worktree and its branch, then fast-forwards `main`. See [`pr_merge`](#pr_merge). To remove a worktree without merging, run
   `git worktree remove worktrees/<branch>` from the main checkout.
 
-`worktrees/` is gitignored and skipped by the repository-wide test walkers, so `doit check` in the
+`worktrees/` is gitignored and skipped by the repository-wide test walkers, so `doit code_check` in the
 main checkout does not scan the worktrees' copies. Worktrees do not go under `tmp/`, which
-[`cleanup`](#cleanup) empties.
+[`code_cleanup`](#code_cleanup) empties.
 
 **Options:**
 - `--branch`: Name of the branch to create (required). The worktree path is `worktrees/<branch>`.
@@ -1383,12 +1446,12 @@ main checkout does not scan the worktrees' copies. Worktrees do not go under `tm
 
 ## Maintenance Tasks
 
-### `cleanup`
+### `code_cleanup`
 
 Clean build and cache artifacts (deep clean).
 
 ```bash
-doit cleanup
+doit code_cleanup
 ```
 
 **What it does:**
@@ -1432,12 +1495,12 @@ doit template_clean --dry-run
 
 See [Template Tools Reference](../template/tools-reference.md#cleanuppy) for details.
 
-### `build`
+### `package_build`
 
 Build the package.
 
 ```bash
-doit build
+doit package_build
 ```
 
 **What it does:**
@@ -1449,17 +1512,17 @@ doit build
 uv build
 ```
 
-### `wheel_check`
+### `package_wheel_check`
 
 Install the built wheel into a throwaway venv and smoke-test it, so a packaging regression
-(missing module, broken entry point, missing `py.typed`) fails before it ships. Part of `doit check`.
+(missing module, broken entry point, missing `py.typed`) fails before it ships. Part of `doit code_check`.
 
 ```bash
 # Build a fresh wheel and check it
-doit wheel_check
+doit package_wheel_check
 
 # Check the single *.whl already in dist/ instead of rebuilding
-doit wheel_check --dist=dist
+doit package_wheel_check --dist=dist
 ```
 
 **What it does:**

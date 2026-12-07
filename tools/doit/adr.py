@@ -523,7 +523,7 @@ def _prepare_editor_template(title: str, number: int, date: str) -> str:
     return template
 
 
-def task_adr() -> dict[str, Any]:
+def task_adr_create() -> dict[str, Any]:
     """Create a new Architecture Decision Record (ADR).
 
     Creates a new ADR file with the next sequential number.
@@ -540,11 +540,11 @@ def task_adr() -> dict[str, Any]:
     3. --title + --body: Provides content directly (for AI/scripts)
 
     Examples:
-        Project (0XXX):    doit adr --title="Use Redis for caching"
-        From file:         doit adr --title="Use Redis" --body-file=adr.md
-        Direct:            doit adr --title="Use Redis" --body="## Status\\nAccepted\\n..."
-        Template (9XXX):   doit adr --title="Use some tool" --template
-        Template w/ file:  doit adr --title="Use some tool" --template --body-file=adr.md
+        Project (0XXX):    doit adr_create --title="Use Redis for caching"
+        From file:         doit adr_create --title="Use Redis" --body-file=adr.md
+        Direct:            doit adr_create --title="Use Redis" --body="## Status\\nAccepted\\n..."
+        Template (9XXX):   doit adr_create --title="Use some tool" --template
+        Template w/ file:  doit adr_create --title="Use some tool" --template --body-file=adr.md
     """
 
     def create_adr(

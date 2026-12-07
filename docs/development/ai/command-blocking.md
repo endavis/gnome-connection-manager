@@ -54,10 +54,10 @@ to the next command still ends the one before it (#1023):
 # BLOCKED - dangerous command after safe one
 git status; git push --force origin main
 true;git push --force origin main
-cd /path && doit release
+cd /path && doit release_create
 
 # ALLOWED - all commands in the chain are safe
-cd /path && doit check
+cd /path && doit code_check
 git status; git push origin feat/branch
 ```
 
@@ -118,7 +118,7 @@ gh pr merge --admin
 git commit -m "The --admin flag is dangerous"
 
 # ALLOWED - flag mentioned in heredoc content
-doit pr --body="$(cat <<'EOF'
+doit pr_create --body="$(cat <<'EOF'
 Do not use --force
 EOF
 )"
@@ -133,7 +133,7 @@ argument. Four shapes, and they do not behave alike:
 
 | shape | outcome |
 | :--- | :--- |
-| `doit pr --body="$(cat <<'EOF' … )"` — quoted substitution | allowed; the body is one token |
+| `doit pr_create --body="$(cat <<'EOF' … )"` — quoted substitution | allowed; the body is one token |
 | `bash <<EOF` — a shell will execute the body | **blocked** if the body contains a blocked pattern; the body is re-scanned as commands, the way `bash -c` already is |
 | `git commit -F - <<EOF` — prose the receiver consumes as data | **blocked** if the prose names a blocked pattern, because the body is still tokenized |
 | `python3 - <<EOF`, `cat > f.md <<EOF` — a non-shell receiver | body is not re-scanned; the flat token scan still applies to it |
@@ -454,7 +454,7 @@ match and the chained call falls into the sandboxed, network-less path instead. 
 still carries this allow rule for a headless Codex **host**'s own reads (its own `gh issue
 view`/`gh pr view` in `multi-plan`/`multi-review`'s precondition steps) — but as of #985 no prompt
 this repo hands Codex *non-interactively as a delegate* calls `gh` at all: the host pre-fetches the
-GitHub data a delegated prompt needs with `doit delegation_context` first, so there is no `gh` call
+GitHub data a delegated prompt needs with `doit agent_context` first, so there is no `gh` call
 left to chain-guard in a delegated prompt. See [Context-file
 convention](cross-agent-delegation.md#context-file-convention).
 
@@ -568,7 +568,7 @@ everyone:
 | `env`, `printenv` (no command following) | **Blocked** — prints the whole environment |
 | `printenv PYPI_TOKEN` | **Blocked** — secret-named variable |
 | `printenv PATH` | Allowed — not secret-shaped |
-| `env -u FORCE_COLOR doit check`, `env VAR=1 make` | Allowed — an *invocation*, not a dump |
+| `env -u FORCE_COLOR doit code_check`, `env VAR=1 make` | Allowed — an *invocation*, not a dump |
 | `cat ~/.pypirc`, `~/.netrc`, `~/.aws/credentials`, `~/.docker/config.json`, `gh/hosts.yml` | **Blocked** — credential stores |
 | `cat ~/.copilot/config.json`, `~/.codex/auth.json`, `~/.claude/.credentials.json`, `~/.gemini/antigravity-cli/antigravity-oauth-token` | **Blocked** — AI CLI credential stores (#1043) |
 | `echo hi; cat ~/.netrc`, `echo hi` *(newline)* `cat ~/.netrc`, `true` *(newline)* `printenv` | **Blocked** — a command position after a glued `;` or an unquoted newline counts (#1011) |
@@ -645,7 +645,7 @@ tolerate.
 Run the test suite after making changes:
 
 ```bash
-doit test
+doit code_test
 ```
 
 Output shows green for passing tests, red for failures:
@@ -710,11 +710,11 @@ These commands should use `doit` wrappers or require user approval:
 
 | Command | Use Instead | Reason |
 |---------|-------------|--------|
-| `gh issue create` | `doit issue --type=<type>` | Ensures proper template and labels |
-| `gh pr create` | `doit pr` | Ensures proper template format |
+| `gh issue create` | `doit issue_create --type=<type>` | Ensures proper template and labels |
+| `gh pr create` | `doit pr_create` | Ensures proper template format |
 | `gh pr merge` | `doit pr_merge` | Enforces merge commit format: `<type>: <subject> (merges PR #XX, addresses #YY)` |
 | `uv add` | User runs manually | Dependencies require human approval - suggest package, let user run command |
-| `doit release*` | User runs manually | Releases require human approval - AI can help prepare but not execute |
+| `doit release_create*` | User runs manually | Releases require human approval - AI can help prepare but not execute |
 
 #### Governance Labels
 

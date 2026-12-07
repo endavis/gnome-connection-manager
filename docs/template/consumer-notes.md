@@ -26,7 +26,7 @@ Read it after `bootstrap.py --sync` and before adopting drift. It is also linked
 `.github/skills/*-{plan,implement}/`, `.agents/skills/{codex,antigravity}-{plan,implement}/`,
 `.agents/skills/delegate-*-{plan,implement}/`) are all removed, along with `.claude/commands/ghi-finalize.md`
 and `.agents/skills/ghi-finalize/`. One shared skill, `implement-issue`
-(`.agents/skills/implement-issue/SKILL.md`, generated for Claude by `doit skills_sync`), replaces
+(`.agents/skills/implement-issue/SKILL.md`, generated for Claude by `doit agent_skills_sync`), replaces
 all of it: say "implement issue N" and it decides whether to plan, posts the plan without an
 approval wait, implements with tests, validates, commits, pushes, opens the PR, and fixes CI for up
 to 3 rounds.
@@ -132,7 +132,7 @@ merge any PR once `codeql.yml` is adopted, until this runs (or the equivalent ma
 read it) by hand.
 
 **What changed.** These files are gone. Each orchestrator is now written once, in
-`.agents/skills/multi-{plan,review,adversarial-review}/SKILL.md`, and `doit skills_sync` generates
+`.agents/skills/multi-{plan,review,adversarial-review}/SKILL.md`, and `doit agent_skills_sync` generates
 the Claude copy at `.claude/skills/multi-{plan,review,adversarial-review}/SKILL.md` — the same
 mechanism the other 14 shared workflow skills already used. Each file previously hardcoded one
 agent as the one running inline ("if `codex` is in the agent list (self)"); it now says "the entry
@@ -142,7 +142,7 @@ Planner brief for every agent instead of its own inline planning steps, which dr
 `### Risks and Considerations` section from the posted plans.
 
 **The fix.** Move any local customization into the three `.agents/skills/multi-*/SKILL.md` files,
-then run `doit skills_sync` to regenerate the Claude copies. The slash names are unchanged:
+then run `doit agent_skills_sync` to regenerate the Claude copies. The slash names are unchanged:
 `/multi-plan`, `/multi-review`, `/multi-adversarial-review` still work in Claude, now as skills.
 
 ### Thirteen Claude commands moved to shared skills
@@ -153,14 +153,14 @@ then run `doit skills_sync` to regenerate the Claude copies. The slash names are
 `perf-change.md` or `ghi-status.md` by hand.
 
 **What changed.** These 13 files are gone from `.claude/commands/`. Each is now written once, in
-`.agents/skills/<name>/SKILL.md`, and a new `doit skills_sync` task generates the Claude copy at
+`.agents/skills/<name>/SKILL.md`, and a new `doit agent_skills_sync` task generates the Claude copy at
 `.claude/skills/<name>/SKILL.md` — byte-identical to the source, with no Claude-only frontmatter so
 Claude can auto-invoke it the same way Codex, Antigravity and Copilot do. The slash names are
 unchanged: `/add-dependency` and the rest still work in Claude, now as skills.
 
 **The fix.** Move any local customization into `.agents/skills/<name>/SKILL.md`, then run
-`doit skills_sync` to regenerate the Claude copy. Do not hand-edit the file under
-`.claude/skills/` — the sync task, and `doit skills_sync --check`, treat it as generated output and
+`doit agent_skills_sync` to regenerate the Claude copy. Do not hand-edit the file under
+`.claude/skills/` — the sync task, and `doit agent_skills_sync --check`, treat it as generated output and
 will overwrite or flag it. `ghi-finalize` was removed in a later change — see
 [the entry above about the plan/implement matrix](#claudeplan-claudeimplement-ghi-finalize-and-the-per-agent-planimplement-matrix-are-gone).
 The `multi-*` orchestrators moved out of `.claude/commands/` too, in a later change — see
@@ -169,9 +169,9 @@ The `multi-*` orchestrators moved out of `.claude/commands/` too, in a later cha
 ### Give every document under `docs/` frontmatter
 
 **Who.** Every project with a document under `docs/` that has no frontmatter block, or has one that
-does not parse. That includes any ADR written before `doit adr` started writing the block.
+does not parse. That includes any ADR written before `doit adr_create` started writing the block.
 
-**Why.** `tests/test_docs_frontmatter.py` fails `doit check` for each such document.
+**Why.** `tests/test_docs_frontmatter.py` fails `doit code_check` for each such document.
 `docs/TABLE_OF_CONTENTS.md` is generated from these blocks, and a document without one is listed
 bare and reaches no audience section.
 
@@ -214,7 +214,7 @@ are gone, not fixed: `pre-commit` reads `.pre-commit-config.yaml` from whatever 
 hook of either type — ours, or one an untrusted branch supplies in its own copy of the file — runs
 before anyone has reviewed that branch. Running `doit pre_commit_install` again uninstalls both
 types (`pre-commit uninstall -t post-checkout -t post-merge`, a no-op if they were never installed).
-`doit check` and `doit test` now warn instead, without failing, when `uv.lock` has drifted from the
+`doit code_check` and `doit code_test` now warn instead, without failing, when `uv.lock` has drifted from the
 installed environment.
 
 ## Behaviour you will notice
@@ -223,15 +223,15 @@ installed environment.
 
 `tools/doit/base.py` no longer sets `UV_CACHE_DIR`, so uv uses `~/.cache/uv` (or
 `$XDG_CACHE_HOME/uv`), shared by every checkout, worktree and project. After syncing, the old
-`tmp/.uv_cache` is orphaned; `doit cleanup` removes it. A `UV_CACHE_DIR` you set is still honoured
+`tmp/.uv_cache` is orphaned; `doit code_cleanup` removes it. A `UV_CACHE_DIR` you set is still honoured
 and should be absolute and on the same filesystem as your checkouts. Never edit files under
 `site-packages` in place: they are hard links into the shared cache. See
 [uv cache](../development/release-and-automation.md#uv-cache) and
 [ADR-9022](../decisions/9022-worktrees-live-in-worktrees-each-with-its-own-environment.md).
 
-### `doit release` follows your `[tool.commitizen]` version and changelog settings
+### `doit release_create` follows your `[tool.commitizen]` version and changelog settings
 
-`doit release` used to assume the template's setup: version from the tag, changelog generated by
+`doit release_create` used to assume the template's setup: version from the tag, changelog generated by
 `cz changelog`. It now reads two keys (issue #971):
 
 - **`version_provider` other than `scm`** — no new key needed. The release branch also runs
@@ -244,10 +244,10 @@ and should be absolute and on the same filesystem as your checkouts. Never edit 
   to `true` — the template's own `pyproject.toml` does.
 
 Release PRs on `release/v*` branches are now exempt from Validate Issue Link, and
-`doit release --issue=N` links a release issue. See
+`doit release_create --issue=N` links a release issue. See
 [Downstream opt-ins](../development/release-and-automation.md#downstream-opt-ins-static-version-and-hand-written-changelog).
 
-### Reset the placeholder `CHANGELOG.md` before your first `doit release`
+### Reset the placeholder `CHANGELOG.md` before your first `doit release_create`
 
 Template sync does not touch `CHANGELOG.md`. Projects made from an older template carry its
 placeholder: `0.1.0` bullets, a `## [0.1.0] - YYYY-MM-DD` section and `username/package_name` link
@@ -288,7 +288,7 @@ major-to-major `from 6 to 7`. The pin is the point — review the SHA, not only 
 
 ### Delegated agent prompts read a pre-fetched file instead of calling `gh`
 
-A new `doit delegation_context` task (`tools/doit/github.py`) fetches an issue's or PR's GitHub data
+A new `doit agent_context` task (`tools/doit/github.py`) fetches an issue's or PR's GitHub data
 once — `--kind=issue` writes `issue.json`/`comments.json`; `--kind=pr` writes `pr.json`/`diff.txt` —
 and writes it under `tmp/agents/<host>/<task>-<n>/`. `implement-issue`'s Planner and Coder briefs,
 `multi-plan`'s and `multi-review`'s per-agent delegated prompt, and the six Codex review/adversarial-
@@ -297,7 +297,7 @@ diff` themselves, so a delegated agent no longer needs its own GitHub network ac
 flag, or file was removed — the prompt text and the six bridge files changed what they say, and the
 new task is additive. If you customized any of those skill files downstream, re-apply your
 customization on top of the context-file convention rather than the old inline `gh` calls. See
-[`doit-tasks-reference.md` — `delegation_context`](../development/doit-tasks-reference.md#delegation_context)
+[`doit-tasks-reference.md` — `agent_context`](../development/doit-tasks-reference.md#agent_context)
 and [Cross-Agent Delegation Matrix — Context-file
 convention](../development/ai/cross-agent-delegation.md#context-file-convention).
 

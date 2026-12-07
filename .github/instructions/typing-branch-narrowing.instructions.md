@@ -18,6 +18,6 @@ Self-check before adding or changing a type annotation to silence a mypy error:
    is too narrow. Fix the annotation. Do NOT delete the guard — both observed
    failures had a guard that fires on real input.
 6. Confirm the file is actually type-checked. Both failures reached review because
-   `doit check` did not cover the file at the time (#700).
+   `doit code_check` did not cover the file at the time (#700).
 
 Observed failures: endavis/pyproject-template#701, endavis/pyproject-template#700

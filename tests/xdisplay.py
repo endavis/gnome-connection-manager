@@ -1,4 +1,4 @@
-"""An Xvfb of a run's own, shared by the test suite and `doit sandbox --xvfb` (#509).
+"""An Xvfb of a run's own, shared by the test suite and `doit app_sandbox --xvfb` (#509).
 
 Lives in `tests/`, not `tools/` or `utils/`: `tests/conftest.py` imports it, and mutmut's
 copy of the tree has no `tools/`, while `utils/` would ship in the package and be mutated

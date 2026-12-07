@@ -63,7 +63,7 @@ Run every command from **your project's root**, not from a template checkout.
 
 Copy **everything except your own code**. An inclusion list is the wrong shape here: the
 template's top-level entries cross-reference each other — `dodo.py` imports `tools/doit/`,
-`doit pr` reads `.github/pull_request_template.md`, `doit issue` reads
+`doit pr_create` reads `.github/pull_request_template.md`, `doit issue_create` reads
 `.github/ISSUE_TEMPLATE/`. A list of "the important ones" silently omits whatever it was
 not updated for.
 
@@ -110,7 +110,7 @@ than starting a new one.
 | `tests/` | Your tests. The second command above adds the template's without overwriting yours; step 6 moves yours into the new layout. |
 
 Everything else is copied, including the parts a hand-written list tends to miss:
-`tools/` (which `dodo.py` imports — without it `doit check` cannot run), the whole of
+`tools/` (which `dodo.py` imports — without it `doit code_check` cannot run), the whole of
 `.github/` rather than just `workflows/`, and dotfiles such as `.gitignore` and
 `.editorconfig`.
 
@@ -154,7 +154,7 @@ See [Template Management](manage.md) for full documentation on the management sc
 - Run `uv lock` to refresh `uv.lock` with your merged dependencies.
 
 ### 8) Tasks and CI
-- Local tasks: `doit check` runs format (ruff), lint, mypy, tests.
+- Local tasks: `doit code_check` runs format (ruff), lint, mypy, tests.
 - Workflows: `ci.yml` runs checks; `release.yml` triggers on stable `v*` tags; `testpypi.yml` triggers on prerelease `v*-<pre>` tags.
 
 ### 9) Docs & Badges
@@ -168,9 +168,9 @@ See [Template Management](manage.md) for full documentation on the management sc
       among its hook types, so an older install has no `commit-msg` hook
       and neither conventional-commit enforcement nor the branch/issue check fires. Verify with
       `ls .git/hooks/` — see [Consumer Notes](consumer-notes.md#re-run-doit-pre_commit_install).
-- Run checks: `doit check`
-- Run tests: `doit test`
-- Optional — tab completion for `doit`: `doit completions_install`
+- Run checks: `doit code_check`
+- Run tests: `doit code_test`
+- Optional — tab completion for `doit`: `doit shell_completions_install`
 
 ### 11) Commit the Migration
 
@@ -204,15 +204,19 @@ It reads your GitHub user and repository from `.config/pyproject_template/settin
 which step 3 wrote. Some settings are unavailable on private repositories without GitHub
 Advanced Security; the script reports those and continues.
 
-**Labels specifically.** `manage.py repo` runs `doit labels_sync` against the committed
+**Labels specifically.** `manage.py repo` runs `doit repo_labels_sync` against the committed
 `.github/labels.yml`, creating missing labels and updating drifted ones. If `uv` or that
 file is missing it falls back to copying the template's labels as they exist on GitHub.
 To run the sync yourself:
 
 ```bash
-doit labels_sync            # add and update
-doit labels_sync --dry-run  # preview
+doit repo_labels_sync            # add and update
+doit repo_labels_sync --dry-run  # preview
 ```
+
+**Actions event policy.** After syncing, run `uv run doit repo_actions_policy` once so the
+dependabot workflows can use `pull_request_target`. It needs a token that can administer the
+repository's Actions settings; `--dry-run` previews.
 
 The `ready-to-merge` label matters: `merge-gate.yml` requires it, so without it every pull
 request carries a permanently failing check.
@@ -224,7 +228,7 @@ Neither is applied by `manage.py repo` — both need credentials it does not hav
 **PyPI trusted publishing** (required before step 14 can release anything):
 
 ```bash
-doit publish_setup
+doit repo_publish_setup
 ```
 
 This creates the `testpypi` and `pypi` GitHub environments and prints the registration
@@ -239,7 +243,7 @@ for the full table.
 2. `gh variable set CODECOV_ENABLED --body true` (the upload authenticates with OIDC; no token)
 
 ### 14) Release Flow
-- **All releases go through a PR.** `doit release [--prerelease=alpha|beta|rc]` opens a release PR with the version bump and changelog updates.
+- **All releases go through a PR.** `doit release_create [--prerelease=alpha|beta|rc]` opens a release PR with the version bump and changelog updates.
 - **Tag after merge.** Once the release PR is merged, run `doit release_tag` to tag `main` and trigger the publish workflow (`testpypi.yml` for pre-releases, `release.yml` for production tags).
 - **Important:** No manual edits to `pyproject.toml` version or `_version.py`; the git tag is the source of truth.
 

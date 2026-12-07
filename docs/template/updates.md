@@ -78,7 +78,7 @@ pyproject-template has updates since 1a2b3c4. Run the template-sync skill to rev
 - **Cache:** only a failed check (offline, timeout) is cached, in `tmp/template-update-check.json`
   for 24 hours, so an offline machine pays the timeout once a day, not at every start. A successful
   check is never cached: it compares against the live head, so a project synced after the head
-  moved gets no false notice. `doit cleanup` deletes the cache; the cost is one extra `ls-remote`.
+  moved gets no false notice. `doit code_cleanup` deletes the cache; the cost is one extra `ls-remote`.
 - **Silent** when `settings.toml` is missing or records no commit, when the project is the template
   repo itself, when the check fails, and when opted out. The hook always exits 0.
 - **Opt out:** set `PYPROJECT_TEMPLATE_UPDATE_CHECK=0` in the environment that launches the CLI.
@@ -99,7 +99,7 @@ the recorded commit (a difference is a local customization, so the bug is the pr
 reproduce, check whether a newer template already fixes it, look for a duplicate, then file with:
 
 ```bash
-doit issue --upstream --type=fix --title="fix: <subject>" --body-file=issue.md
+doit issue_create --upstream --type=fix --title="fix: <subject>" --body-file=issue.md
 ```
 
 - **Target:** `endavis/pyproject-template`, fixed. Refused in the template repository itself, and
@@ -267,7 +267,7 @@ These are project-specific:
 
 5. **Test your changes**:
    ```bash
-   doit check
+   doit code_check
    ```
 
 6. **Commit the updates**:
@@ -302,7 +302,7 @@ Every supported agent ships a `template-sync` command that drives this whole pag
 It opens a tracking issue, refreshes the management suite, runs the drift check, asks you about
 the judgment calls it cannot settle from the repo, and posts its triage as a **plan comment on the
 issue for you to approve before it changes anything**. Only after approval does it apply, run
-`doit check`, and mark the sync point. See
+`doit code_check`, and mark the sync point. See
 [Slash Commands and Workflows](../development/ai/slash-commands.md#template-sync-ref).
 
 The command follows the **[AI Sync Checklist](ai-sync-checklist.md)**, which remains the
@@ -315,7 +315,7 @@ hand.
 
 2. **Read the CHANGELOG** - Understand what changed before merging
 
-3. **Test after updating** - Always run `doit check` after merging changes
+3. **Test after updating** - Always run `doit code_check` after merging changes
 
 4. **Commit updates separately** - Keep template updates in their own commits
 

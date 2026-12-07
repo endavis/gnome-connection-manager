@@ -133,7 +133,7 @@ Observed failures: endavis/pynetappfoundry#104, endavis/pynetappfoundry#117
 
 ## What NOT to put in a rule file
 
-- **Broad workflow rules** — things like "never commit to main" or "always run `doit check`"
+- **Broad workflow rules** — things like "never commit to main" or "always run `doit code_check`"
   belong in `AGENTS.md`, not here. Rule files are for stack-specific self-checks, not universal
   workflow.
 - **Generic best-practices** — "prefer composition over inheritance", "write type annotations" —

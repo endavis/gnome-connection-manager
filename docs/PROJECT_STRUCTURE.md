@@ -67,7 +67,7 @@ gnome-connection-manager/
 │   └── icon.png
 ├── docs/                  # The guides, this page, the design notes and decision records
 ├── tests/                 # The pytest suite
-├── tools/                 # build_mo.py, packages.py, sandbox.py, screenshot.py, wslg_windows.py, generate_doc_toc.py, junit_summary.py, the doit tasks
+├── tools/                 # build_mo.py, packages.py, sandbox.py, screenshot.py, wslg_windows.py, generate_doc_toc.py, junit_summary.py, mutation_issue.py, the doit tasks
 │                          # (GCM's in doit/gcm.py), and the vendored hooks and template tooling
 └── lang/                  # Translations
 ```
@@ -99,9 +99,9 @@ uv sync --extra dev
 uv run python -m gnome_connection_manager
 
 # Development tasks (doit)
-doit launch    # Run the app
-doit check     # Lint, typecheck, test
-doit format    # Format code
+doit app_launch    # Run the app
+doit code_check     # Lint, typecheck, test
+doit code_format    # Format code
 ```
 
 ### What's Next?
@@ -125,7 +125,7 @@ doit format    # Format code
 - [x] Code simplifications (13 fixed - ternary operators, context managers, etc.)
 - [x] Bugbear issues (5 fixed - lambda bindings, unused variables, etc.)
 
-**Progress:** complete. `ruff check src/ tests/ tools/` reports nothing, and `doit check`
+**Progress:** complete. `ruff check src/ tests/ tools/` reports nothing, and `doit code_check`
 enforces that along with the formatter, so the figures that used to be quoted here are kept
 by the gate rather than by this page.
 
@@ -134,7 +134,7 @@ by the gate rather than by this page.
 - [x] Replace SimpleGladeApp with direct GtkBuilder (`GladeComponent` helper inside `app.py`)
 - [x] Add GAction/GMenu system (application/menubar exported through `Gio.Menu`)
 - [x] Proper logging instead of prints (structured logging via `logging`, configurable with `GCM_LOG_LEVEL`)
-- [x] Add comprehensive test suite (`doit test`; `tests/conftest.py` stubs `gi`, and the
+- [x] Add comprehensive test suite (`doit code_test`; `tests/conftest.py` stubs `gi`, and the
       tests that need a real toolkit drive GTK and VTE under their own Xvfb)
 
 #### Phase 3: GTK4 (Long-term)
@@ -194,5 +194,5 @@ would close it.
 **Status:** Phase 1 is complete and Phase 2 is most of the way there — the application
 framework, the menus, logging and the test suite are all in. What is left of Phase 2 is the
 module renaming; Phase 3, the GTK4 port, has not started. The lint and formatting gates are
-enforced by `doit check` rather than tracked here, because a number written into prose goes
+enforced by `doit code_check` rather than tracked here, because a number written into prose goes
 stale and this page's did.

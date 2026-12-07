@@ -84,7 +84,9 @@ def _markdown_files(root: Path = REPO_ROOT) -> list[Path]:
     docstring for why. A directory git ignores, such as `worktrees/` or `tmp/`,
     drops out without this function needing to know its name.
     """
-    return committed_markdown_files(root)
+    # Annotated local: where tests/ is a package, the helper is Any (#1351).
+    files: list[Path] = committed_markdown_files(root)
+    return files
 
 
 def _headings(path: Path) -> set[str] | None:
@@ -159,7 +161,8 @@ def _resolve_named(name: str, root: Path = REPO_ROOT) -> Path | None:
     if direct.is_file():
         return direct
     target_name = Path(name).name
-    for candidate in committed_markdown_files(root):
+    candidates: list[Path] = committed_markdown_files(root)  # annotated for #1351
+    for candidate in candidates:
         if candidate.name == target_name:
             return candidate
     return None

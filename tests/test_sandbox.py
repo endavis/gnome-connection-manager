@@ -1,4 +1,4 @@
-"""`doit sandbox` (#506): a throwaway configuration to run the checkout's GCM against.
+"""`doit app_sandbox` (#506): a throwaway configuration to run the checkout's GCM against.
 
 The configuration is read back through GCM's own readers, the environment is held to never
 reach the real ~/.config/gcm, and GCM is started once against a prepared sandbox on real GTK.
@@ -214,7 +214,7 @@ def test_the_command_is_the_checkouts_own_python(tmp_path: Path) -> None:
 
 
 def test_the_task_takes_its_options() -> None:
-    task = gcm.task_sandbox()
+    task = gcm.task_app_sandbox()
 
     params = {param["name"]: param for param in task["params"]}
     assert set(params) == {
@@ -299,7 +299,7 @@ def test_the_task_says_when_there_is_no_venv(
         assert gcm._run_sandbox(False, 1, 1, "") is False
 
     run.assert_not_called()
-    assert "doit setup" in capsys.readouterr().out
+    assert "doit install_venv" in capsys.readouterr().out
     assert not (tmp_path / "tmp").exists()
 
 

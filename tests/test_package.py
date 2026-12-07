@@ -99,7 +99,7 @@ def test_commitizen_is_told_the_changelog_is_written_by_hand() -> None:
     """CHANGELOG.md is written by hand, and `update_changelog_on_bump = false` says so
     (#311). Measured with commitizen 4.18.0, `cz bump --files-only` with the key true
     changed 197 lines of it as well as the version files. False is commitizen's default,
-    and the template's `doit release` reads a missing key as false since
+    and the template's `doit release_create` reads a missing key as false since
     pyproject-template#992, so nothing but this would notice the key go."""
     import tomllib
 

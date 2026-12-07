@@ -17,7 +17,7 @@ A consistent, explicit-invocation interface that lets any of the four supported 
 
 > **`plan` and `implement` are no longer part of this matrix.** #976 replaced the per-agent
 > plan/implement files with one shared `implement-issue` skill
-> (`.agents/skills/implement-issue/SKILL.md`, generated for Claude by `doit skills_sync`) that takes
+> (`.agents/skills/implement-issue/SKILL.md`, generated for Claude by `doit agent_skills_sync`) that takes
 > an issue to an open PR in a single run — deciding whether to plan, posting the plan without an
 > approval wait, implementing with tests, validating, committing, pushing, opening the PR, and
 > fixing CI for up to 3 rounds. "Implement issue N with \<agent\>" hands only the coding step to
@@ -72,9 +72,9 @@ contract is checked directly against that one source instead of once per agent.
 | Element | Literal | Required in | Why it is load-bearing |
 | :--- | :--- | :--- | :--- |
 | Plan-comment header | `Implementation Plan for` | `implement-issue` | How a reused plan comment is found on the issue |
-| Branch-name pattern | `<type>/` | `implement-issue` | `doit pr` derives the issue number from the branch name |
-| Validation commands | `doit check`, `doit docs_build` | `implement-issue` | The gates the workflow promises before committing |
-| PR command | `doit pr` | `implement-issue` | Opens the PR; `implement-issue` never leaves it uncommitted |
+| Branch-name pattern | `<type>/` | `implement-issue` | `doit pr_create` derives the issue number from the branch name |
+| Validation commands | `doit code_check`, `doit docs_build` | `implement-issue` | The gates the workflow promises before committing |
+| PR command | `doit pr_create` | `implement-issue` | Opens the PR; `implement-issue` never leaves it uncommitted |
 | Issue reference | `Addresses #` | `implement-issue` | Links the PR to its issue; `doit pr_merge --auto-close` depends on it |
 | Merge-gate check | `require-label` | `implement-issue` | The only check the CI-fix loop does not try to fix |
 | Read-only constraint | the sentence below | every `review` and `adversarial-review` file | A review that edits code is not a review |
@@ -128,7 +128,7 @@ Each bridge invokes the target CLI in headless mode. Each CLI requires a flag to
 | Target | Invocation | Why |
 | :--- | :--- | :--- |
 | Claude Code | `claude -p '<prompt>'` | `-p` runs headless. No additional approval-bypass flag needed for the typical tool surface. |
-| Codex CLI | `codex -a never --dangerously-bypass-hook-trust exec '<prompt>' < /dev/null` | `-a never` (`--ask-for-approval never`) prevents Codex from asking the (absent) user before running shell commands. Without it, every tool call in the delegated session is denied. The trailing `< /dev/null` stops `codex exec` waiting forever on stdin when the caller's stdin is a pipe or socket (#980). The prompt no longer needs `gh`-chaining guidance (`GH_STANDALONE_SENTENCE`, pre-#985): the host now pre-fetches any GitHub data the delegated prompt needs with `doit delegation_context` and writes it to files under `tmp/agents/<host>/<task>-<n>/`, so `<prompt>` reads those instead of calling `gh` itself — see [Context-file convention](#context-file-convention) below. |
+| Codex CLI | `codex -a never --dangerously-bypass-hook-trust exec '<prompt>' < /dev/null` | `-a never` (`--ask-for-approval never`) prevents Codex from asking the (absent) user before running shell commands. Without it, every tool call in the delegated session is denied. The trailing `< /dev/null` stops `codex exec` waiting forever on stdin when the caller's stdin is a pipe or socket (#980). The prompt no longer needs `gh`-chaining guidance (`GH_STANDALONE_SENTENCE`, pre-#985): the host now pre-fetches any GitHub data the delegated prompt needs with `doit agent_context` and writes it to files under `tmp/agents/<host>/<task>-<n>/`, so `<prompt>` reads those instead of calling `gh` itself — see [Context-file convention](#context-file-convention) below. |
 | Copilot CLI | `GITHUB_COPILOT_PROMPT_MODE_REPO_HOOKS=true copilot --allow-all -p '<prompt>'` | `--allow-all` enables all permissions (equivalent to `--allow-all-tools --allow-all-paths --allow-all-urls`). Without it, Copilot prompts for path or URL access mid-session, which the absent user can't answer. **Order matters:** `--allow-all` must precede `-p`, since `-p <text>` consumes its argument and would otherwise grab the next flag. `GITHUB_COPILOT_PROMPT_MODE_REPO_HOOKS=true` makes prompt mode load `.github/hooks/`, so the dangerous-command hook runs; without it, in a folder Copilot has not trusted, the hook never fires. It must be `true` — `1` does not enable it (#1042, see [Copilot CLI](command-blocking.md#copilot-cli)). |
 | Antigravity CLI | `agy -p '<prompt>' --dangerously-skip-permissions --add-dir "$(git rev-parse --show-toplevel)"` | `-p` runs headless; `--dangerously-skip-permissions` auto-approves tool calls the absent user can't confirm. `--add-dir <repo-root>` is **required** so `agy` treats the repo as an active workspace and loads `.agents/` (skills + the shared dangerous-command hook) — a headless `agy -p` otherwise falls back to its own home workspace and ignores the repo's `.agents/`. The safety hook's stdout `{"decision":"deny"}` still hard-blocks dangerous commands even under `--dangerously-skip-permissions`. |
 
@@ -142,18 +142,18 @@ Before #985, every non-interactive invocation handed to Codex opened with a lite
 command falls back into the sandbox, which has no network at all (#980). That sentence is gone now:
 instead of asking each delegated agent (Codex or otherwise) to fetch its own GitHub data, the
 **host** — the CLI that received the user's command, which already has a trusted, un-sandboxed
-`gh` — fetches it first, with the `doit delegation_context` task:
+`gh` — fetches it first, with the `doit agent_context` task:
 
 ```bash
-doit delegation_context --kind=issue --n=<n> --out=tmp/agents/<host>/<task>-<n>/
-doit delegation_context --kind=pr --n=<n> --out=tmp/agents/<host>/<task>-<n>/
+doit agent_context --kind=issue --n=<n> --out=tmp/agents/<host>/<task>-<n>/
+doit agent_context --kind=pr --n=<n> --out=tmp/agents/<host>/<task>-<n>/
 ```
 
 `--kind=issue` writes `issue.json` (number/title/body/labels/assignees) and `comments.json`
 (`{"comments": [...]}}`); `--kind=pr` writes `pr.json`
 (number/title/body/baseRefName/headRefName) and `diff.txt` (the PR's diff). A missing or
 inaccessible issue/PR aborts the task with a clear error — never a silent empty file. See
-[`doit-tasks-reference.md` — `delegation_context`](../doit-tasks-reference.md#delegation_context)
+[`doit-tasks-reference.md` — `agent_context`](../doit-tasks-reference.md#agent_context)
 for the full reference.
 
 By convention the output directory is `tmp/agents/<host>/<task>-<n>/` (for example
@@ -217,7 +217,7 @@ and, for a nested CLI, a read-only home directory.
 **Write steps.** `.codex/rules/gh.rules` allows only `gh pr {view,diff,checks,list}` and `gh issue
 {view,list}` — see [Command Blocking — Codex CLI](command-blocking.md#codex-cli). Everything else
 these workflows need — `gh pr comment` / `gh issue comment` (the `multi-*` posting steps), `gh api
-repos/{owner}/{repo}/actions/jobs/<id>/logs` (`implement-issue`'s CI loop), and `doit pr` — matches
+repos/{owner}/{repo}/actions/jobs/<id>/logs` (`implement-issue`'s CI loop), and `doit pr_create` — matches
 no allow rule, so it runs inside the sandbox with no network and fails.
 
 **Delegation.** Measured against the #975 run record (issue #975, comment
@@ -348,7 +348,7 @@ In addition to the 1-to-1 delegation matrix above, this project ships three N-to
 | `/multi-review <ais...>` | agent list | Each listed agent independently reviews the current PR; reviews posted as separate comments; synthesis posted after user approval. |
 | `/multi-adversarial-review <ais...>` | agent list | Each listed agent independently challenges the current changes; synthesis posted to PR (if exists) after user approval. |
 
-Each is a single shared skill, written once in `.agents/skills/multi-{plan,review,adversarial-review}/SKILL.md` (read directly by Codex, Antigravity, and Copilot) and generated for Claude at `.claude/skills/multi-{plan,review,adversarial-review}/SKILL.md` by `doit skills_sync` — the same mechanism the other 14 shared workflow skills use. Each file identifies which agent is running it the same way: Step 0 removes the host's own CLI name from the parsed agent list (see [Headless Codex host limits](#headless-codex-host-limits) above, which documents why this moved from inference to a mechanical filter), so the file never hardcodes one agent as the default and never has to infer identity a second time downstream.
+Each is a single shared skill, written once in `.agents/skills/multi-{plan,review,adversarial-review}/SKILL.md` (read directly by Codex, Antigravity, and Copilot) and generated for Claude at `.claude/skills/multi-{plan,review,adversarial-review}/SKILL.md` by `doit agent_skills_sync` — the same mechanism the other 14 shared workflow skills use. Each file identifies which agent is running it the same way: Step 0 removes the host's own CLI name from the parsed agent list (see [Headless Codex host limits](#headless-codex-host-limits) above, which documents why this moved from inference to a mechanical filter), so the file never hardcodes one agent as the default and never has to infer identity a second time downstream.
 
 ## Out of scope (v1)
 

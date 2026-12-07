@@ -1,4 +1,4 @@
-"""Pure helpers for ``doit issue --upstream`` (#1090).
+"""Pure helpers for ``doit issue_create --upstream`` (#1090).
 
 ``--upstream`` files an issue on the template repository from a project made from it. This module
 holds the template repo name and the checks that need no ``gh`` call; the ``gh`` calls live in
@@ -22,7 +22,7 @@ PRIVATE_REPORT_URL = f"https://github.com/{TEMPLATE_REPO}/security/policy"
 SETTINGS_RELATIVE = Path(".config") / "pyproject_template" / "settings.toml"
 
 # Case-insensitive, word-bounded terms that mark content as a security finding. Bare "security" is
-# left out on purpose so a bug in `security-triage` or `doit audit` is not blocked.
+# left out on purpose so a bug in `security-triage` or `doit deps_audit` is not blocked.
 _SECURITY_TERMS = (
     r"vulnerab\w*",
     r"exploit\w*",
@@ -73,7 +73,7 @@ def build_footer(commit: str | None, origin: str | None = None) -> str:
     downstream repository may be private.
     """
     recorded = commit if commit else "not recorded"
-    line = f"Filed with `doit issue --upstream`. Template commit: `{recorded}`."
+    line = f"Filed with `doit issue_create --upstream`. Template commit: `{recorded}`."
     if origin:
         line += f" Origin: `{origin}`."
     return f"---\n<sub>{line}</sub>\n"

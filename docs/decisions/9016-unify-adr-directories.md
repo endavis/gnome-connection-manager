@@ -37,7 +37,7 @@ information.
 
 The split produced real cost. Guidance about where ADRs live was
 inconsistent across the repo (the issue enumerated seven guidance files
-and a hardcoded `ADR_DIR`); `doit adr` could only target the scaffold
+and a hardcoded `ADR_DIR`); `doit adr_create` could only target the scaffold
 path, so every 9XXX ADR had to be authored by hand; and
 `tools/pyproject_template/manage.py` grew a `_copy_template_adrs` helper
 plus an opt-in prompt during downstream project creation to let the
@@ -55,8 +55,8 @@ template-side tooling.
 - **Single `docs/decisions/` directory.** `docs/template/decisions/` is
   deleted. The template's own `docs/template/` directory remains (it
   holds non-ADR template docs).
-- **`doit adr --template` flag.** Project ADRs are created with
-  `doit adr`; template ADRs with `doit adr --template`. The flag is
+- **`doit adr_create --template` flag.** Project ADRs are created with
+  `doit adr_create`; template ADRs with `doit adr_create --template`. The flag is
   explicit — there is no auto-detect-from-repo-context logic.
 - **Downstream consumers always inherit 9XXX ADRs.** The opt-in prompt
   in `manage.py` and the `_copy_template_adrs` helper are removed. A
@@ -77,5 +77,5 @@ template-side tooling.
 ## Related Documentation
 
 - [ADR Documentation](README.md) — the two-series convention
-- [Doit Tasks Reference — `adr`](../development/doit-tasks-reference.md#adr)
+- [Doit Tasks Reference — `adr`](../development/doit-tasks-reference.md#adr_create)
 - [Tooling Roles and Architectural Boundaries](../development/tooling-roles.md)

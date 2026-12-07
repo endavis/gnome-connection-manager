@@ -151,11 +151,11 @@ the entries it added, changed and removed. Then compile and check:
 ```bash
 git diff --name-only --diff-filter=U -- lang/        # the catalogs in conflict
 git diff REBASE_HEAD^ REBASE_HEAD -- lang/es_ES.po    # what the replayed commit changed in one
-uv run doit translate
+uv run doit lang_compile
 msgfmt --check -o /dev/null lang/es_ES.po             # for each catalog in conflict
 ```
 
-`doit translate` fails while a catalog still holds conflict markers, as msgfmt refuses
+`doit lang_compile` fails while a catalog still holds conflict markers, as msgfmt refuses
 them, and not because another file is unmerged: with `README.md` unmerged and the
 catalog resolved and staged, it compiled every catalog. Where `tools/build_mo.py`
 compiles in msgfmt's place, a catalog with markers was not tried.

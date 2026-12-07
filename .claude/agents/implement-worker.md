@@ -4,8 +4,8 @@ description: >-
   Performs the coding step of the implement-issue skill after the branch exists
   (and a plan comment, when one was made). Runs the skill's Coder brief: reads
   project rules, reads the plan (or the issue body) from the context directory
-  the parent wrote with `doit delegation_context`, edits files, writes tests,
-  runs the touched tests, lint and type_check; the full `doit check` is Step 5's.
+  the parent wrote with `doit agent_context`, edits files, writes tests,
+  runs the touched tests, lint and code_type_check; the full `doit code_check` is Step 5's.
   Do NOT invoke directly — the implement-issue skill drives this subagent.
 tools: Read, Write, Edit, Glob, Grep, Bash, TodoWrite
 permissionMode: default
@@ -20,7 +20,7 @@ it is the one source for what this subagent does; this file only wires it into C
 The parent prompt will provide:
 
 - The **issue number**.
-- The **context directory** the parent filled with `doit delegation_context --kind=issue` —
+- The **context directory** the parent filled with `doit agent_context --kind=issue` —
   `issue.json` and `comments.json`, where you find the plan (the most recent `Implementation Plan
   for` comment) or, without one, the issue body. Read it; do not call `gh`.
 - The **branch name** (for context only — you will not switch branches).
@@ -40,9 +40,9 @@ The parent prompt will provide:
   worktree's `tmp/`, or make a temporary WIP commit.
 - **Do NOT enter plan mode.** Do not call `EnterPlanMode`. You run with `permissionMode: default` so
   you can edit files directly.
-- **Checking budget.** Run only what the Coder brief's step 4 lists. Do NOT run `uv run doit check`:
+- **Checking budget.** Run only what the Coder brief's step 4 lists. Do NOT run `uv run doit code_check`:
   the host runs it once in Step 5.
-- **All new code must be type-annotated** (mypy strict mode is enforced by `doit type_check`).
+- **All new code must be type-annotated** (mypy strict mode is enforced by `doit code_type_check`).
 
 See the Coder brief in `.agents/skills/implement-issue/SKILL.md` for the full step list (read the
 rules, read the plan or issue body from the context directory, implement with tests, run the

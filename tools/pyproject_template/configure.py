@@ -219,7 +219,7 @@ def seed_baseline_tag() -> None:
     """Seed a ``v0.0.0`` tag on the root commit if no ``v*`` tag exists.
 
     Gives commitizen an anchor to compute pre-release versions against. Without
-    it, ``doit release --prerelease=alpha`` refuses on a tagless repo (guard
+    it, ``doit release_create --prerelease=alpha`` refuses on a tagless repo (guard
     from issue #448). Idempotent: skips if any ``v*`` tag already exists. Skips
     silently (with a visible message) if not inside a git repo or if there are
     no commits yet, so the user can run ``git init && git commit`` first and
@@ -546,7 +546,7 @@ def run_configure(
     if shed:
         print(f"  ✓ Removing {len(shed)} template-only test files")
 
-    # Seed v0.0.0 baseline tag so `doit release --prerelease=alpha` works on the
+    # Seed v0.0.0 baseline tag so `doit release_create --prerelease=alpha` works on the
     # first release (see issue #447). Idempotent and skipped gracefully when
     # there is no git repo or no commits yet.
     seed_baseline_tag()
@@ -562,7 +562,7 @@ def run_configure(
     # does not use (#731).
     print("5. Remove the template suite: uv run doit template_clean --all")
     print("6. Run tests: uv run pytest")
-    print("7. Cut a prerelease (if desired): uv run doit release --prerelease=alpha")
+    print("7. Cut a prerelease (if desired): uv run doit release_create --prerelease=alpha")
     print("8. Start coding!")
     print("━" * 60)
 

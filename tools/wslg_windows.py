@@ -1,6 +1,6 @@
 """List the windows WSLg's own `msrdc.exe` holds, from inside WSL (#510).
 
-`doit wslg_windows` runs a small EnumWindows lister through `powershell.exe`, the one #401
+`doit wslg_list` runs a small EnumWindows lister through `powershell.exe`, the one #401
 used to find the grey rectangles a failed tab drag leaves on the Windows desktop. Each window
 is shown with its title, place and size, whether it is visible, the size read the way
 PowerShell's default DPI awareness reads it, its DPI and its class.

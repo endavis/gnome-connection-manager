@@ -121,9 +121,9 @@ sudo apt install git locales python3-venv \
   libxtst6 sshfs openssh-server
 ```
 
-- `python3-venv`: `doit audit` runs pip-audit, which makes a virtual environment of its own
+- `python3-venv`: `doit deps_audit` runs pip-audit, which makes a virtual environment of its own
   with `python -m venv`. Measured without it: `The virtual environment was not created
-  successfully because ensurepip is not available`, and `doit check` stops at `audit`
+  successfully because ensurepip is not available`, and `doit code_check` stops at `deps_audit`
   before running a test.
 - `locales` holds the sources from which the Spanish catalog test builds its locale with
   `localedef`.
@@ -205,7 +205,7 @@ uv sync --all-extras --dev
 uv run doit pre_commit_install
 ```
 
-`doit worktree` builds each worktree's `.venv` the same way.
+`doit worktree_create` builds each worktree's `.venv` the same way.
 
 ### 7. Logins (Both)
 
@@ -218,7 +218,7 @@ uv run doit pre_commit_install
 
 ```bash
 uv run python -c 'import sys, gi; gi.require_version("Vte", "2.91"); from gi.repository import Vte; print(sys.version.split()[0], Vte.get_minor_version())'
-uv run doit check
+uv run doit code_check
 ```
 
 - **The first line** printed `3.14.4 84` on the container. If it fails with
@@ -227,9 +227,9 @@ uv run doit check
 - **The tests** on the container, after steps 1 to 7, on `main` at 2cc5407 (after #431):
   `uv run pytest -n auto -q --no-cov` gave `4962 passed`, none failed or skipped, in
   2 min 26 s.
-  - Before #431, a full `doit check` passed every task but `test`, whose 11 failures were
+  - Before #431, a full `doit code_check` passed every task but `test`, whose 11 failures were
     #427's.
-  - Before step 3, `doit test` alone gave `12 failed, 4857 passed, 1 error`. The extra two
+  - Before step 3, `doit code_test` alone gave `12 failed, 4857 passed, 1 error`. The extra two
     were the sshd fixture and the sshfs mount.
 - **A failure** belongs to one of three kinds:
   - **GCM breaks on 26.04.** A user who upgrades will hit it, so file an issue.
@@ -244,7 +244,7 @@ uv run doit check
 - **Hand checks stay on the Windows machine.** Fetch the PR's branch there and run it, as for
   PR #423.
 - **Plan for two full runs at once.** `implement-issues` runs two issues at a time by
-  default. Each runs a full `doit check`, which uses every core (`pytest -n auto`). Two
+  default. Each runs a full `doit code_check`, which uses every core (`pytest -n auto`). Two
   once filled the container's 10 GB, while coverage traced with its `sysmon` core, the
   default on Python 3.14; `pyproject.toml` now sets `ctrace` (#523). See Sizing.
 
@@ -268,12 +268,12 @@ None of these was tried:
 
 ## Sizing
 
-- **The container:** a full `doit check` took 2 min 25 s on 6 cores, the tests 2 min 15 s of
+- **The container:** a full `doit code_check` took 2 min 25 s on 6 cores, the tests 2 min 15 s of
   it.
-- **The Windows machine:** a full `doit check` took 6 min 8 s and 5 min 57 s on 4 cores, for
+- **The Windows machine:** a full `doit code_check` took 6 min 8 s and 5 min 57 s on 4 cores, for
   the branches of #419 and #403.
 - **CI:** the `test` job took 4 min 9 s and 4 min 29 s for the same two PRs.
-- **Memory:** the container has 10 GB. One `doit test`'s pytest processes, summed, peaked
+- **Memory:** the container has 10 GB. One `doit code_test`'s pytest processes, summed, peaked
   at 3,888 MiB with coverage's `sysmon` core and at 1,713 and 1,808 MiB with `ctrace`, in
   220 s either way (#523). Two runs at once were not measured since; nor was an agent.
 

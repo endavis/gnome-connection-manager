@@ -26,7 +26,7 @@ class AdrTemplate(NamedTuple):
     placeholder_description: str = ""
 
 
-# Instructions shown above the ADR template in the editor. `doit adr` removes
+# Instructions shown above the ADR template in the editor. `doit adr_create` removes
 # these lines from what the editor saves, so they never reach the ADR.
 ADR_EDITOR_HEADER = """\
 # Lines starting with # are comments and will be ignored.

@@ -35,7 +35,7 @@ log was not kept (#495).
 ## A display of the probe's own
 
 - **Start an Xvfb with `tests/xdisplay.py`.** `start()` returns the server's process and
-  its display, `":N"`, or None, and `stop(process)` ends it. `doit sandbox --xvfb` uses
+  its display, `":N"`, or None, and `stop(process)` ends it. `doit app_sandbox --xvfb` uses
   them (#509). It waits for the server's abstract socket, the only one an Xvfb gets under
   WSLg, which mounts `/tmp/.X11-unix` read-only, and counts the display as its own only
   once the lock file names its process.
@@ -49,7 +49,7 @@ log was not kept (#495).
   name: `XDG_CONFIG_HOME` and the `GCM_*_DIR` variables, which point GCM at another
   configuration or checkout, and `SSH_AUTH_SOCK` and `SSH_AGENT_PID`. A shell in a GCM tab
   carries the `GCM_*_DIR` variables `main()` set for that GCM. Here they named an installed
-  GCM's data, and `doit check` run with them failed 37 tests that passed once they were
+  GCM's data, and `doit code_check` run with them failed 37 tests that passed once they were
   unset. The suite clears them itself since #547 (`tests/conftest.py`), but a probe runs
   outside pytest, so it still unsets them.
 - **Start GCM as `main()` does**, so that its shortcuts are accelerators:
@@ -174,7 +174,7 @@ Each of these was measured from it on 2026-11-11 (#495).
   stop the agent by that pid alone.
 - **`pkill -f` and `pgrep -f` match the shell that runs them**, as the pattern is in its
   command line. `pkill -f <pattern>; echo survived` ended the shell before the `echo`,
-  exit 144. So a loop waiting on `pgrep -f "doit check"` never ends, and a before-and-after
+  exit 144. So a loop waiting on `pgrep -f "doit code_check"` never ends, and a before-and-after
   diff of `pgrep -f` counts that shell as a new process, which skewed a measurement on
   #494.
   - Match a process by its name, `pgrep -x Xvfb`, then read `/proc/<pid>/cmdline`. The
@@ -443,7 +443,7 @@ setup only in outline.
 
 ### The protocol, with WAYLAND_DEBUG
 
-`doit sandbox --wayland-debug` writes `WAYLAND_DEBUG=client`'s lines into the sandbox's log,
+`doit app_sandbox --wayland-debug` writes `WAYLAND_DEBUG=client`'s lines into the sandbox's log,
 beside GCM's trace (`docs/DEVELOPING.md`). Not run for this page.
 
 For a probe of its own, set `WAYLAND_DEBUG=client` and `GDK_BACKEND=wayland`.
@@ -457,7 +457,7 @@ For a probe of its own, set `WAYLAND_DEBUG=client` and `GDK_BACKEND=wayland`.
 
 ### WSLg's windows
 
-`doit wslg_windows` lists the windows of WSLg's own `msrdc.exe` (#510), as
+`doit wslg_list` lists the windows of WSLg's own `msrdc.exe` (#510), as
 [the development guide](DEVELOPING.md#listing-wslgs-windows) says. Run with GCM open, it
 listed 21 windows, one visible: GCM's.
 
@@ -474,14 +474,14 @@ records them. This is how #504, #515, #535, #536, #539, #540 and #542 were check
 (2026-11-05 to 11-07). The drags were not run for this page, but the trace's part was, on an
 Xvfb.
 
-- Detached, `doit sandbox --fresh --local 2 --trace=drag` printed
+- Detached, `doit app_sandbox --fresh --local 2 --trace=drag` printed
   `GCM runs as PID <pid>, its output in <checkout>/tmp/sandbox_cache/logs/gcm-<time>.log`.
 - After a mark, that log held the `environment` line and `=== MARK try 1 ===`, each as
   `<stamp> drag: <message>`.
 
 From the checks themselves:
 
-- #505's check ran `doit sandbox --fresh --local 4 --scale=2 --trace=drag --wait`.
+- #505's check ran `doit app_sandbox --fresh --local 4 --scale=2 --trace=drag --wait`.
 - With `--wait`, the trace goes to the terminal, and it is kept only if redirected.
   - #541's check passed but kept no trace.
   - #534's kept none either, so which of its two code paths kept a flicked tab is unknown.
@@ -498,7 +498,7 @@ From the checks themselves:
 
 ## The README screenshot
 
-`docs/images/screenshot.png` is a real window, not a mock-up (#271). `uv run doit screenshot`
+`docs/images/screenshot.png` is a real window, not a mock-up (#271). `uv run doit docs_screenshot`
 writes it from a checkout, with no step by hand (#546). Its code is `tools/screenshot.py`,
 and `tests/test_screenshot.py` runs it on an Xvfb of its own. This page held its steps and its
 script as a recipe to run by hand (#494); the code holds them now, where a test fails once they
@@ -535,7 +535,7 @@ stop working. Commit first: the console of each tab shows the checkout's `git lo
   any other. `--out <file>` writes elsewhere, which is how to try the command without
   replacing the shot.
 
-Compared with the committed shot on 2026-11-10: `uv run doit screenshot --out <file>`, run
+Compared with the committed shot on 2026-11-10: `uv run doit docs_screenshot --out <file>`, run
 from the branch of #546 on main's 2f304f8 with the change not yet committed, so the console
 listed it as modified and untracked. The command took 5.2 s and wrote a 1180x700 PNG.
 
@@ -556,6 +556,6 @@ listed it as modified and untracked. The command took 5.2 s and wrote a 1180x700
 - **The cursor** was drawn in this run's shot, as in the committed one. This page said then
   that the run of 2026-11-08 did not draw it, so the cursor is not the same from run to run;
   why was not measured.
-- **Not run:** `doit screenshot` without `--out`, which replaces the committed shot, and any
+- **Not run:** `doit docs_screenshot` without `--out`, which replaces the committed shot, and any
   run on WSLg's own display or on Wayland: an Xvfb answers for X11 alone. A locale other than
   this machine's was not tried, only `C.UTF-8`.

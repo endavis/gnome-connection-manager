@@ -16,7 +16,7 @@ tags:
     cannot supply GTK 3, VTE or PyGObject — and there is no `release.yml`, no
     `testpypi.yml` and no `hatch-vcs`. The version is static, in four files that
     `tests/test_package.py` keeps equal, and `CHANGELOG.md` is written by hand. GCM
-    releases as Contributing describes, not with `doit release`: the version synced in
+    releases as Contributing describes, not with `doit release_create`: the version synced in
     #324 is meant to handle a static version and a hand-written changelog, but it has not
     been tried here.
 
@@ -87,7 +87,7 @@ template-default `no-commit-to-main` hook.
 
 ```bash
 # Step 1: open a release PR (production or pre-release)
-uv run doit release [--prerelease=alpha|beta|rc] [--increment=MAJOR|MINOR|PATCH]
+uv run doit release_create [--prerelease=alpha|beta|rc] [--increment=MAJOR|MINOR|PATCH]
 
 # --> reviewer merges the PR --
 
@@ -95,15 +95,15 @@ uv run doit release [--prerelease=alpha|beta|rc] [--increment=MAJOR|MINOR|PATCH]
 uv run doit release_tag
 ```
 
-Both commands must be run from `main`. `doit release` also needs a clean
+Both commands must be run from `main`. `doit release_create` also needs a clean
 working tree.
 `--prerelease` and `--increment` can be combined (e.g.
-`doit release --prerelease=alpha --increment=minor` forces a pre-release of
+`doit release_create --prerelease=alpha --increment=minor` forces a pre-release of
 the chosen bump type — see [issue #475](https://github.com/endavis/pyproject-template/issues/475)).
 
 ### Before your first pre-release
 
-`doit release --prerelease=alpha|beta|rc` requires a baseline `v*` tag so
+`doit release_create --prerelease=alpha|beta|rc` requires a baseline `v*` tag so
 commitizen has an anchor version to bump from. Without one the task refuses
 and prints guidance (see [issue #448](https://github.com/endavis/pyproject-template/issues/448)).
 
@@ -124,29 +124,29 @@ git tag v0.0.0 "$(git rev-list --max-parents=0 HEAD | head -1)"
 git push origin v0.0.0
 ```
 
-After that, `doit release --prerelease=alpha` produces the expected
+After that, `doit release_create --prerelease=alpha` produces the expected
 `v0.1.0a0` PR. Skip this step entirely if your first release is a
-production release (`doit release` without `--prerelease` works on a
+production release (`doit release_create` without `--prerelease` works on a
 tagless repo — commitizen defaults to `v0.1.0`).
 
-### Step 1: Create the release PR (`doit release`)
+### Step 1: Create the release PR (`doit release_create`)
 
-`doit release` determines the next version, creates a `release/vX.Y.Z`
+`doit release_create` determines the next version, creates a `release/vX.Y.Z`
 branch, updates `CHANGELOG.md`, and opens a PR for review.
 
 ```bash
 # Auto-detect the next version from conventional commits
-uv run doit release
+uv run doit release_create
 
 # Force a specific increment
-uv run doit release --increment=major   # 1.0.0 → 2.0.0
-uv run doit release --increment=minor   # 1.0.0 → 1.1.0
-uv run doit release --increment=patch   # 1.0.0 → 1.0.1
+uv run doit release_create --increment=major   # 1.0.0 → 2.0.0
+uv run doit release_create --increment=minor   # 1.0.0 → 1.1.0
+uv run doit release_create --increment=patch   # 1.0.0 → 1.0.1
 
 # Open a pre-release PR (TestPyPI)
-uv run doit release --prerelease=alpha  # 1.0.0 → 1.0.1a0
-uv run doit release --prerelease=beta
-uv run doit release --prerelease=rc
+uv run doit release_create --prerelease=alpha  # 1.0.0 → 1.0.1a0
+uv run doit release_create --prerelease=beta
+uv run doit release_create --prerelease=rc
 ```
 
 **What it does:**
@@ -156,7 +156,7 @@ uv run doit release --prerelease=rc
 3. ✅ Checks for uncommitted changes
 4. ✅ Pulls latest changes from remote
 5. ✅ **Runs governance validations** (merge commit format, issue links)
-6. ✅ Runs all quality checks (`doit check`)
+6. ✅ Runs all quality checks (`doit code_check`)
 7. ✅ Asks commitizen for the next version (`cz bump --get-next`)
 8. ✅ Creates a `release/vX.Y.Z` branch
 9. ✅ Updates `CHANGELOG.md` and commits it
@@ -185,7 +185,7 @@ uv run doit release_tag
 
 ### Pre-releases (TestPyPI)
 
-Pass `--prerelease=<type>` to `doit release` to open a pre-release PR:
+Pass `--prerelease=<type>` to `doit release_create` to open a pre-release PR:
 
 | Type | Use when |
 | --- | --- |
@@ -201,12 +201,12 @@ table in `CONTRIBUTING.md` for the full mapping.
 
 ### Downstream opt-ins: static version and hand-written changelog
 
-`doit release` reads two `[tool.commitizen]` keys to decide what a release PR changes (issue
+`doit release_create` reads two `[tool.commitizen]` keys to decide what a release PR changes (issue
 #971). The template sets `version_provider = "scm"` and `update_changelog_on_bump = true`, so its
 own release PR changes only a generated `CHANGELOG.md`. A downstream project that versions or
 writes its changelog differently gets a release PR that matches.
 
-| `[tool.commitizen]` | What `doit release` does |
+| `[tool.commitizen]` | What `doit release_create` does |
 | :--- | :--- |
 | `version_provider = "scm"` | Leaves version files alone; the tag is the version. |
 | `version_provider` is anything else | Bumps every version file and `uv.lock` (below). |
@@ -229,7 +229,7 @@ version_files = [
 ]
 ```
 
-`doit release` runs, on the release branch:
+`doit release_create` runs, on the release branch:
 
 ```bash
 uv run cz bump --files-only --yes <next_version>
@@ -240,11 +240,11 @@ uv lock
 `CHANGELOG.md` in a single commit, `chore: release v<next_version>`. `uv.lock` has to move with
 the version because it records the project's own version, and `uv lock --check` (run by the
 `uv-lock-check` pre-commit hook) fails once `pyproject.toml` alone has moved. With
-`update_changelog_on_bump = true`, the bump writes the changelog itself, so `doit release` does
+`update_changelog_on_bump = true`, the bump writes the changelog itself, so `doit release_create` does
 not run `cz changelog` again — it would exit 16, finding the new version's heading with no tag
 behind it.
 
-**A hand-written changelog.** `doit release` skips `cz changelog --incremental` and renames the
+**A hand-written changelog.** `doit release_create` skips `cz changelog --incremental` and renames the
 project's own `## [Unreleased]` heading in `CHANGELOG.md` to `## [<next_version>] - <YYYY-MM-DD>`,
 under a new, empty `## [Unreleased]`. Every entry already under the old heading is kept as written:
 
@@ -264,7 +264,7 @@ new version in either case. Any later abort discards what the release changed be
 
 **Linking a release issue.** A release PR is exempt from the Validate Issue Link check by its
 `release/v*` branch. A project that files an issue for each release can link it with
-`doit release --issue=<N>`, which writes
+`doit release_create --issue=<N>`, which writes
 `Addresses #<N>` into the PR body; `doit pr_merge` then records it in the merge commit.
 
 ### Example Release Cycle
@@ -275,7 +275,7 @@ git commit -m "feat: add new feature (#99)"
 git commit -m "fix: resolve bug (#100)"
 
 # 2. Cut an alpha for internal testing
-uv run doit release --prerelease=alpha
+uv run doit release_create --prerelease=alpha
 # --> Opens PR "release: v0.2.0a0"
 # --> Reviewer merges the PR
 uv run doit release_tag
@@ -286,21 +286,21 @@ pip install --index-url https://test.pypi.org/simple/ your-package==0.2.0a0
 
 # 4. Fix issues and cut a beta
 git commit -m "fix: address alpha feedback (#101)"
-uv run doit release --prerelease=beta
+uv run doit release_create --prerelease=beta
 # --> ... merge PR, tag, publish to TestPyPI ...
 
 # 5. Cut the final release
-uv run doit release
+uv run doit release_create
 # --> Opens PR "release: v0.2.0", reviewer merges
 uv run doit release_tag
 # --> Tag v0.2.0 pushed; publish workflow runs TestPyPI → PyPI
 ```
 
-Both publish workflows' `build` job runs `doit wheel_check --dist=dist` against the exact wheel
+Both publish workflows' `build` job runs `doit package_wheel_check --dist=dist` against the exact wheel
 that gets uploaded — installing it into a throwaway venv, importing it, and running every
 `[project.scripts]` entry with `--help` — so a packaging regression (missing module, broken entry
 point, missing `py.typed`) fails the build step rather than reaching PyPI. See
-[`wheel_check`](doit-tasks-reference.md#wheel_check).
+[`package_wheel_check`](doit-tasks-reference.md#package_wheel_check).
 
 ## GitHub Environments & Trusted Publishing
 
@@ -321,13 +321,13 @@ publishing on the Git-tag level (only `v*` tags trigger them), so layered
 tag-pattern protection on the environment itself is a reasonable future
 enhancement but not a blocker for publishing.
 
-### One-step bootstrap: `doit publish_setup`
+### One-step bootstrap: `doit repo_publish_setup`
 
-New projects should run `doit publish_setup` once
+New projects should run `doit repo_publish_setup` once
 after first push:
 
 ```bash
-doit publish_setup
+doit repo_publish_setup
 ```
 
 The task:
@@ -349,14 +349,14 @@ The same helpers are available as standalone tasks:
 
 ```bash
 # Create a single environment by name (idempotent)
-doit env_create --name=pypi
-doit env_create --name=testpypi
+doit repo_env_create --name=pypi
+doit repo_env_create --name=testpypi
 
 # List all environments on the current repository
-doit env_list
+doit repo_env_list
 ```
 
-See [Doit Tasks Reference](doit-tasks-reference.md#env_create) for the
+See [Doit Tasks Reference](doit-tasks-reference.md#repo_env_create) for the
 full option matrix.
 
 ### Trusted-publisher registration (manual)
@@ -393,7 +393,7 @@ OIDC scoped token is not valid for project` error — because
 `testpypi`.
 
 Once all three sides are registered, pushing a `v*` tag (via `doit
-release` followed by `doit release_tag`) triggers the publish workflow,
+release_create` followed by `doit release_tag`) triggers the publish workflow,
 which authenticates via OIDC and uploads the built distribution.
 
 **Further reading**
@@ -568,13 +568,13 @@ This project includes comprehensive security scanning and code quality tools.
 
 ```bash
 # Run dependency vulnerability audit (pip-audit)
-uv run doit audit
+uv run doit deps_audit
 
 # Run static security analysis (bandit)
-uv run doit security
+uv run doit code_security
 
 # Check all dependency licenses
-uv run doit licenses
+uv run doit deps_licenses
 ```
 
 **Installing Security Tools:**
@@ -587,32 +587,32 @@ uv run doit install_dev
 
 ```bash
 # Check spelling in code and docs (codespell)
-uv run doit spell_check
+uv run doit code_spell_check
 
 # Format pyproject.toml (pyproject-fmt)
-uv run doit fmt_pyproject
+uv run doit pyproject_format
 ```
 
 ### Task Details
 
-#### `doit audit`
+#### `doit deps_audit`
 - **Tool**: pip-audit
 - **Purpose**: Scans dependencies for known CVE vulnerabilities
 - **When**: Run before releases, periodically in CI
 - **Example**:
   ```bash
-  $ uv run doit audit
+  $ uv run doit deps_audit
   No known vulnerabilities found
   ```
 
-#### `doit security`
+#### `doit code_security`
 - **Tool**: bandit
 - **Purpose**: Static security analysis of Python code
 - **Configuration**: See `[tool.bandit]` in `pyproject.toml`
 - **Excludes**: tests/, tmp/, .venv/
 - **Example**:
   ```bash
-  $ uv run doit security
+  $ uv run doit code_security
   [main]  INFO    profile include tests: None
   [main]  INFO    profile exclude tests: None
   [main]  INFO    running on Python 3.12.0
@@ -623,46 +623,46 @@ uv run doit fmt_pyproject
           Total lines skipped: 123
   ```
 
-#### `doit spell_check`
+#### `doit code_spell_check`
 - **Tool**: codespell
 - **Purpose**: Catches typos in code, tests, docs, README
 - **Configuration**: See `[tool.codespell]` in `pyproject.toml`
 - **Example**:
   ```bash
-  $ uv run doit spell_check
+  $ uv run doit code_spell_check
   # Checks all files for common typos and suggests corrections
   ```
 
-#### `doit fmt_pyproject`
+#### `doit pyproject_format`
 - **Tool**: pyproject-fmt
 - **Purpose**: Formats and validates pyproject.toml structure
 - **Auto-fixes**: Sorts dependencies, standardizes formatting
 - **Example**:
   ```bash
-  $ uv run doit fmt_pyproject
+  $ uv run doit pyproject_format
   Formatted pyproject.toml
   ```
 
-#### `doit licenses`
+#### `doit deps_licenses`
 - **Tool**: pip-licenses
 - **Purpose**: Lists all dependency licenses for compliance
 - **Output**: Markdown table by license type
 - **Example**:
   ```bash
-  $ uv run doit licenses
+  $ uv run doit deps_licenses
   | Name         | Version | License     |
   |--------------|---------|-------------|
   | click        | 8.1.7   | BSD-3-Clause|
   | pydantic     | 2.5.0   | MIT         |
   ```
 
-#### `doit sbom`
+#### `doit deps_sbom`
 - **Tool**: cyclonedx-py
 - **Purpose**: Generates a Software Bill of Materials (SBOM) in CycloneDX format
 - **Output**: `tmp/sbom.json` (JSON) and `tmp/sbom.xml` (XML)
 - **Example**:
   ```bash
-  $ uv run doit sbom
+  $ uv run doit deps_sbom
   # Generates tmp/sbom.json and tmp/sbom.xml
   ```
 
@@ -679,14 +679,14 @@ A **Software Bill of Materials (SBOM)** is a machine-readable inventory of all s
 
 #### Local Usage
 
-Generate SBOMs locally using the `doit sbom` task:
+Generate SBOMs locally using the `doit deps_sbom` task:
 
 ```bash
 # Install the security extra (if not already installed)
 uv run doit install_dev
 
 # Generate SBOM files
-uv run doit sbom
+uv run doit deps_sbom
 ```
 
 This produces two files in the `tmp/` directory:
@@ -738,9 +738,9 @@ jobs:
     steps:
       # checkout + uv setup, SHA-pinned — see .github/workflows/ci.yml
       - name: Run security audit
-        run: uv run doit audit
+        run: uv run doit deps_audit
       - name: Run bandit scan
-        run: uv run doit security
+        run: uv run doit code_security
 ```
 
 ## Governance Validation
@@ -776,10 +776,10 @@ See [PR Merging](#pr-merging) for details.
 **Valid Types**: `feat`, `fix`, `refactor`, `docs`, `test`, `chore`, `ci`, `perf`, `release`
 
 `release` is included so that merge commits from the release PRs that
-`doit release` opens (e.g. `release: v0.1.0a0 (merges PR #652)`) pass
+`doit release_create` opens (e.g. `release: v0.1.0a0 (merges PR #652)`) pass
 governance validation on the next release cut.
 
-**When It Runs**: During `doit release` (blocks on failure)
+**When It Runs**: During `doit release_create` (blocks on failure)
 
 #### 2. Issue Link Validation
 
@@ -796,7 +796,7 @@ governance validation on the next release cut.
 ⚠️ feat: add new feature             # Warning only
 ```
 
-**When It Runs**: During `doit release` (warning only, doesn't block)
+**When It Runs**: During `doit release_create` (warning only, doesn't block)
 
 ### Pre-commit Hooks
 
@@ -936,13 +936,13 @@ The `tmp/` directory is gitignored and can be safely deleted:
 ```bash
 # Clean all caches
 rm -rf tmp/
-doit cleanup  # Also removes build artifacts
+doit code_cleanup  # Also removes build artifacts
 ```
 
 #### uv cache
 
 The uv cache is not in `tmp/`. uv uses its default, `$XDG_CACHE_HOME/uv` or `~/.cache/uv`, so every
-checkout, worktree and project on the machine shares one cache through hard links. `doit cleanup`
+checkout, worktree and project on the machine shares one cache through hard links. `doit code_cleanup`
 does not touch it.
 
 - A `UV_CACHE_DIR` you set is honoured. It must be an absolute path on the same filesystem as the
@@ -960,22 +960,22 @@ See [ADR-9022](../decisions/9022-worktrees-live-in-worktrees-each-with-its-own-e
 
 ```bash
 # Development
-uv run doit format          # Format code
-uv run doit lint            # Run linter
-uv run doit type_check      # Run mypy
-uv run doit test            # Run tests
-uv run doit check           # Run all checks
+uv run doit code_format          # Format code
+uv run doit code_lint            # Run linter
+uv run doit code_type_check      # Run mypy
+uv run doit code_test            # Run tests
+uv run doit code_check           # Run all checks
 
 # Security & Quality
-uv run doit audit           # Vulnerability scan
-uv run doit security        # Security analysis
-uv run doit spell_check     # Spell checking
-uv run doit licenses        # License compliance
-uv run doit sbom            # Generate SBOM (CycloneDX)
+uv run doit deps_audit           # Vulnerability scan
+uv run doit code_security        # Security analysis
+uv run doit code_spell_check     # Spell checking
+uv run doit deps_licenses        # License compliance
+uv run doit deps_sbom            # Generate SBOM (CycloneDX)
 
 # Releases
-uv run doit release --prerelease=alpha   # Open a pre-release PR (TestPyPI)
-uv run doit release                      # Open a production release PR (PyPI)
+uv run doit release_create --prerelease=alpha   # Open a pre-release PR (TestPyPI)
+uv run doit release_create                      # Open a production release PR (PyPI)
 uv run doit release_tag                  # Tag main after the release PR is merged
 ```
 
@@ -1012,13 +1012,13 @@ git commit --no-verify
 
 ### Release Fails: "Not on main branch"
 
-**Problem**: `doit release` requires main branch
+**Problem**: `doit release_create` requires main branch
 
 **Solution**:
 ```bash
 git checkout main
 git pull
-uv run doit release
+uv run doit release_create
 ```
 
 ### Release Fails: "Uncommitted changes"
@@ -1030,7 +1030,7 @@ uv run doit release
 git status
 git add .
 git commit -m "feat: finalize changes before release"
-uv run doit release
+uv run doit release_create
 ```
 
 ### Governance Validation Fails
@@ -1057,7 +1057,7 @@ git rebase -i HEAD~1
 **Solution**:
 ```bash
 uv run doit install_dev
-uv run doit audit
+uv run doit deps_audit
 ```
 
 ### Spell Check Finds False Positives

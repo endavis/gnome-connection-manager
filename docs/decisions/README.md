@@ -1,6 +1,6 @@
 ---
 title: Architecture Decision Records
-description: What an ADR is, the two numbering series, the ADR format, and how to create one with doit adr
+description: What an ADR is, the two numbering series, the ADR format, and how to create one with doit adr_create
 audience:
   - contributors
   - ai-agents
@@ -23,8 +23,8 @@ All ADRs live in this single directory, but they follow a two-series numbering c
 
 | Series | Prefix | Scope |
 |--------|--------|-------|
-| **Template-meta** | `9XXX` | Decisions about the template itself — tooling choices, workflows, and conventions inherited by every downstream project. Created with `doit adr --template`. |
-| **Project-level** | `0001+` | Decisions made by this repository's owner about this project. Created with `doit adr`. |
+| **Template-meta** | `9XXX` | Decisions about the template itself — tooling choices, workflows, and conventions inherited by every downstream project. Created with `doit adr_create --template`. |
+| **Project-level** | `0001+` | Decisions made by this repository's owner about this project. Created with `doit adr_create`. |
 
 Downstream projects spawned from `pyproject-template` inherit the 9XXX template ADRs via the clone. A downstream project can keep, delete, or supersede any template ADR with its own 0001-series ADR.
 
@@ -65,32 +65,32 @@ See [adr-template.md](adr-template.md) for the template.
 
 The frontmatter is what [`docs/TABLE_OF_CONTENTS.md`](../TABLE_OF_CONTENTS.md) is generated from:
 it lists each ADR by its `title` and `description`, under each `audience`. The `title` is quoted
-because every ADR title holds a colon, which YAML otherwise reads as a key. `doit adr` fills in
+because every ADR title holds a colon, which YAML otherwise reads as a key. `doit adr_create` fills in
 the title and the date; the description is yours to write.
 
 ## Creating a New ADR
 
 ```bash
 # Project-level ADR (0001-series) — interactive
-doit adr --title="Your decision title"
+doit adr_create --title="Your decision title"
 
 # Project-level ADR — non-interactive
-doit adr --title="Use Redis" --body="## Status\nAccepted\n..."
-doit adr --title="Use Redis" --body-file=adr.md
+doit adr_create --title="Use Redis" --body="## Status\nAccepted\n..."
+doit adr_create --title="Use Redis" --body-file=adr.md
 
 # Template-meta ADR (9XXX-series) — add --template
-doit adr --title="Use some tool" --template
-doit adr --title="Use some tool" --template --body-file=adr.md
+doit adr_create --title="Use some tool" --template
+doit adr_create --title="Use some tool" --template --body-file=adr.md
 ```
 
 Use `--template` when the decision is about the template's own tooling, workflow, or conventions (something every downstream project will inherit). Use the default (project-level) for decisions specific to this project.
 
 A body passed with `--body` or `--body-file` gets the template's frontmatter unless it starts with
-its own. Either way, `doit adr` sets the title and fills in the date. If the description is still
-the template's placeholder, `doit adr` says so; replace it before you commit, because `doit check`
+its own. Either way, `doit adr_create` sets the title and fills in the date. If the description is still
+the template's placeholder, `doit adr_create` says so; replace it before you commit, because `doit code_check`
 fails on an ADR that keeps it.
 
-`doit adr` also adds the ADR to the Index below and to the `mkdocs.yml` nav, or prints a reminder
+`doit adr_create` also adds the ADR to the Index below and to the `mkdocs.yml` nav, or prints a reminder
 naming the file it could not edit. The nav label is `ADR-NNNN <title>`; shorten it by hand if you like.
 
 ## When to Create an ADR
@@ -145,7 +145,8 @@ The Issue contains the full discussion; the ADR summarizes the outcome.
 | [9029](9029-implement-issue-host-plan-and-coder-checking-budget.md) | implement-issue host plan and Coder checking budget | Accepted |
 | [9030](9030-cross-agent-roles-resolve-through-a-per-user-config.md) | Cross-agent roles resolve through a per-user config | Accepted |
 | [9031](9031-a-project-adds-rebuildable-names-for-worktree-removal-in-pyprojecttoml.md) | A project adds rebuildable names for worktree removal in pyproject.toml | Accepted |
-| [9032](9032-doit-test-divides-xdist-workers-among-the-users-live-test-runs.md) | doit test divides xdist workers among the user's live test runs | Accepted |
+| [9032](9032-doit-test-divides-xdist-workers-among-the-users-live-test-runs.md) | doit code_test divides xdist workers among the user's live test runs | Accepted |
+| [9033](9033-doit-task-names-lead-with-the-target-they-act-on.md) | doit task names lead with the target they act on | Accepted |
 
 ### Project-level ADRs (0001+)
 

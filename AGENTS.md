@@ -17,7 +17,7 @@ Notes for future coding agents working on Gnome Connection Manager (GCM).
   the application (`Wmain`, `Whost`, `Wconfig`, `GcmApplication`), the key file and VTE. Large
   by design: only pure logic comes out of it, into `utils/`. Notes: its module docstring.
 - `src/gnome_connection_manager/main.py` and `src/gnome_connection_manager/__main__.py` –
-  entry points (`doit launch` uses these).
+  entry points (`doit app_launch` uses these).
 - `src/gnome_connection_manager/relay.py` – the PTY relay a session runs under while OSC 52 or
   raw recording is on: it finds OSC 52 and records the stream. It starts through
   `childpython.module_command`, never `python -m` (#415). Notes: `docs/design/recording.md`.
@@ -92,10 +92,10 @@ Notes for future coding agents working on Gnome Connection Manager (GCM).
 - `src/gnome_connection_manager/utils/transcript.py` – rebuilds a readable transcript from a
   raw recording, replayed by `TranscriptReplayer` in `app.py`, which reads rows by the cursor,
   never by the vertical adjustment (#344). Notes: `docs/design/recording.md`.
-- `tools/sandbox.py` – `doit sandbox`'s throwaway HOME (#506), in `tmp/sandbox_cache` (#332); `tools/screenshot.py` – `doit screenshot`, the README's shot on an Xvfb of its own (#546).
-- `tools/wslg_windows.py` – `doit wslg_windows`: WSLg's msrdc.exe windows (#510), matched by its path, not its name; `tools/junit_summary.py` – the template's JUnit table for `doit ci_timings`.
-- `tools/build_mo.py` – compiles a `.po` into a `.mo` without gettext. `doit translate` is the
-  canonical path; this exists because `msgfmt` is not installed everywhere.
+- `tools/sandbox.py` – `doit app_sandbox`'s throwaway HOME (#506), in `tmp/sandbox_cache` (#332); `tools/screenshot.py` – `doit docs_screenshot`, the README's shot on an Xvfb of its own (#546).
+- `tools/wslg_windows.py` – `doit wslg_list`: WSLg's msrdc.exe windows (#510), matched by its path, not its name; `tools/junit_summary.py` – the template's JUnit table for `doit ci_timings`; `tools/mutation_issue.py` – the mutants' issue.
+- `tools/build_mo.py` – compiles a `.po` into a `.mo` without gettext, for `doit lang_compile`
+  where `msgfmt` is not installed.
 - `tools/packages.py` – what the `.deb` and the `.rpm` declare, read from the Makefile's
   `deb` and `rpm` recipes, the one list of what GCM needs and can use (#273). CI's
   `package` job holds the built packages to it. Notes: `docs/design/packaging.md`.
@@ -109,7 +109,7 @@ Notes for future coding agents working on Gnome Connection Manager (GCM).
   checks that the Makefile installs every script here executable. Notes: its comments.
 - `data/style.css`, `data/icon.png`, `data/ui/donate.gif` – assets.
 - `tests/` – the automated suite (see below). `tests/conftest.py` stubs all of `gi`;
-  `tests/xdisplay.py` starts an Xvfb of a run's own, `doit sandbox --xvfb` too (#509).
+  `tests/xdisplay.py` starts an Xvfb of a run's own, `doit app_sandbox --xvfb` too (#509).
 - `lang/` – gettext `.po` sources and compiled `.mo` files under
   `<lang>/LC_MESSAGES/gcm-lang.mo`, for de, es, fr, it, ko, pl, pt and ru. English has none:
   the msgids are English (ADR-0003, #390). Notes: `docs/design/translations.md`, a conflict in a rebase too.
@@ -124,7 +124,7 @@ Notes for future coding agents working on Gnome Connection Manager (GCM).
 - `docs/development/` – how the vendored tooling works: the doit tasks, CI, repository settings
   and `docs/development/ai/`. Written for the template: it describes machinery GCM has but does
   not always use, as the banner on `docs/development/release-and-automation.md` says.
-- `docs/decisions/` – Architecture Decision Records, created with `doit adr`. GCM's own are
+- `docs/decisions/` – Architecture Decision Records, created with `doit adr_create`. GCM's own are
   numbered from 0001; those from 9001 and the folder's `README.md` are the template's, synced
   with it (#324). Notes: the README, and `VENDORED_DOC_PATTERNS` in `tests/test_docs.py`.
 
@@ -189,28 +189,27 @@ Notes for future coding agents working on Gnome Connection Manager (GCM).
   for the `ar` fpm builds a `.deb` with, and `rpm` for `rpmbuild`. CI's `package` job
   installs them on ubuntu-24.04, fpm 1.18.0 among them, and `desktop-file-validate` for
   the desktop entry.
-- Preferred tooling: the doit tasks — `doit launch`, `doit sandbox`, `doit test`, `doit lint`,
-  `doit type_check`, `doit translate`. `doit list` shows them all. Project-specific
+- Preferred tooling: the doit tasks — `doit app_launch`, `doit app_sandbox`, `doit code_test`, `doit code_lint`,
+  `doit code_type_check`, `doit lang_compile`. `doit list` shows them all. Project-specific
   tasks live in `tools/doit/gcm.py`; the rest of `tools/doit/` is vendored from
   pyproject-template and is replaced wholesale on a sync. Where GCM's needs differ,
   `tools/doit/gcm.py` overrides a vendored task by name, and `dodo.py` installs the
-  override after discovery. `audit` audits `uv.lock`, not an environment that holds every
-  package apt installed. `check` leaves out `wheel_check`, whose clean virtualenv cannot
-  import GTK, measured (#324). `worktree` builds a new worktree's `.venv` a second time,
-  from `/usr/bin/python3` with the system's site packages, as CI builds GCM's (#327).
-  `release_tag` used to send GCM's developers to a build and to PyPI pages that do not
-  exist, until #306 changed it here. The template carries that change itself since
-  pyproject-template#993, and `tests/test_release_tag.py` still checks it. For anything
-  without a task, use `uv run …` so the repo's environment is honored.
+  override after discovery; `tests/test_doit_task_names.py` fails on one that replaces no
+  vendored task, or a name not `<target>_<action>` (#589). `deps_audit` audits `uv.lock`, not
+  an environment holding each package apt installed. `code_check` leaves out
+  `package_wheel_check`, whose clean virtualenv cannot import GTK, measured (#324).
+  `worktree_create` builds a new worktree's `.venv` a second time, from `/usr/bin/python3`
+  with the system's site packages, as CI builds GCM's (#327). Anything without a task runs
+  through `uv run …`, in the repo's environment.
 
 ## Testing & Verification
 
-**Tests are automated.** `doit test` runs the suite; `doit coverage` adds coverage. Add
+**Tests are automated.** `doit code_test` runs the suite; `doit code_coverage` adds coverage. Add
 tests with behavior changes rather than documenting a manual test surface.
 
 Practices below have each caught real bugs in this repo; `docs/DEVELOPING.md` (Writing a
 test that can fail) has more. Size the checks to the change: for a small one, one revert
-check, a few targeted mutants and one final `doit check`, with no mutmut run or rerun for
+check, a few targeted mutants and one final `doit code_check`, with no mutmut run or rerun for
 flakiness unless asked.
 
 - **Measure, don't assume.** Write throwaway probes against real GTK/VTE, set up as
@@ -313,7 +312,7 @@ flakiness unless asked.
   tests now assert the real class has each method the fake offers; extend that pattern.
 - **Baseline the linters.** The repo carries pre-existing lint and typecheck drift, so
   compare against a `git stash` baseline instead of reading absolute counts. Formatting is
-  not drift: the tree is ruff-formatted and `doit check` enforces it, so `doit format`
+  not drift: the tree is ruff-formatted and `doit code_check` enforces it, so `doit code_format`
   should be a no-op on a clean checkout.
 - **The glade file is a shared namespace.** Deleting a block can remove widgets referenced
   elsewhere. Sweep every `get_widget("...")` id in the source against the glade. Its
@@ -321,7 +320,7 @@ flakiness unless asked.
   signal is lost still looks alive. The glade rebuild in df18e0a lost the server tree's and
   the About dialog's (#257, #261), and moving the menus to actions left ten behind (#256).
   `test_every_on_handler_is_connected` fails on an `on_*` method that nothing connects.
-- **Run the app for tracebacks** with `timeout 12 uv run doit sandbox --xvfb --fresh` (#509):
+- **Run the app for tracebacks** with `timeout 12 uv run doit app_sandbox --xvfb --fresh` (#509):
   a throwaway HOME under `tmp/` with `XDG_CONFIG_HOME` unset, on an Xvfb of its own. Never a
   real configuration, nor a real display, where GCM covers the developer's work: under WSLg
   `DISPLAY` alone does not keep it off (`docs/PROBING.md`); `:0` is for the real compositor.
@@ -421,12 +420,12 @@ flakiness unless asked.
   compositor places a window over its parent. Notes: `docs/design/menus-and-windows.md`.
 - Translation sources are the `.po` files directly under `lang/`, one per locale
   (`lang/de_DE.po`); the catalogs the application loads are compiled beside them
-  (`lang/de/LC_MESSAGES/gcm-lang.mo`). `doit translate` compiles every source, creating
+  (`lang/de/LC_MESSAGES/gcm-lang.mo`). `doit lang_compile` compiles every source, creating
   the directory it writes into. It uses `msgfmt` where that exists and `tools/build_mo.py`
   otherwise, and fails rather than reporting success when it finds nothing to compile.
   Add a locale by copying an existing `.po` and updating its headers, and add its `.mo` with
   `git add -f` (see Testing). Nothing else names a language: the Makefile's `translate` and
-  `doit translate` both compile every `.po` under `lang/`.
+  `doit lang_compile` both compile every `.po` under `lang/`.
 - The msgids are English (ADR-0003, #390): a msgid is the text an English reader sees, and a
   locale GCM has no catalog for shows the msgids. Rewording an English message re-keys it:
   change the msgid in the code or the glade file and in every catalog, or its translations
@@ -481,8 +480,8 @@ a name in a library's API, has nothing to apply to here.
 - The codebase predates modern idioms: globals, manual signal hookups, custom dialog
   helpers. Match the surrounding style and avoid sweeping refactors unless explicitly
   asked. Matching a neighbor's idiom beats being locally correct.
-- **Layout is ruff's, not yours.** The tree is `ruff format`-clean and `doit check`
-  enforces it (#115), so run `doit format` rather than hand-aligning. One caveat learned
+- **Layout is ruff's, not yours.** The tree is `ruff format`-clean and `doit code_check`
+  enforces it (#115), so run `doit code_format` rather than hand-aligning. One caveat learned
   when the tree was first formatted: a test that regexes source for `_("...")` must allow
   whitespace inside the parentheses, because the formatter is free to wrap a long call
   across lines. `tests/test_i18n.py` gets this right; copy its pattern.
@@ -553,8 +552,8 @@ workaround, then report it and wait for the user.
 1. Understand which component you're touching and read its neighbors before editing.
 2. Update config, dialogs, menus, translations, and docs together for user-facing options.
 3. Add tests, then mutation-test them by reverting the fix.
-4. Run `doit test`, `doit lint`, `doit type_check` — compare the last two against a baseline.
+4. Run `doit code_test`, `doit code_lint`, `doit code_type_check` — compare the last two against a baseline.
 5. Launch the app with a throwaway HOME and confirm no tracebacks.
-6. Rebuild translations (`doit translate`) if `.po` files change, and say so in your summary.
+6. Rebuild translations (`doit lang_compile`) if `.po` files change, and say so in your summary.
 7. Open the work as an issue and a PR through the doit tasks, not `gh` (see above).
 8. State plainly what you did not verify.

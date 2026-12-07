@@ -560,6 +560,7 @@ def action_repo_settings(manager: SettingsManager, dry_run: bool) -> int:
         Logger.info("  - Admin access check")
         Logger.info("  - Repository settings (description, features)")
         Logger.info("  - Branch protection rulesets")
+        Logger.info("  - Actions event policy (pull_request_target for dependabot workflows)")
         Logger.info("  - CodeQL default setup (disabled if a repo had it enabled)")
         Logger.info("  - Labels")
         Logger.info("  - GitHub Pages")
@@ -676,7 +677,7 @@ def action_mark_synced(manager: SettingsManager, dry_run: bool, *, yes: bool = F
     print(f"{Colors.BOLD}Don't forget to commit the settings file:{Colors.NC}")
     print()
     print("  # 1. Create an issue")
-    print("  doit issue --type=chore --title='chore: sync template state'")
+    print("  doit issue_create --type=chore --title='chore: sync template state'")
     print()
     print("  # 2. Create branch, commit, and push")
     print("  git checkout -b chore/<issue#>-sync-template-state")
@@ -685,7 +686,7 @@ def action_mark_synced(manager: SettingsManager, dry_run: bool, *, yes: bool = F
     print("  git push -u origin HEAD")
     print()
     print("  # 3. Create PR and merge")
-    print("  doit pr --title='chore: sync template state'")
+    print("  doit pr_create --title='chore: sync template state'")
     print()
 
     # Clean up template directory

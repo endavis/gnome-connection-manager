@@ -39,11 +39,11 @@ Diagnostics (type errors, lint warnings) are *not* an `LSP` tool operation. They
 - **Stale diagnostics** — pyright re-analyzes the file (and its dependents) after every change. On a non-trivial graph this takes 1–4 seconds. The diagnostic snapshot is taken before re-analysis settles, so the model sees errors against line numbers that no longer exist or symbols that were just renamed. Tracked upstream as [anthropics/claude-code#17979](https://github.com/anthropics/claude-code/issues/17979) and [#21297](https://github.com/anthropics/claude-code/issues/21297).
 - **Hint-level noise promoted to errors** — pyright emits `DiagnosticTag.Unnecessary` (e.g., a never-used parameter) at *hint* severity. The plugin currently surfaces these as if they were diagnostics worth acting on. Tracked as [anthropics/claude-code#26634](https://github.com/anthropics/claude-code/issues/26634).
 
-mypy via `doit check` is the authoritative type checker for this repo. Pyright's role is purely to back the LSP tool — its diagnostics are advisory, and they are cheap to ignore by default.
+mypy via `doit code_check` is the authoritative type checker for this repo. Pyright's role is purely to back the LSP tool — its diagnostics are advisory, and they are cheap to ignore by default.
 
 ## Default Stance
 
-LSP stays on. The navigation operations are valuable, and the diagnostic noise is something an agent can tune out once it knows the shape of the problem (symptom: errors against line numbers that don't match the just-edited file; cure: re-read the file or run `doit check` rather than chase the diagnostic).
+LSP stays on. The navigation operations are valuable, and the diagnostic noise is something an agent can tune out once it knows the shape of the problem (symptom: errors against line numbers that don't match the just-edited file; cure: re-read the file or run `doit code_check` rather than chase the diagnostic).
 
 If an agent (or the human running it) wants to silence the noise more aggressively, two opt-outs are below. Pick one or the other — running both is redundant.
 
@@ -90,10 +90,10 @@ typeCheckingMode = "off"   # was "basic"
 | | |
 |---|---|
 | **What it does** | Pyright still indexes the workspace (so navigation works) but emits no type-check diagnostics, so there is nothing for the side channel to push into context. |
-| **Keeps diagnostics?** | No — pyright's diagnostics go silent. mypy via `doit check` remains authoritative. |
+| **Keeps diagnostics?** | No — pyright's diagnostics go silent. mypy via `doit code_check` remains authoritative. |
 | **Cost** | Zero runtime overhead. |
 | **Caveats** | You lose pyright's interactive view of type errors. If you were using pyright as a second opinion against mypy, you'd lose that signal until you flip it back. |
-| **Pick this when** | mypy via `doit check` is already your source of truth and pyright's running commentary is noise you'd rather not have. |
+| **Pick this when** | mypy via `doit code_check` is already your source of truth and pyright's running commentary is noise you'd rather not have. |
 
 ## Future Direction
 

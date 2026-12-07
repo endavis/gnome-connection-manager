@@ -17,7 +17,7 @@ from rich.console import Console
 from .base import verbatim
 
 
-def task_build() -> dict[str, Any]:
+def task_package_build() -> dict[str, Any]:
     """Build package."""
     return {
         "actions": ["uv build"],
@@ -51,7 +51,7 @@ def _run_uv_publish() -> bool:
     return result.returncode == 0
 
 
-def task_publish() -> dict[str, Any]:
+def task_package_publish() -> dict[str, Any]:
     """Build and publish package to PyPI."""
     return {
         "actions": ["uv build", _run_uv_publish],
@@ -321,7 +321,7 @@ def _check_wheel(dist: str) -> list[str]:
     return failures
 
 
-def task_wheel_check() -> dict[str, Any]:
+def task_package_wheel_check() -> dict[str, Any]:
     """Build (or reuse) the wheel, install it in a throwaway venv, and smoke-test it.
 
     Installs the wheel into an isolated venv outside the source tree, imports
@@ -343,12 +343,12 @@ def task_wheel_check() -> dict[str, Any]:
 
         if failures:
             console.print()
-            console.print("[bold red]wheel_check failed:[/bold red]")
+            console.print("[bold red]package_wheel_check failed:[/bold red]")
             for failure in failures:
                 console.print("[red]-[/red]", verbatim(failure))
             sys.exit(1)
 
-        console.print("[bold green]✓ wheel_check passed.[/bold green]")
+        console.print("[bold green]✓ package_wheel_check passed.[/bold green]")
 
     return {
         "actions": [run_wheel_check],

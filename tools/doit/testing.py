@@ -163,7 +163,7 @@ def _xdist_workers_arg() -> str:
     return str(max(1, usable_cpu_count() // (count_live_xdist_runs() + 1)))
 
 
-def task_test() -> dict[str, Any]:
+def task_code_test() -> dict[str, Any]:
     """Run pytest with parallel execution and terse failure output.
 
     ``-q -rfE --tb=short`` keeps the short tracebacks and the failure summary but drops
@@ -175,17 +175,17 @@ def task_test() -> dict[str, Any]:
     override applies. Otherwise the CPUs are divided among the user's live xdist runs:
     ``usable CPUs // (live runs + 1)``, at least 1 (#1344).
 
-    ``env_check`` runs first (#1033): see ``tools/doit/quality.py::task_check``.
+    ``deps_check`` runs first (#1033): see ``tools/doit/quality.py::task_code_check``.
     """
     return {
-        "task_dep": ["env_check"],
+        "task_dep": ["deps_check"],
         "actions": [f"uv run pytest -n {_xdist_workers_arg()} -q -rfE --tb=short"],
         "title": title_with_actions,
         "verbosity": 0,
     }
 
 
-def task_coverage() -> dict[str, Any]:
+def task_code_coverage() -> dict[str, Any]:
     """Run pytest with coverage (note: parallel execution disabled for accurate coverage)."""
     return {
         "actions": [
@@ -197,7 +197,7 @@ def task_coverage() -> dict[str, Any]:
     }
 
 
-def task_mutate() -> dict[str, Any]:
+def task_code_mutate() -> dict[str, Any]:
     """Run mutation testing with mutmut."""
     return {
         "actions": [

@@ -37,11 +37,11 @@ Addresses #(issue)
 
 ## Checklist
 
-- [ ] My code follows the code style of this project (ran `doit format`)
-- [ ] I have run linting checks (`doit lint`)
-- [ ] I have run type checking (`doit type_check`)
+- [ ] My code follows the code style of this project (ran `doit code_format`)
+- [ ] I have run linting checks (`doit code_lint`)
+- [ ] I have run type checking (`doit code_type_check`)
 - [ ] I have added tests that prove my fix is effective or that my feature works
-- [ ] All new and existing tests pass (`doit test`)
+- [ ] All new and existing tests pass (`doit code_test`)
 - [ ] I have updated the documentation accordingly
 - [ ] I have updated the CHANGELOG.md
 - [ ] My changes generate no new warnings

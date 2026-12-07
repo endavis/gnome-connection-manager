@@ -1,6 +1,6 @@
 ---
 name: python-version-bump
-description: Use when a task needs to change which Python versions this project supports -- adding a newest version to .github/python-versions.json plus a classifier, or raising the floor (requires-python) and dropping the oldest version. Reads the seven places the supported range is declared, adds a newest version non-destructively, or asks the user before raising the floor and then changes all seven settings together, regenerates uv.lock, applies the UP rewrites doit lint reports, and runs doit check.
+description: Use when a task needs to change which Python versions this project supports -- adding a newest version to .github/python-versions.json plus a classifier, or raising the floor (requires-python) and dropping the oldest version. Reads the seven places the supported range is declared, adds a newest version non-destructively, or asks the user before raising the floor and then changes all seven settings together, regenerates uv.lock, applies the UP rewrites doit code_lint reports, and runs doit code_check.
 ---
 
 # Python Version Bump
@@ -70,7 +70,7 @@ Purely additive — nothing to ask permission for.
 3. Add its classifier to `pyproject.toml`, in ascending order beside the existing ones.
 4. Run `uv run pytest tests/test_python_versions_agree.py`. It fails until the classifier list
    covers exactly `oldest` through the new `newest`.
-5. Run `doit check`.
+5. Run `doit code_check`.
 6. Commit `.github/python-versions.json`, the classifier, and the prose fixes together.
 
 No `uv lock` needed here — `requires-python` does not move, and a classifier addition alone leaves
@@ -86,10 +86,10 @@ that decision belongs to the user, not to you. Wait for an explicit yes before S
 Ask two more things in that same message, not a follow-up one. First, whether the commit should
 carry a `BREAKING CHANGE:` footer: neither [AGENTS.md — Breaking Changes Policy](../../../AGENTS.md#breaking-changes-policy) nor this skill's
 policy section names dropping a Python version, so it is not a foregone conclusion, and the footer
-changes what `doit release`'s automatic bump produces next: while `[tool.commitizen]` has
-`major_version_zero = true`, it's a MINOR bump, and `doit release` refuses to release 1.0 or
+changes what `doit release_create`'s automatic bump produces next: while `[tool.commitizen]` has
+`major_version_zero = true`, it's a MINOR bump, and `doit release_create` refuses to release 1.0 or
 later — MAJOR only once that setting is false (#881). Do not hand-edit `CHANGELOG.md` either way;
-`doit release`
+`doit release_create`
 generates it from commit history.
 
 Second, whether they want the latest release that still supports the old floor tagged, per the
@@ -116,9 +116,9 @@ Five things follow from raising the floor, and none of them are optional:
    `.venv` for the new interpreter with the base dependencies only: the `dev` and `security` extras
    are gone, and `doit` with them. This is the command `doit install_dev` runs; call it directly,
    because the rebuild removed `doit`.
-3. **Run `doit lint`**, read what it reports, then **run `doit format`** to apply it. Ruff's `UP`
-   rules key off `target-version`, so a higher floor can make more of them fire; `doit lint` only
-   reports, `doit format` is what fixes.
+3. **Run `doit code_lint`**, read what it reports, then **run `doit code_format`** to apply it. Ruff's `UP`
+   rules key off `target-version`, so a higher floor can make more of them fire; `doit code_lint` only
+   reports, `doit code_format` is what fixes.
 4. **Search for `sys.version_info` branches and version-gated imports** (for example a
    `try`/`except ImportError` backport shim) that exist only for the version you just dropped, and
    remove the dead branch.
@@ -128,7 +128,7 @@ Five things follow from raising the floor, and none of them are optional:
 ### Step 6: Validate and commit
 
 1. Run `uv run pytest tests/test_python_versions_agree.py` again.
-2. Run `doit check`.
+2. Run `doit code_check`.
 3. Commit everything from Steps 4 and 5 together — the seven settings, the `uv.lock` update, the
    `UP` rewrites, and any dead branches or doc fixes. This is one logical change, not a sequence of
    partial ones.

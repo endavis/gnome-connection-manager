@@ -1,4 +1,4 @@
-"""`doit screenshot` (#546): the README's screenshot, written from a checkout.
+"""`doit docs_screenshot` (#546): the README's screenshot, written from a checkout.
 
 One test runs the real thing, GCM on an Xvfb of its own, and reads the PNG it writes. The
 rest give `run` a made-up window half and a made-up Xvfb, to hold what it does with each way
@@ -283,7 +283,7 @@ def test_the_window_half_refuses_a_home_prepare_did_not_write(
 
     assert screenshot.window(tmp_path / "shot.png") == 2
 
-    assert "doit screenshot" in capsys.readouterr().err
+    assert "doit docs_screenshot" in capsys.readouterr().err
     assert list(tmp_path.iterdir()) == []
 
 
@@ -298,7 +298,7 @@ def test_main_runs_the_window_half_only_when_asked(
     for args in ([], ["a.png"], ["--window"], ["--window", "a.png", "b.png"], ["--other", "a"]):
         assert screenshot.main(args) == 2
     assert seen == [Path("a.png")]
-    assert "doit screenshot" in capsys.readouterr().err
+    assert "doit docs_screenshot" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(
@@ -327,7 +327,7 @@ def test_png_size_of_a_folder_is_none(tmp_path: Path) -> None:
 
 
 def test_the_task_writes_where_out_says(monkeypatch: pytest.MonkeyPatch) -> None:
-    task = gcm.task_screenshot()
+    task = gcm.task_docs_screenshot()
     assert task["verbosity"] == 2
     assert task["actions"] == [gcm._write_screenshot]
     (param,) = task["params"]

@@ -45,7 +45,7 @@ For the broader layering rationale, see
 
 - Issue #170: Rename tools/tasks to tools/doit
 - Issue #87: Add shell completions for doit tasks
-- Issue #80: Add doit issue and doit pr commands for GitHub workflow
+- Issue #80: Add doit issue_create and doit pr_create commands for GitHub workflow
 - Issue #65: Promote doit and rich to runtime dependencies
 - Issue #340: Document tooling roles and architectural boundaries
 - Issue #341: Add application CLI guide (implements the runtime-CLI half of the split)

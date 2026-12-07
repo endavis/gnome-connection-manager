@@ -99,7 +99,7 @@ This package may read sensitive data from environment variables. Always:
 We use automated tools to monitor dependencies:
 - Dependabot for dependency updates
 - GitHub Security Advisories for known vulnerabilities
-- Regular security audits with `doit audit` (pip-audit)
+- Regular security audits with `doit deps_audit` (pip-audit)
 
 ### Untrusted Branches
 
@@ -118,7 +118,7 @@ Run a security audit of dependencies:
 doit install_dev
 
 # Run security audit
-doit audit
+doit deps_audit
 ```
 
 ## Bug Bounty Program

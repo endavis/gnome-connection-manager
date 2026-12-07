@@ -90,7 +90,7 @@ def test_multi_orchestrator_files_exist() -> None:
 
     Each orchestrator is a single shared skill, written once in `.agents/skills/`
     (read directly by Codex, Antigravity, and Copilot) and generated for Claude at
-    `.claude/skills/` by `doit skills_sync` (#975). A project that keeps fewer
+    `.claude/skills/` by `doit agent_skills_sync` (#975). A project that keeps fewer
     hosts is checked against the hosts it kept (#690).
     """
     actions = ("plan", "review", "adversarial-review")
@@ -134,7 +134,7 @@ def test_template_sync_exists_on_every_wired_surface() -> None:
 
     `.agents/skills/` is the source Codex, Antigravity and Copilot read; Claude
     reads `.claude/skills/`, generated from it byte for byte by `doit
-    skills_sync` (#972). There is no `.copilot/commands/` copy because that
+    agent_skills_sync` (#972). There is no `.copilot/commands/` copy because that
     path is never loaded — see `.copilot/README.md`.
     """
     paths: list[Path] = []
@@ -183,10 +183,10 @@ def test_add_dependency_exists_on_every_wired_surface() -> None:
 def test_mutation_triage_exists_on_every_wired_surface() -> None:
     """`mutation-triage` turns a mutmut survivor or an uncovered line into a behavior test.
 
-    Same two-surface layout as `add-dependency` (#830): `doit mutate` and `doit
-    coverage` are both informational, so nothing stops a survivor being declared
+    Same two-surface layout as `add-dependency` (#830): `doit code_mutate` and `doit
+    code_coverage` are both informational, so nothing stops a survivor being declared
     equivalent with no reason, or a line staying uncovered forever. It ships to
-    downstream projects, which is who runs `doit mutate`, so it is not in
+    downstream projects, which is who runs `doit code_mutate`, so it is not in
     `cleanup.SETUP_FILES`.
     """
     paths: list[Path] = []
@@ -267,7 +267,7 @@ def test_dead_code_triage_exists_on_every_wired_surface() -> None:
     """`dead-code-triage` walks an agent through a vulture finding before it deletes anything.
 
     Same two-surface layout as `add-dependency`. It ships to downstream projects,
-    which is who runs `doit check` against their own vulture findings, so it is
+    which is who runs `doit code_check` against their own vulture findings, so it is
     not in `cleanup.SETUP_FILES` (#835).
     """
     paths: list[Path] = []

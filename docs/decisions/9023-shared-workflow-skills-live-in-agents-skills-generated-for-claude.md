@@ -1,6 +1,6 @@
 ---
 title: "ADR-9023: Shared workflow skills are written once in .agents/skills/ and generated for Claude"
-description: Shared workflow skills live once in .agents/skills/ and doit skills_sync generates Claude's copy
+description: Shared workflow skills live once in .agents/skills/ and doit agent_skills_sync generates Claude's copy
 date: 2026-10-20
 audience:
   - contributors
@@ -17,7 +17,7 @@ Accepted
 ## Decision
 
 **Shared workflow skills are written once, in `.agents/skills/<name>/SKILL.md`, and generated for
-Claude by `doit skills_sync`.**
+Claude by `doit agent_skills_sync`.**
 
 1. Twelve near-identical workflows (`add-dependency`, `checkpoint`, `restore`, `template-sync`,
    `template-migrate`, `mutation-triage`, `property-tests`, `deprecate-api`,
@@ -29,10 +29,10 @@ Claude by `doit skills_sync`.**
    `multi-*` orchestrators (`multi-plan`, `multi-review`, `multi-adversarial-review`) joined in #975
    as entries fifteen through seventeen, once each could be rewritten to say "the entry in the
    table that matches the CLI running this skill is you" instead of hardcoding one agent as self.
-2. `doit skills_sync` copies each source, byte for byte, to `.claude/skills/<name>/SKILL.md` — the
+2. `doit agent_skills_sync` copies each source, byte for byte, to `.claude/skills/<name>/SKILL.md` — the
    path Claude Code reads (Claude Code 2.1.304 does not read `.agents/skills/`). The task runs only
    when the project wires Claude Code, using the same presence marker as `tests/agent_roster.py`.
-   `doit skills_sync --check` reports drift and exits non-zero instead of writing anything.
+   `doit agent_skills_sync --check` reports drift and exits non-zero instead of writing anything.
 3. The 13 corresponding `.claude/commands/<name>.md` files are deleted. The Claude slash names are
    unchanged: `/add-dependency` and the rest still work, now as skills.
 4. `ghi-finalize` was out of scope here because it was written around the agent running it the same
@@ -69,14 +69,14 @@ the hardcoded self-agent branch — which is what let them join `SHARED_SKILLS` 
 ## Consequences
 
 - **Edit only `.agents/skills/<name>/SKILL.md`.** The generated `.claude/skills/<name>/SKILL.md` is
-  build output; hand-editing it is caught by `doit skills_sync --check` and overwritten by
-  `doit skills_sync`.
+  build output; hand-editing it is caught by `doit agent_skills_sync --check` and overwritten by
+  `doit agent_skills_sync`.
 - **A new shared skill needs a `SHARED_SKILLS` entry.** `tools/doit/skills.py` holds the fixed list
-  `doit skills_sync` copies; a skill meant for every agent that is left out of it never reaches
+  `doit agent_skills_sync` copies; a skill meant for every agent that is left out of it never reaches
   `.claude/skills/`.
 - **Downstream projects that customized a `.claude/commands/<name>.md` file need a one-off migration
   step** the next time they sync: move the customization into
-  `.agents/skills/<name>/SKILL.md` and run `doit skills_sync`. Documented in
+  `.agents/skills/<name>/SKILL.md` and run `doit agent_skills_sync`. Documented in
   `docs/template/consumer-notes.md`.
 - **The `template-migrate` bootstrap URL changed.** A project installing it standalone now fetches
   `.agents/skills/template-migrate/SKILL.md` for every agent, including Claude; the old

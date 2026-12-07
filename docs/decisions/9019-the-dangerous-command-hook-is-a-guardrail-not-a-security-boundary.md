@@ -25,7 +25,7 @@ against a determined one.** ADR-9005 decided to block commands at the tool level
 
 | category | examples | what it is doing | tolerance |
 | :--- | :--- | :--- | :--- |
-| **1. Workflow redirect** | `gh pr create` → `doit pr`, `gh issue create`, `uv add`, `doit release`, `ready-to-merge` | process compliance; the *message* is the product | false positives cheap; false negatives cost a template |
+| **1. Workflow redirect** | `gh pr create` → `doit pr_create`, `gh issue create`, `uv add`, `doit release_create`, `ready-to-merge` | process compliance; the *message* is the product | false positives cheap; false negatives cost a template |
 | **2. Damage guardrail** | `rm -rf ~`, `git reset --hard`, force-push or delete a protected branch, `--no-verify`, `--admin` | irreversible harm from a careless agent | highest value per line; both error kinds matter |
 | **3. Accidental exposure** | `env`, `printenv SECRET`, `~/.netrc`, `~/.aws/credentials` | tripwire against a secret reaching a transcript | trivially avoided by design; precision here buys little |
 

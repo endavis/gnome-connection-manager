@@ -1,6 +1,6 @@
 """The README's screenshot, taken from a checkout (#546).
 
-`docs/images/screenshot.png` is a real GCM window, not a mock-up (#271). `doit screenshot`
+`docs/images/screenshot.png` is a real GCM window, not a mock-up (#271). `doit docs_screenshot`
 writes it again with no step by hand, and this module is what it runs. It has two halves:
 
 - `run`, the task's half, starts an Xvfb of its own through `tests/xdisplay.py`, writes a
@@ -68,7 +68,7 @@ PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 # How much of the window half's standard error `run` shows when it fails.
 STDERR_TAIL = 3000
 USAGE = (
-    "The command is `uv run doit screenshot`. `--window <png>` is the half of it that "
+    "The command is `uv run doit docs_screenshot`. `--window <png>` is the half of it that "
     "task starts, under a HOME it has prepared."
 )
 
@@ -180,7 +180,7 @@ def run(out: Path, deadline: float = DEADLINE) -> bool:
     that exited 0 within `deadline` seconds, printed no traceback and wrote a PNG of `SIZE`:
     a run can write a PNG of that size with the tree empty, and one can fail in a callback
     and never end. The Xvfb is stopped on every way out Python handles: a failure, Ctrl+C
-    and the deadline. Unlike `doit sandbox --xvfb` (#527), it does not handle a SIGTERM sent
+    and the deadline. Unlike `doit app_sandbox --xvfb` (#527), it does not handle a SIGTERM sent
     to this process alone, which leaves the Xvfb running.
     """
     from tests import xdisplay

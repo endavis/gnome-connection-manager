@@ -26,7 +26,7 @@ LANG_DIR = REPO / "lang"
 CATALOG = "gcm-lang.mo"
 
 
-def task_launch() -> dict[str, Any]:
+def task_app_launch() -> dict[str, Any]:
     """Run the application in development mode.
 
     Not `task_run`: doit reserves `run` as a command name and refuses to load a task
@@ -60,7 +60,7 @@ def _run_sandbox(
 
     python = Path(sandbox.command(REPO)[0])
     if not python.exists():
-        print(f"No {python}: run `doit setup` first.")
+        print(f"No {python}: run `doit install_venv` first.")
         return False
     home = sandbox.sandbox_home(REPO)
     started = None
@@ -163,10 +163,10 @@ def _run_on_display(command: list[str], env: dict[str, str], xvfb_process: Any) 
             signal.signal(number, handler)
 
 
-def task_sandbox() -> dict[str, Any]:
+def task_app_sandbox() -> dict[str, Any]:
     """Run the application against a throwaway configuration under tmp/.
 
-    Not `doit launch` or `uv run`: the HOME is a folder of the checkout's, holding a
+    Not `doit app_launch` or `uv run`: the HOME is a folder of the checkout's, holding a
     folder of many hosts and one of a few, so your own ~/.config/gcm is never read or
     written. GCM runs from the checkout's venv directly, as `uv run` would look for its
     cache under the fake HOME. Update checks are off in it.
@@ -264,7 +264,7 @@ def _list_wslg_windows() -> bool:
     return wslg_windows.main([]) == 0
 
 
-def task_wslg_windows() -> dict[str, Any]:
+def task_wslg_list() -> dict[str, Any]:
     """List the windows WSLg's own msrdc.exe holds, from inside WSL (#510).
 
     Shows each window's title, place, size, visibility, DPI and class, to find the grey
@@ -285,14 +285,14 @@ def _write_screenshot(out: str) -> bool:
     return screenshot.run(Path(out))
 
 
-def task_screenshot() -> dict[str, Any]:
+def task_docs_screenshot() -> dict[str, Any]:
     """Write the README's screenshot, docs/images/screenshot.png, from this checkout (#546).
 
     This replaces the file the README shows. GCM runs on an Xvfb of its own, under a scratch
     HOME with a seeded tree of hosts and four tabs, in English, so nothing reaches your
     desktop or your ~/.config/gcm. The console of each tab shows this checkout's `git log`
     and `git status -sb`, so commit first. The file is replaced only after a run that ended
-    as it should; after any other it is as it was. Unlike `doit sandbox --xvfb` (#527), it
+    as it should; after any other it is as it was. Unlike `doit app_sandbox --xvfb` (#527), it
     does not handle a SIGTERM sent to doit alone, which leaves the Xvfb running; a
     terminal's Ctrl+C and `timeout` reach the Xvfb and GCM as they reach doit.
 
@@ -314,7 +314,7 @@ def task_screenshot() -> dict[str, Any]:
     }
 
 
-def task_setup() -> dict[str, Any]:
+def task_install_venv() -> dict[str, Any]:
     """Create the development environment.
 
     Not `install_dev`. GCM imports GTK and VTE through PyGObject, which is an apt package
@@ -371,7 +371,7 @@ def _compile_catalogs(lang_dir: Path | None = None) -> bool:
     return True
 
 
-def task_translate() -> dict[str, Any]:
+def task_lang_compile() -> dict[str, Any]:
     """Compile the translation catalogs the application loads at runtime."""
     return {
         "actions": [_compile_catalogs],
@@ -385,7 +385,7 @@ def task_translate() -> dict[str, Any]:
     }
 
 
-def task_audit() -> dict[str, Any]:
+def task_deps_audit() -> dict[str, Any]:
     """Audit the project's locked dependencies for known vulnerabilities.
 
     Overrides the vendored task, which audits the *environment*. GCM's virtualenv is
@@ -394,7 +394,7 @@ def task_audit() -> dict[str, Any]:
     ubuntu-pro-client -- then fails because none of them are on PyPI. Exporting the
     lockfile audits what this project actually pins, which is the question being asked.
 
-    dodo.py installs this by name after discovery, because two modules defining task_audit
+    dodo.py installs this by name after discovery, because two modules defining task_deps_audit
     would otherwise be resolved by whatever order rglob happened to return them in.
     """
     return {
@@ -419,7 +419,7 @@ def _audit_lock() -> bool:
     """Export uv.lock to a folder outside the tree, and audit what it pins.
 
     Not into tmp/, as this did: `doit pr_merge` keeps a worktree holding a file it cannot
-    rebuild, and the export kept every worktree `doit check` had run in (#332). Nor with
+    rebuild, and the export kept every worktree `doit code_check` had run in (#332). Nor with
     an action after pip-audit to remove it, since doit runs no action after a failed one,
     and the export would have stayed exactly when the audit failed.
     """
@@ -433,20 +433,20 @@ def _audit_lock() -> bool:
     return True
 
 
-def task_check() -> dict[str, Any]:
-    """Run all checks, as the vendored task does, without wheel_check.
+def task_code_check() -> dict[str, Any]:
+    """Run all checks, as the vendored task does, without package_wheel_check.
 
-    Overrides the vendored task, which also runs wheel_check: it installs the built wheel
+    Overrides the vendored task, which also runs package_wheel_check: it installs the built wheel
     in a clean virtualenv, imports the package and runs each console script with --help.
     A wheel cannot supply GTK, VTE or PyGObject, so there `gcm --help` exits 1 with "No
     module named 'gi'", and the wheel carries no py.typed either, measured (#324). The
     rest of the vendored list is kept as it is, so a check the template adds reaches this
     one at the next sync.
 
-    dodo.py installs this by name after discovery, as it does task_audit.
+    dodo.py installs this by name after discovery, as it does task_deps_audit.
     """
-    task = quality.task_check()
-    task["task_dep"] = [dep for dep in task["task_dep"] if dep != "wheel_check"]
+    task = quality.task_code_check()
+    task["task_dep"] = [dep for dep in task["task_dep"] if dep != "package_wheel_check"]
     return task
 
 
@@ -480,7 +480,7 @@ def _build_venv_as_ci_does(branch: str) -> None:
     print("where PyGObject is, as CI builds GCM's.")
 
 
-def task_worktree() -> dict[str, Any]:
+def task_worktree_create() -> dict[str, Any]:
     """Create a git worktree with its own environment, built as CI builds GCM's.
 
     Overrides the vendored task, which builds the worktree's .venv with `uv sync` alone.
@@ -491,8 +491,8 @@ def task_worktree() -> dict[str, Any]:
     it. The vendored task is kept as it is otherwise, so a change the template makes to it
     reaches this one at the next sync.
 
-    dodo.py installs this by name after discovery, as it does task_audit.
+    dodo.py installs this by name after discovery, as it does task_deps_audit.
     """
-    task = git.task_worktree()
+    task = git.task_worktree_create()
     task["actions"].append(_build_venv_as_ci_does)
     return task

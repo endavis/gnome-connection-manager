@@ -82,7 +82,7 @@ markdown_extensions:
 # `decisions/adr-template.md` is a scaffold, not a decision record: it carries
 # placeholder text and intentionally unresolvable links (`../path/to/doc.md`).
 # Listing it in the nav would present a fill-in-the-blanks form to readers as
-# though it were content, and `doit adr` is how an ADR is actually created. It
+# though it were content, and `doit adr_create` is how an ADR is actually created. It
 # is excluded deliberately rather than left to drift out of the nav unnoticed.
 not_in_nav: |
   decisions/adr-template.md
@@ -154,7 +154,8 @@ nav:
           - ADR-9029 implement-issue host plan and checking budget: decisions/9029-implement-issue-host-plan-and-coder-checking-budget.md
           - ADR-9030 Agent roles: decisions/9030-cross-agent-roles-resolve-through-a-per-user-config.md
           - ADR-9031 Project rebuildable names: decisions/9031-a-project-adds-rebuildable-names-for-worktree-removal-in-pyprojecttoml.md
-          - "ADR-9032 doit test divides xdist workers among the user's live test runs": decisions/9032-doit-test-divides-xdist-workers-among-the-users-live-test-runs.md
+          - "ADR-9032 doit code_test divides xdist workers among the user's live test runs": decisions/9032-doit-test-divides-xdist-workers-among-the-users-live-test-runs.md
+          - ADR-9033 doit task names lead with the target they act on: decisions/9033-doit-task-names-lead-with-the-target-they-act-on.md
   - Contents: TABLE_OF_CONTENTS.md
   - Development:
       - Tooling roles: development/tooling-roles.md

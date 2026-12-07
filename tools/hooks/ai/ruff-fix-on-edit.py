@@ -8,7 +8,7 @@ unused imports/variables and import ordering, followed by ``ruff format``.
 
 The hook is best-effort: any failure (timeout, ruff missing, malformed payload)
 is swallowed and the hook exits 0 so it never blocks a tool call. The next
-``doit check`` will surface any genuine issue.
+``doit code_check`` will surface any genuine issue.
 
 Warning: F401 removes an import nothing uses yet, so add an import in the same
 edit as its first use, or after that code exists.
@@ -24,7 +24,7 @@ import sys
 from pathlib import Path
 
 # Path roots whose Python files are eligible for the auto-fix.
-# Mirrors the scope of ``doit format`` / ``doit lint``.
+# Mirrors the scope of ``doit code_format`` / ``doit code_lint``.
 ALLOWED_ROOTS: tuple[str, ...] = ("src/", "tests/", "tools/")
 
 # Specific files at the project root that are also eligible.

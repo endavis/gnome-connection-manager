@@ -40,11 +40,11 @@ See also: [`implement-issues`](../implement-issues/SKILL.md) runs this skill for
    - If `git worktree list --porcelain` shows a worktree on `<type>/<n>-*`, `cd` into it and resume
      there. Uncommitted changes in it count as prior work too.
    - If a local branch `<type>/<n>-*` exists with no worktree, stop and ask the user. `doit
-     worktree` uses `git worktree add -b`, which fails on an existing branch.
-   - Otherwise create the worktree from the main checkout. `doit worktree` fetches `origin/main`
+     worktree_create` uses `git worktree add -b`, which fails on an existing branch.
+   - Otherwise create the worktree from the main checkout. `doit worktree_create` fetches `origin/main`
      itself and branches from it with no upstream, so there is no `git pull` here:
      ```bash
-     uv run doit worktree --branch=<type>/<n>-<short-description>
+     uv run doit worktree_create --branch=<type>/<n>-<short-description>
      cd <main-checkout>/worktrees/<type>/<n>-<short-description>
      ```
 4. Record the worktree's absolute path as `WORKTREE` (`git rev-parse --show-toplevel` from inside
@@ -77,7 +77,7 @@ gh api repos/{owner}/{repo}/issues/<n>/comments --jq '.[] | select(.body | test(
 Fetch the context the Planner brief reads, so the brief never has to call `gh` itself:
 
 ```bash
-uv run doit delegation_context --kind=issue --n=<n> --out=$WORKTREE/tmp/agents/<host>/implement-issue-<n>/
+uv run doit agent_context --kind=issue --n=<n> --out=$WORKTREE/tmp/agents/<host>/implement-issue-<n>/
 ```
 
 **The host writes the plan itself only when** during this run it posted a findings comment on the
@@ -127,7 +127,7 @@ for inline coding. When the caller's prompt, such as an `implement-issues` per-i
 to run the Coder brief as a nested subagent, that overrides this list.
 
 Inline coding follows the Coder brief all the same: read the rules it lists, add tests when code
-changes, and run the touched tests plus `uv run doit lint` and `uv run doit type_check`. `doit check`
+changes, and run the touched tests plus `uv run doit code_lint` and `uv run doit code_type_check`. `doit code_check`
 runs once, in Step 5. A subagent saves no work on a change this small; it only adds the
 handoff. Adding a new dependency is never small; it is an ask-first trigger. "Implement issue N
 with \<agent\>" still delegates.
@@ -136,7 +136,7 @@ Otherwise, re-fetch the context into the same directory — Step 3 posted a comm
 fetch, so `comments.json` needs to pick it up (when Step 3 did not run, this is the first fetch):
 
 ```bash
-uv run doit delegation_context --kind=issue --n=<n> --out=$WORKTREE/tmp/agents/<host>/implement-issue-<n>/
+uv run doit agent_context --kind=issue --n=<n> --out=$WORKTREE/tmp/agents/<host>/implement-issue-<n>/
 ```
 
 Resolve the `code` role first (see **Roles** in Step 3), then run the **Coder brief** below in a subagent, telling it the context directory above and the worktree
@@ -157,8 +157,8 @@ run that never fetched it has nothing to delete).
   Diff the branch against it and mark each requirement met or unmet. Close an unmet one before
   committing. An unmet requirement, including one deliberately dropped, is an ask-first trigger,
   never a note in the PR body.
-- Run `uv run doit check` and `uv run doit docs_build` from `$WORKTREE`, and fix whatever either one finds.
-  This is the run's single full `doit check`, run once: the Coder does not run it, and the host does
+- Run `uv run doit code_check` and `uv run doit docs_build` from `$WORKTREE`, and fix whatever either one finds.
+  This is the run's single full `doit code_check`, run once: the Coder does not run it, and the host does
   not rely on a subagent's "check passed" claim (`.claude/rules/verified-claims.md`).
 - Confirm ADR, nav (`mkdocs.yml`) and documentation updates landed if the plan called for them.
 - Read the Coder's two summary fields, **Checks run** and **Reads beyond the plan's pointers**
@@ -167,18 +167,18 @@ run that never fetched it has nothing to delete).
 
 ### Step 6: Commit and open the PR
 
-From `$WORKTREE`, commit with `git commit` in the format from `.github/CONTRIBUTING.md` — not `doit commit`, which
+From `$WORKTREE`, commit with `git commit` in the format from `.github/CONTRIBUTING.md` — not `doit code_commit`, which
 asks interactive questions this run cannot answer. Then:
 
 ```bash
 git push -u origin <type>/<n>-<short-description>
-uv run doit pr --title="<type>: <subject>" --body-file=<pr-body-file>
+uv run doit pr_create --title="<type>: <subject>" --body-file=<pr-body-file>
 ```
 
 The PR body follows `.github/pull_request_template.md` and includes `Addresses #<n>`.
 
 When the caller's prompt, such as an `implement-issues` per-issue agent's, says to stop after the
-push, skip `doit pr` and Step 7 and report the pushed branch.
+push, skip `doit pr_create` and Step 7 and report the pushed branch.
 
 ### Step 7: CI loop
 
@@ -200,7 +200,7 @@ update the branch with items 1-4 of [`implement-issues` Step
 ### Step 8: Stop and report
 
 Report: the PR URL, a summary of the change, whether a plan was posted and why (or why not), who wrote
-it (host or Planner), how many times `doit check` ran this run, whether
+it (host or Planner), how many times `doit code_check` ran this run, whether
 coding ran inline or in a subagent, a requirement-by-requirement met/unmet table (from Step 5's
 requirements list), any deviations from the plan (including the Coder's **Checks run** and **Reads beyond the plan's pointers** deviations), and the CI state (green, or the round-capped failures from Step 7).
 Also report the worktree path (`$WORKTREE`) and the merge command, which the user runs from the main
@@ -228,7 +228,7 @@ path:
    `.claude/CLAUDE.md` (or the host's equivalent) for workflow, conventions, and
    the mandatory test requirement.
 2. Read the issue from `<context-dir>/issue.json` (title/body/labels/assignees) — the caller fetched
-   it with `doit delegation_context --kind=issue --n=<n> --out=<context-dir>` before invoking this
+   it with `doit agent_context --kind=issue --n=<n> --out=<context-dir>` before invoking this
    brief, so there is no `gh` call to make here. If `<context-dir>/issue.json` is missing or
    unreadable, print `DELEGATION-ERROR:` and stop. Check `needs-adr` and any related ADRs in
    `docs/decisions/`.
@@ -269,7 +269,7 @@ path:
    - [ ] ADR needed: yes/no (why)
 
    ### Validation
-   - [ ] `doit check` passes
+   - [ ] `doit code_check` passes
    ```
 
    The symbol is the pointer; line ranges are hints and go stale when the branch moves. A new file
@@ -302,7 +302,7 @@ name, the worktree root as an absolute path, and any issue-specific notes:
    worktree root and start every shell command with `cd <root> &&`. Read `AGENTS.md` and the host's agent-specific instructions file for workflow, conventions, code
    style, and the mandatory test requirement.
 2. Read `<context-dir>/comments.json` for the most recent comment matching `Implementation Plan
-   for` — the caller fetched it with `doit delegation_context --kind=issue --n=<n>
+   for` — the caller fetched it with `doit agent_context --kind=issue --n=<n>
    --out=<context-dir>` before invoking this brief, re-fetched after the Planner brief posted its
    plan so the comment is already there. If there is none, read `<context-dir>/issue.json` for the
    issue body and use that as the spec instead. If `<context-dir>/comments.json` is missing or
@@ -316,12 +316,12 @@ name, the worktree root as an absolute path, and any issue-specific notes:
 4. Checking budget, run from the worktree root through `uv run`: the tests covering the change; one
    revert check (undo the fix, confirm the new tests fail, restore — using `git show HEAD:<path>`
    or a WIP commit); only what project rules require, such as the `mutation-triage` and
-   `property-tests` skills when they apply; `uv run doit lint`; `uv run doit type_check`. Run
+   `property-tests` skills when they apply; `uv run doit code_lint`; `uv run doit code_type_check`. Run
    nothing beyond that unless the plan asks: no extra mutmut runs, no flakiness reruns. Do not run
-   `uv run doit check`; the full `doit check` runs once, in Step 5. Fix failures.
+   `uv run doit code_check`; the full `doit code_check` runs once, in Step 5. Fix failures.
 5. Return a summary: files created or modified, test results, and two fixed fields.
    **Checks run**: every check command you ran, with each budget item from step 4 (the touched
-   tests, the revert check, the rule-required skills if any, `doit lint`, `doit type_check`)
+   tests, the revert check, the rule-required skills if any, `doit code_lint`, `doit code_type_check`)
    marked run or skipped with a reason, and every extra check, each marked as a deviation.
    **Reads beyond the plan's pointers**: each read outside its pointers with its reason, or "none".
    Skipping a budget item or running an extra check is a deviation from the plan.
@@ -329,7 +329,7 @@ name, the worktree root as an absolute path, and any issue-specific notes:
    and every session, so a `pop` can take another session's entry. To compare against unchanged
    code, write `git show HEAD:<path>` to a scratch file under the worktree's `tmp/`, or make a
    temporary WIP commit.
-7. Never switch branches, never commit, never enter plan mode. The parent step handles the full `doit check`
+7. Never switch branches, never commit, never enter plan mode. The parent step handles the full `doit code_check`
    (Step 5), commit, and PR.
 
 ## Per-host subagent notes
@@ -351,7 +351,7 @@ run the brief in the session itself instead of failing the step.
 - **Codex CLI:** `multi_agent`. `spawn_agent` accepts `model` and `reasoning_effort` when spawned with `fork_turns: "none"` (verified live in 0.166.0, #1151: the child ran the chosen model and effort while the parent kept its own); a full-history fork inherits the parent's and accepts no override. So a configured Codex model or effort on a Codex host resolves to `subagent`. `codex features list` reports `multi_agent` as `stable`/`true`
   (`multi_agent_v2` exists but is `stable`/`false` — not enabled). `codex debug prompt-input` lists
   `implement-issue` (source `.agents/skills/implement-issue/SKILL.md`) among the skills available to
-  the session. A headless Codex host (`codex exec -a never`) can read GitHub through `.codex/rules/gh.rules` but cannot write to it or delegate to another agent CLI — see [Headless Codex host limits](../../../docs/development/ai/cross-agent-delegation.md#headless-codex-host-limits). It cannot run Step 4's "with \<agent\>" delegation, Step 6's `doit pr`, or Step 7's CI-log fetch headless; Codex hosts this skill interactively instead.
+  the session. A headless Codex host (`codex exec -a never`) can read GitHub through `.codex/rules/gh.rules` but cannot write to it or delegate to another agent CLI — see [Headless Codex host limits](../../../docs/development/ai/cross-agent-delegation.md#headless-codex-host-limits). It cannot run Step 4's "with \<agent\>" delegation, Step 6's `doit pr_create`, or Step 7's CI-log fetch headless; Codex hosts this skill interactively instead.
 - **GitHub Copilot CLI:** `--fleet` ("run the prompt in fleet mode (parallel subagent...)", per
   `copilot --help`) for parallel subagent work; the `task` tool for the Coder brief, the same
   mechanism `.claude/agents/implement-worker.md` already documents being read through for Copilot.
@@ -369,7 +369,7 @@ run the brief in the session itself instead of failing the step.
 
 - [Cross-Agent Delegation Matrix](../../../docs/development/ai/cross-agent-delegation.md) — the
   workflow contract this skill's literals satisfy, the non-interactive invocation per host, and the
-  `doit delegation_context` context-file convention Steps 3–4 use.
+  `doit agent_context` context-file convention Steps 3–4 use.
 - [Slash Commands and Workflows](../../../docs/development/ai/slash-commands.md) — command reference.
 - `.claude/agents/implement-planner.md` — Claude's Planner-brief subagent definition.
 - `.claude/agents/implement-worker.md` — Claude's Coder-brief subagent definition.

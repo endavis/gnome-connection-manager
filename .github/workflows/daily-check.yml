@@ -30,7 +30,7 @@ jobs:
             libxtst6 sshfs openssh-server
 
 
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "latest"
           enable-cache: true
@@ -43,10 +43,10 @@ jobs:
 
       # --continue runs every task after a failure, so a second failure is not
       # hidden behind the first. The log feeds the failing-task list below (#952).
-      - name: Run doit check
+      - name: Run doit code_check
         run: |
           set -o pipefail
-          uv run doit --continue check 2>&1 | tee "${RUNNER_TEMP}/doit-check.log"
+          uv run doit --continue code_check 2>&1 | tee "${RUNNER_TEMP}/doit-check.log"
 
       - name: Open or update failure issue
         if: failure()
@@ -64,22 +64,22 @@ jobs:
             | sed 's/.*/`&`/' | paste -sd, - | sed 's/,/, /g')" || true
           failed="${failed:-none identified, see the run log}"
           existing="$(gh issue list --state open --label automated --json number,title \
-            --jq '[.[] | select(.title | contains("Daily doit check failed"))][0].number // empty')"
+            --jq '[.[] | select(.title | contains("Daily doit code_check failed"))][0].number // empty')"
           {
-            echo "Scheduled \`doit check\` failed on \`main\`."
+            echo "Scheduled \`doit code_check\` failed on \`main\`."
             echo
             echo "- Run: ${RUN_URL}"
             echo "- Seen: ${today} (UTC)"
             echo "- Failing tasks: ${failed}"
             echo
-            echo "Runs \`uv run doit --continue check\`, which runs every task \`doit check\` depends on"
+            echo "Runs \`uv run doit --continue code_check\`, which runs every task \`doit code_check\` depends on"
             echo "and reports each one that fails. Close this issue once the check passes again."
           } > "${RUNNER_TEMP}/issue-body.md"
           if [ -n "${existing}" ]; then
             gh issue comment "${existing}" \
               --body "Still failing as of ${today} (UTC). Failing tasks: ${failed}. Run: ${RUN_URL}"
           else
-            gh issue create --title "🚨 Daily doit check failed on main" \
+            gh issue create --title "🚨 Daily doit code_check failed on main" \
               --label automated --label needs-triage \
               --assignee "${OWNER}" \
               --body-file "${RUNNER_TEMP}/issue-body.md"

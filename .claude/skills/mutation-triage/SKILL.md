@@ -1,6 +1,6 @@
 ---
 name: mutation-triage
-description: Use when `doit mutate` (mutmut) reports a surviving mutant, or `doit coverage` marks a line or branch Missing, and you need to decide whether it is an equivalent mutant, a missing assertion, an untested branch, or a real bug — then turn genuine gaps into behavior tests and prove each named mutant is killed.
+description: Use when `doit code_mutate` (mutmut) reports a surviving mutant, or `doit code_coverage` marks a line or branch Missing, and you need to decide whether it is an equivalent mutant, a missing assertion, an untested branch, or a real bug — then turn genuine gaps into behavior tests and prove each named mutant is killed.
 ---
 
 # Mutation Triage
@@ -12,7 +12,7 @@ The scope — a dotted module path, a file under `src/`, or specific mutant name
 survive — comes from the user's request or the task at hand. Empty means every survivor from the
 latest run.
 
-`doit mutate` runs mutation testing informationally: surviving mutants do not fail it, locally or in
+`doit code_mutate` runs mutation testing informationally: surviving mutants do not fail it, locally or in
 the weekly workflow (`.github/workflows/mutation.yml`). That silence is the trap — a survivor is a
 question nothing forces anyone to answer. The quick, wrong answers are a test that asserts on the
 mutated expression just to kill it, and a survivor declared equivalent with no argument for why; both
@@ -37,7 +37,7 @@ each one against every mutant's dotted name with `fnmatch`, not only as an exact
    shell before mutmut ever sees it.
 2. `mutmut results` afterward reports every mutant the pattern excluded as `not checked`. That is
    expected — mutmut generated them, this run just never tested them — not a failure to investigate.
-3. Run `doit mutate` instead when the scope is empty: it wraps `mutmut run` then `mutmut results` with
+3. Run `doit code_mutate` instead when the scope is empty: it wraps `mutmut run` then `mutmut results` with
    no pattern, testing everything (prefer it over calling `mutmut` directly; see the tool table in
    `AGENTS.md`).
 
@@ -82,7 +82,7 @@ them before writing anything, rather than writing one redundant test per mutant 
 
 If the test lives in a file that is not already in `pytest_add_cli_args_test_selection` under
 `[tool.mutmut]` in `pyproject.toml`, add it there. Otherwise mutmut never runs it inside `mutants/`,
-`tests/test_mutmut_config.py` fails, and `doit check` fails with it. Adding a test to a file already in
+`tests/test_mutmut_config.py` fails, and `doit code_check` fails with it. Adding a test to a file already in
 that list needs no change there. A new file's imports are bound only for the repository's own code,
 not for third-party or standard-library packages: it may import from the paths in `source_paths` and
 from `tests/`, never from `tools/`, because those are the only repo-local directories mutmut copies
@@ -104,7 +104,7 @@ killed has proven nothing, and the diff from Step 2 is the fastest way to see wh
 
 ### Step 6: Uncovered lines
 
-`doit coverage`'s term-missing report lists a `Missing` column per file (`show_missing = true` under
+`doit code_coverage`'s term-missing report lists a `Missing` column per file (`show_missing = true` under
 `[tool.coverage.report]` in `pyproject.toml`): a plain line number or range for a statement never
 executed, and an arrow marker (`A->B`, or `A->exit`) for a branch from line A that was never taken to
 line B, or never returned at all (`branch = true` under `[tool.coverage.run]`). Put every line it
@@ -120,5 +120,5 @@ guarantee a mutant there dies, so re-running is still how you know a new test re
 - Triage the survivors and uncovered lines that belong to the code the current task already touches.
   One you notice elsewhere is a separate task, not scope creep to fold in here.
 - Once every survivor and uncovered line in scope is classified, and every test you added is proven
-  against what it targeted and passes `doit check`, hand off to the `implement-issue` run in
+  against what it targeted and passes `doit code_check`, hand off to the `implement-issue` run in
   progress, or commit and open a PR per `.github/CONTRIBUTING.md`.

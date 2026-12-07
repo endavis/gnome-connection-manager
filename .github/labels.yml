@@ -1,7 +1,7 @@
 # GitHub label definitions for this repository.
 #
 # Source of truth for labels replicated to GitHub. Edit this file and run
-# `doit labels_sync` (or `doit labels_sync --dry-run` to preview) to reconcile
+# `doit repo_labels_sync` (or `doit repo_labels_sync --dry-run` to preview) to reconcile
 # the repository's labels with the list below.
 #
 # Fields:

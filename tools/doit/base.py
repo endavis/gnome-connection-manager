@@ -211,7 +211,7 @@ def warn_if_env_drifted() -> None:
     (#1033): those `post-merge`/`post-checkout` pre-commit hooks ran `uv sync`
     automatically on `git checkout`/`git pull`, before anyone had reviewed the
     branch. The code that reminds a developer to sync now runs only when they
-    choose to run a `doit` task — `doit check` and `doit test` call this
+    choose to run a `doit` task — `doit code_check` and `doit code_test` call this
     first — on a branch they have already decided to trust.
     """
     result = subprocess.run(
@@ -256,7 +256,7 @@ def run_streamed(
     Unlike ``subprocess.run(..., capture_output=True)``, this function does not
     buffer output: the child process writes directly to the parent's stdout and
     stderr so the user sees progress live. This is the right choice for long-
-    running steps whose output we do not need to parse (``doit check``,
+    running steps whose output we do not need to parse (``doit code_check``,
     ``git pull``, ``git push``, ``git commit``, ``gh pr create``).
 
     Args:

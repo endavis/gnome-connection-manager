@@ -74,14 +74,14 @@ doit list
 
 Common commands:
 ```bash
-doit test          # Run tests
-doit coverage      # Run tests with coverage
-doit lint          # Run linting
-doit format        # Format code
-doit type_check    # Run type checking
-doit check         # Run all checks
-doit benchmark     # Run performance benchmarks
-doit cleanup       # Clean build artifacts
+doit code_test          # Run tests
+doit code_coverage      # Run tests with coverage
+doit code_lint          # Run linting
+doit code_format        # Format code
+doit code_type_check    # Run type checking
+doit code_check         # Run all checks
+doit benchmark_run     # Run performance benchmarks
+doit code_cleanup       # Clean build artifacts
 ```
 
 ## How to Contribute
@@ -206,10 +206,10 @@ from gnome_connection_manager import module
 
 ```bash
 # Run all tests
-doit test
+doit code_test
 
 # Run with coverage
-doit coverage
+doit code_coverage
 
 # Run specific test file
 uv run pytest tests/test_example.py
@@ -268,7 +268,7 @@ same change and needs the same approval.
 | :--- | :--- | :--- |
 | `[project] dependencies` | What code under `src/` imports at runtime. It ships to every user of the package, so keep it minimal. | `uv add <package>` |
 | `[project.optional-dependencies] dev` | Tests, linting, type checking, docs, and `doit` tasks. Type stubs go here, even for a runtime package. | `uv add --optional dev <package>` |
-| `[project.optional-dependencies] security` | The tools behind `doit audit`, `doit security`, `doit licenses` and `doit sbom`. | `uv add --optional security <package>` |
+| `[project.optional-dependencies] security` | The tools behind `doit deps_audit`, `doit code_security`, `doit deps_licenses` and `doit deps_sbom`. | `uv add --optional security <package>` |
 
 There is no `[dependency-groups]` table. uv's `--dev` flags act on a `dev` dependency *group*,
 not on the `dev` extra above.
@@ -287,15 +287,15 @@ Add its stub package to the `dev` extra where one exists, as `types-pyyaml` is t
 Both tasks need the `security` extra, which `doit install_dev` installs with the other development
 tools. Then run:
 
-- `doit audit` — `pip-audit` checks the locked dependencies for known vulnerabilities. GCM's
+- `doit deps_audit` — `pip-audit` checks the locked dependencies for known vulnerabilities. GCM's
   task audits `uv.lock`, not the environment, which holds every package apt installed; see
-  `task_audit` in `tools/doit/gcm.py`.
-- `doit licenses` — `pip-licenses` lists every installed package by license. Confirm the new
+  `task_deps_audit` in `tools/doit/gcm.py`.
+- `doit deps_licenses` — `pip-licenses` lists every installed package by license. Confirm the new
   package, and anything it pulls in, is compatible with the project's license.
 
-Without the extra, `doit licenses` prints an install hint and exits 0, a pass that checked
-nothing, and GCM's `doit audit` fails, as it runs `pip-audit` directly. `doit check` runs `audit`
-but not `licenses`.
+Without the extra, `doit deps_licenses` prints an install hint and exits 0, a pass that checked
+nothing, and GCM's `doit deps_audit` fails, as it runs `pip-audit` directly. `doit code_check` runs
+`deps_audit` but not `deps_licenses`.
 
 ## Commit Guidelines
 
@@ -360,7 +360,7 @@ git commit -F tmp/agents/claude/commit-752.md
 ```
 
 This matches how every other long-form body in this project is passed —
-`doit issue --body-file=`, `doit pr --body-file=`, `doit adr --body-file=`.
+`doit issue_create --body-file=`, `doit pr_create --body-file=`, `doit adr_create --body-file=`.
 
 It is also the only reliable way to write a message *about* the enforcement system. A heredoc
 (`git commit -F - <<EOF`) is scanned by the dangerous-command hook as command arguments, so a
@@ -434,7 +434,7 @@ This is acceptable because:
 
 1. **Run all checks locally:**
    ```bash
-   doit check
+   doit code_check
    ```
 
 2. **Use conventional commit messages** - See [Commit Guidelines](#commit-guidelines).
@@ -534,7 +534,7 @@ distribution — so a PyPI install would not produce a working application.
   `update_changelog_on_bump = false`, which `tests/test_package.py` requires. Set to
   `true`, it would have step 2's `cz bump --files-only` write the changelog as well,
   from commit subjects. `false` is commitizen's default, and the template's
-  `doit release` reads a missing key the same way since
+  `doit release_create` reads a missing key the same way since
   [pyproject-template#992](https://github.com/endavis/pyproject-template/pull/992), so
   the key changes nothing today: it records the decision where both read it (#311).
 - **Packaging is a `.deb`**, built by the `Makefile` with `fpm`. See the installation
@@ -542,7 +542,7 @@ distribution — so a PyPI install would not produce a working application.
 
 To cut a release, from an up-to-date `main`:
 
-Before step 1, open the release's issue with `doit issue`. GCM files one per release,
+Before step 1, open the release's issue with `doit issue_create`. GCM files one per release,
 though the PR checks no longer need one (a `release/v*` branch passes the issue-link check
 in `.github/workflows/pr-checks.yml`): it is the release's record, and the check after the
 tag is written on it.
@@ -554,7 +554,7 @@ tag is written on it.
 3. In `CHANGELOG.md`, rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD`, and put a new,
    empty `## [Unreleased]` above it.
 4. Commit as `chore: release X.Y.Z`, since the commit-msg hook refuses `release` as a
-   commit's type. Open the PR with `doit pr --title="release: vX.Y.Z" --body-file=...`:
+   commit's type. Open the PR with `doit pr_create --title="release: vX.Y.Z" --body-file=...`:
    the PR checks accept `release` in a title. Its body names the release's issue as
    `Addresses #N`, which closes nothing, with no closing keyword: none in the release
    commit, and none anywhere in the PR's body, negated or not (see Pull Request Process).
@@ -580,7 +580,7 @@ tag is written on it.
 `uv run cz bump --get-next --yes` prints the version commitizen proposes from the commits
 since the last tag. Step 2 takes whichever version is chosen.
 
-**Not `doit release`, as yet.** It is the template's. Before #324 it never wrote the
+**Not `doit release_create`, as yet.** It is the template's. Before #324 it never wrote the
 version into the files, and its `cz changelog --incremental`, tried on a copy of this
 repository, replaced the hand-written `## [Unreleased]` with generated commit subjects
 (#291). The version now vendored in `tools/doit/release.py` is meant to fit GCM: where
@@ -643,15 +643,15 @@ Every code change must be linked to a GitHub Issue. This ensures:
 **Create issue using doit (recommended):**
 ```bash
 # Interactive: Opens $EDITOR with template
-doit issue --type=feat       # For new features
-doit issue --type=fix        # For bugs and defects
-doit issue --type=refactor   # For code refactoring
-doit issue --type=docs       # For documentation
-doit issue --type=chore      # For maintenance tasks
+doit issue_create --type=feat       # For new features
+doit issue_create --type=fix        # For bugs and defects
+doit issue_create --type=refactor   # For code refactoring
+doit issue_create --type=docs       # For documentation
+doit issue_create --type=chore      # For maintenance tasks
 
 # Non-interactive: For AI agents or scripts
-doit issue --type=feat --title="feat: add export" --body-file=issue.md
-doit issue --type=docs --title="docs: add guide" --body="## Description\n..."
+doit issue_create --type=feat --title="feat: add export" --body-file=issue.md
+doit issue_create --type=docs --title="docs: add guide" --body="## Description\n..."
 ```
 
 The title must be `<type>: <subject>` or `<type>(<scope>): <subject>`, with the same `<type>` as
@@ -701,21 +701,21 @@ git checkout -b feat/42-add-feature
 **When your checkout holds other work,** create the branch in a worktree instead:
 
 ```bash
-doit worktree --branch=feat/42-add-feature
+doit worktree_create --branch=feat/42-add-feature
 ```
 
 The worktree goes in `worktrees/feat/42-add-feature` (gitignored), with its own `.venv`. Inside it,
-run everything through `uv run` (`uv run doit check`, `uv run doit pr`) and never pass `--active`,
+run everything through `uv run` (`uv run doit code_check`, `uv run doit pr_create`) and never pass `--active`,
 which installs the worktree into the main checkout's `.venv`. Merge the PR from the main checkout
 with `uv run doit pr_merge --pr=<number>`, which then removes the worktree and its branch and
 fast-forwards `main`. See
-[`doit worktree`](../docs/development/doit-tasks-reference.md#worktree).
+[`doit worktree_create`](../docs/development/doit-tasks-reference.md#worktree_create).
 
 #### 3. **Commit:** Use Conventional Commits
 
 **Format:** `<type>: <subject>`
 
-Humans at a terminal can use `doit commit` for interactive commit creation with commitizen.
+Humans at a terminal can use `doit code_commit` for interactive commit creation with commitizen.
 AI agents use `git commit` with a message in this format (see [Passing the Message](#passing-the-message)), since commitizen's prompts need a terminal.
 
 **Enforced by:**
@@ -727,14 +727,14 @@ AI agents use `git commit` with a message in this format (see [Passing the Messa
 **Create PR using doit (recommended):**
 ```bash
 # Interactive: Opens $EDITOR with template
-doit pr
+doit pr_create
 
 # Non-interactive: For AI agents or scripts
-doit pr --title="feat: add export" --body-file=pr.md
-doit pr --title="feat: add export" --body="## Description\n..."
+doit pr_create --title="feat: add export" --body-file=pr.md
+doit pr_create --title="feat: add export" --body="## Description\n..."
 
 # Create as draft
-doit pr --draft
+doit pr_create --draft
 ```
 
 Features:
@@ -747,10 +747,10 @@ merges, branch B from A and open B's PR against A's branch. The PR then shows on
 
 ```bash
 git checkout -b feat/43-use-parser feat/42-add-parser
-doit pr --base=feat/42-add-parser --title="feat: use the parser" --body-file=pr.md
+doit pr_create --base=feat/42-add-parser --title="feat: use the parser" --body-file=pr.md
 ```
 
-`doit pr` then checks that B is up to date with `origin/feat/42-add-parser` instead of
+`doit pr_create` then checks that B is up to date with `origin/feat/42-add-parser` instead of
 `origin/main`. While B targets A's branch, `ci.yml` and `merge-gate.yml` do not run on it (both
 filter on `branches: [main]`), and `doit pr_merge` refuses it.
 
@@ -869,11 +869,11 @@ Use the `needs-adr` label on issues that require an ADR. This signals that:
 **Create a new ADR:**
 ```bash
 # Interactive (opens editor)
-doit adr --title="Use Redis for caching"
+doit adr_create --title="Use Redis for caching"
 
 # Non-interactive (for scripts/AI)
-doit adr --title="Use Redis" --body-file=adr.md
-doit adr --title="Use Redis" --body="## Status\nAccepted\n..."
+doit adr_create --title="Use Redis" --body-file=adr.md
+doit adr_create --title="Use Redis" --body="## Status\nAccepted\n..."
 ```
 
 **ADR requirements:**

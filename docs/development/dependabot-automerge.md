@@ -72,6 +72,73 @@ Both workflows share the same `<!-- dependabot-automerge:status -->` sticky
 comment marker, so toggling the block updates the existing comment instead of
 producing a thread of status messages.
 
+## Required Actions event policy
+
+Both workflows trigger on `pull_request_target`, which GitHub blocks by
+default on public repositories that have no Actions event policy allowing it
+(see GitHub's
+[Securely using `pull_request_target`](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target)).
+Without the policy, every run ends in `startup_failure` with no jobs, and
+`gh run view <id>` shows only *"This run likely failed because of a workflow
+file issue."* No PR gets `ready-to-merge` or auto-merge, and the
+`automerge-blocked` opt-out does nothing. This repository hit it from
+2026-12-06 until the policy was added (issue #1367).
+
+Repository setup creates the policy (`manage.py repo`, and `setup_repo.py` after
+cloning). An existing repository runs `uv run doit repo_actions_policy` once, after a
+template sync brings `tools/doit/` and the workflows; `--dry-run` previews. The task
+reads the `on:` block of both workflow files, creates the policy or updates it when it
+differs, and does nothing when it matches. Its update call, `PUT
+repos/{owner}/{repo}/actions/policies/<id>`, is unverified: only the GET, POST and
+DELETE calls and the policy body below were checked against GitHub.
+
+To create it by hand instead, as a repo admin, scope it to the two workflow files, so it
+changes nothing for the others:
+
+```bash
+gh api --method POST 'repos/{owner}/{repo}/actions/policies' --input - <<'JSON'
+{
+  "name": "Dependabot workflows may use pull_request_target",
+  "enforcement": "active",
+  "conditions": {
+    "workflow_path": {
+      "include": [
+        ".github/workflows/dependabot-automerge.yml",
+        ".github/workflows/dependabot-blocked-label.yml"
+      ],
+      "exclude": []
+    }
+  },
+  "rules": [
+    {
+      "type": "restrict_action_events",
+      "parameters": {"allowed_events": ["pull_request_target"]}
+    }
+  ]
+}
+JSON
+```
+
+The created policy's `_links.html` points to its page under the repository's
+Actions settings (`/settings/actions/rules/<id>`). The call needs a token that
+can administer the repository's Actions settings: a personal access token
+without that right gets HTTP 403, *"Resource not accessible by personal access
+token"*, while the `gh auth login` web-flow token of a repo admin works.
+
+- **Check it:** `gh api 'repos/{owner}/{repo}/actions/policies'` lists the
+  policy.
+- **Undo it:** `gh api --method DELETE 'repos/{owner}/{repo}/actions/policies/<id>'`.
+- **Keep the events in step.** The policy lists the events the two files may
+  start on. After changing either file's `on:` block, re-run
+  `doit repo_actions_policy`, which derives `allowed_events` from them. By hand, add
+  the event to `allowed_events`, or runs on it will not start.
+
+A run blocked before the policy existed cannot be re-run. To re-evaluate an
+open dependabot PR, have Dependabot push to it: post `@dependabot recreate`
+(or `@dependabot rebase` when the branch is behind `main`) from a real user
+account. Closing and reopening the PR starts the workflow, but its job is
+skipped, because it runs only when the actor is `dependabot[bot]`.
+
 ## Required GitHub App configuration
 
 The auto-merge workflow applies the `ready-to-merge` label using a **GitHub
@@ -238,9 +305,12 @@ its members, so a grouped patch bump still qualifies.
 
 ### Minor and patch catch-all
 
-Each ecosystem also has a last group, `minor-and-patch`, matching `*` with
+Each ecosystem also has a last group, `uv-minor-and-patch` and
+`actions-minor-and-patch`, matching `*` with
 `update-types: ["minor", "patch"]`, so a weekly batch arrives as one PR rather
-than one per dependency. The reason is rebase churn: the `main` ruleset's
+than one per dependency. Groups are scoped per ecosystem, so each week can
+bring one such PR per ecosystem; the names differ so the two PRs do not read as
+duplicates. The reason is rebase churn: the `main` ruleset's
 `strict` setting makes every merge leave the other open PRs behind, and
 Dependabot rebases and re-runs CI on all of them (see
 [Dependabot rebases on its own](#dependabot-rebases-on-its-own)). With N PRs

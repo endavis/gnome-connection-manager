@@ -12,7 +12,7 @@ tags:
 
 # Ruff Auto-Fix on Edit
 
-A Claude Code `PostToolUse` hook that runs `ruff --fix` plus `ruff format` on a Python file immediately after an AI agent edits it. Cuts the feedback loop on trivial issues (unused imports, unused variables, import ordering) from "discovered at `doit check` many turns later" to "fixed before the next tool call".
+A Claude Code `PostToolUse` hook that runs `ruff --fix` plus `ruff format` on a Python file immediately after an AI agent edits it. Cuts the feedback loop on trivial issues (unused imports, unused variables, import ordering) from "discovered at `doit code_check` many turns later" to "fixed before the next tool call".
 
 ## What It Does
 
@@ -24,7 +24,7 @@ After every `Edit`, `Write`, or `MultiEdit` call, the hook:
 4. Runs `uv run ruff format --quiet <path>`.
 5. Always exits 0. Hook errors must never block tool calls.
 
-The hook is best-effort — timeouts, missing `ruff`, malformed payloads, and ruff non-zero exits are all swallowed silently. The next `doit check` will surface anything genuine.
+The hook is best-effort — timeouts, missing `ruff`, malformed payloads, and ruff non-zero exits are all swallowed silently. The next `doit code_check` will surface anything genuine.
 
 ## Scope
 
@@ -36,7 +36,7 @@ The hook is best-effort — timeouts, missing `ruff`, malformed payloads, and ru
 | `bootstrap.py` | yes |
 | Anything else (including `scripts/*.py`, `*.md`, `*.toml`, etc.) | no |
 
-This mirrors the scope `doit format` and `doit lint` already target.
+This mirrors the scope `doit code_format` and `doit code_lint` already target.
 
 ## Rules Fixed
 
@@ -48,7 +48,7 @@ Only deterministic, judgment-free rules are selected:
 | `F841` | Unused local variables |
 | `I` | Import sorting (`isort`-compatible) |
 
-All other ruff rules (`E`, `W`, `B`, `RUF`, etc.) are intentionally **not** enabled by the hook — they require human judgment. They still run as part of `doit lint` / `doit check`.
+All other ruff rules (`E`, `W`, `B`, `RUF`, etc.) are intentionally **not** enabled by the hook — they require human judgment. They still run as part of `doit code_lint` / `doit code_check`.
 
 ## Disabling Locally
 

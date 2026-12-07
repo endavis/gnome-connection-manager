@@ -73,7 +73,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends $SYSTEM_PACKAGES
 
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "latest"
           enable-cache: true
@@ -106,7 +106,7 @@ jobs:
         # A green tick that silently tested nothing is worse than a red one.
         # The one test left out is deselected, not skipped: it has Codex itself read the rules
         # .codex/rules/gh.rules gives a delegated Codex run, and there is no codex CLI here.
-        # `doit check` runs it wherever codex is installed (#324).
+        # `doit code_check` runs it wherever codex is installed (#324).
         run: |
           set -o pipefail
           mkdir -p tmp
@@ -140,7 +140,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends $SYSTEM_PACKAGES
 
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "latest"
           enable-cache: true
@@ -156,37 +156,37 @@ jobs:
       # failing check at once instead of one per push, as the template's lint job does.
       - name: Check environment drift
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: uv run doit env_check
+        run: uv run doit deps_check
 
       - name: Check code formatting
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: uv run doit format_check
+        run: uv run doit code_format_check
 
       - name: Run linting
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: uv run doit lint
+        run: uv run doit code_lint
 
       - name: Run type checking
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: uv run doit type_check
+        run: uv run doit code_type_check
 
       - name: Detect dead code
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: uv run doit deadcode
+        run: uv run doit code_deadcode
 
       - name: Run security scan
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: uv run doit security
+        run: uv run doit code_security
 
       - name: Run spell check
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: uv run doit spell_check
+        run: uv run doit code_spell_check
 
       - name: Run dependency audit
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: uv run doit audit
+        run: uv run doit deps_audit
 
-  # The site build, as doit check runs it: mkdocs --strict, so a broken link or a page
+  # The site build, as doit code_check runs it: mkdocs --strict, so a broken link or a page
   # missing from the nav fails it. mkdocs reads the docs alone and imports no GCM module,
   # so this job needs no GTK stack.
   docs:
@@ -194,7 +194,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "latest"
           enable-cache: true

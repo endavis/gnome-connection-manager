@@ -271,15 +271,15 @@ git clone <this repository>
 cd gnome-connection-manager
 uv venv --system-site-packages
 uv sync --extra dev
-doit launch
+doit app_launch
 ```
 
 Day to day:
 
 ```bash
-doit launch   # Launch the app
-doit check    # Format, lint, typecheck, tests
-doit test     # Run the pytest suite
+doit app_launch   # Launch the app
+doit code_check    # Format, lint, typecheck, tests
+doit code_test     # Run the pytest suite
 doit list     # Every task
 ```
 

@@ -123,7 +123,7 @@ See [`docs/development/ai/rule-files.md`](../../docs/development/ai/rule-files.m
 
 ## What NOT to put in an instruction file
 
-- **Broad workflow rules** — things like "never commit to main" or "always run `doit check`"
+- **Broad workflow rules** — things like "never commit to main" or "always run `doit code_check`"
   belong in `AGENTS.md`, not here. Instruction files are for stack-specific self-checks, not
   universal workflow.
 - **Generic best-practices** — "prefer composition over inheritance", "write type annotations" —

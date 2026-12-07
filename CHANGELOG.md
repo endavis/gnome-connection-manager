@@ -12,12 +12,24 @@ the git log.
 ## [Unreleased]
 
 ### Added
-- **`doit screenshot`** writes the README's screenshot, `docs/images/screenshot.png`, from the
+- **`doit docs_screenshot`** writes the README's screenshot, `docs/images/screenshot.png`, from the
   checkout: GCM on an Xvfb of its own, under a scratch HOME in English, with a seeded tree of
   hosts and four tabs, whose consoles show the checkout's `git log` and `git status -sb`. The
   file is replaced only after a run that exited 0 in time, printed no traceback and wrote a
   1180x700 PNG, and `--out` writes it elsewhere. The steps were a script on
   `docs/PROBING.md` to run by hand (#494, #546).
+
+### Changed
+- **Every doit task is renamed `<target>_<action>`**, with no aliases, as pyproject-template's
+  ADR-9033 does for its own (#589). For developers only: GCM's command line and its files
+  are unchanged. The template's tasks follow its migration table: `check` is `code_check`,
+  `test` is `code_test`, `lint` is `code_lint`, `type_check` is `code_type_check`, `issue`
+  is `issue_create`, `pr` is `pr_create`, `worktree` is `worktree_create`, `audit` is
+  `deps_audit`, and the rest are in
+  `docs/decisions/9033-doit-task-names-lead-with-the-target-they-act-on.md`. GCM's own:
+  `launch` is `app_launch`, `sandbox` is `app_sandbox`, `screenshot` is `docs_screenshot`,
+  `translate` is `lang_compile`, `wslg_windows` is `wslg_list`, and `setup` is
+  `install_venv`. `release_tag` and `pr_merge` keep their names.
 
 ### Fixed
 - The `.deb` and the `.rpm` now declare the Python that GCM requires, `python3 >= 3.12`, the

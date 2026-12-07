@@ -62,7 +62,7 @@ gnome-connection-manager/
 3. **doit** (task runner) -- a dev dependency, installed by the setup step below.
    No separate install is needed.
 
-> Use the doit tasks for day-to-day development (`doit launch`, `doit check`, etc.).
+> Use the doit tasks for day-to-day development (`doit app_launch`, `doit code_check`, etc.).
 > When you need to run a command that doesn't have a task, wrap it with `uv run ...`
 > so the project environment is used.
 
@@ -85,7 +85,7 @@ source .venv/bin/activate
 
 ```bash
 # Using doit (preferred)
-doit launch
+doit app_launch
 
 # Or directly through uv
 uv run python -m gnome_connection_manager
@@ -95,13 +95,13 @@ To try GCM without touching your own `~/.config/gcm`, run it against a throwaway
 configuration instead:
 
 ```bash
-doit sandbox                          # a folder of 30 hosts and one of 3
-doit sandbox --fresh --many 5 --few 2 # rebuild it, with other counts
-doit sandbox --local 3                # a "Local hosts" folder of 3 local shells
-doit sandbox --scale 2                # GDK_DPI_SCALE=2
-doit sandbox --wait                   # GCM in the foreground, its output on the terminal
-doit sandbox --trace=drag,menu --wayland-debug   # GCM_TRACE and WAYLAND_DEBUG=client, in its log
-doit sandbox --xvfb                   # GCM on an Xvfb of its own, in the foreground (implies --wait)
+doit app_sandbox                          # a folder of 30 hosts and one of 3
+doit app_sandbox --fresh --many 5 --few 2 # rebuild it, with other counts
+doit app_sandbox --local 3                # a "Local hosts" folder of 3 local shells
+doit app_sandbox --scale 2                # GDK_DPI_SCALE=2
+doit app_sandbox --wait                   # GCM in the foreground, its output on the terminal
+doit app_sandbox --trace=drag,menu --wayland-debug   # GCM_TRACE and WAYLAND_DEBUG=client, in its log
+doit app_sandbox --xvfb                   # GCM on an Xvfb of its own, in the foreground (implies --wait)
 ```
 
 Its HOME is `tmp/sandbox_cache` in the checkout, so each worktree has one and `doit pr_merge`
@@ -131,7 +131,7 @@ GCM and the Xvfb are both stopped however the task ends: GCM quits, Ctrl+C, `kil
 task, or `timeout`. It needs the `xvfb` package.
 
 ```bash
-timeout 12 uv run doit sandbox --xvfb --fresh
+timeout 12 uv run doit app_sandbox --xvfb --fresh
 ```
 
 Agents: say before starting one on a real display, as it opens over the developer's work and
@@ -142,7 +142,7 @@ headless sway or WSLg, see [Probing GCM Outside the Test Suite](PROBING.md).
 
 ### Listing WSLg's windows
 
-Under WSL, `doit wslg_windows` lists the windows of WSLg's own `msrdc.exe` through
+Under WSL, `doit wslg_list` lists the windows of WSLg's own `msrdc.exe` through
 `powershell.exe`: title, place, size, visible or hidden, DPI and class (#510). It is for the
 grey rectangle a failed tab drag can leave on the Windows desktop (#401). The process is
 matched by its whole path, `C:\Program Files\WSL\msrdc.exe`, since a Remote Desktop client
@@ -152,7 +152,7 @@ App's `msrdc.exe`, a Remote Desktop client.
 
 ### Taking the README's screenshot
 
-`doit screenshot` writes `docs/images/screenshot.png`, the picture the README shows, from the
+`doit docs_screenshot` writes `docs/images/screenshot.png`, the picture the README shows, from the
 checkout (#546). It runs GCM on an Xvfb of its own, under a scratch HOME in English, with a
 seeded tree of hosts and four tabs, so nothing reaches your desktop or your `~/.config/gcm`.
 The console of each tab shows the checkout's `git log` and `git status -sb`, so commit first.
@@ -160,7 +160,7 @@ The file is replaced only after a run that exited 0 within 60 s, printed no trac
 wrote a 1180x700 PNG; after any other run it is as it was. `--out <file>` writes the PNG
 elsewhere, which is how to try the command without replacing the README's shot. The Xvfb is
 stopped however the run ends in Python: a failure, Ctrl+C or the deadline. Unlike
-`doit sandbox --xvfb` (#527), it does not handle a SIGTERM sent to doit alone, which leaves the
+`doit app_sandbox --xvfb` (#527), it does not handle a SIGTERM sent to doit alone, which leaves the
 Xvfb running. `tools/screenshot.py` holds the code, and
 [Probing GCM Outside the Test Suite](PROBING.md) what the shot is made of and how a run
 compared with the committed one.
@@ -184,7 +184,7 @@ the `environment` line and the signals follow once the window is shown.
 
 ```bash
 GCM_TRACE=drag uv run python -m gnome_connection_manager 2> gcm-trace.log
-doit sandbox --trace=drag,menu --wayland-debug   # one log: tmp/sandbox_cache/logs/gcm-<time>.log
+doit app_sandbox --trace=drag,menu --wayland-debug   # one log: tmp/sandbox_cache/logs/gcm-<time>.log
 ```
 
 Each line starts with the stamp `WAYLAND_DEBUG` uses, `[%7u.%03u]`: the realtime clock in
@@ -229,30 +229,30 @@ The areas of #513, and what each never holds:
 
 ```bash
 # Format code
-doit format
+doit code_format
 # or: uv run ruff format src/
 
 # Lint code
-doit lint
+doit code_lint
 # or: uv run ruff check src/
 
 # Type check
-doit type_check
+doit code_type_check
 # or: uv run mypy src/
 
 # Run all checks
-doit check
+doit code_check
 ```
 
 ### Testing
 
 ```bash
 # Run tests
-doit test
+doit code_test
 # or: uv run pytest
 
 # Run with coverage
-doit coverage
+doit code_coverage
 ```
 
 Some tests drive real GTK/VTE and open real windows. If `Xvfb` is installed the suite
@@ -268,7 +268,7 @@ force the real display -- which is what you want when measuring against the comp
 GCM actually ships on -- set:
 
 ```bash
-GCM_TEST_REAL_DISPLAY=1 doit test
+GCM_TEST_REAL_DISPLAY=1 doit code_test
 ```
 
 Note that WSLg sets both `DISPLAY` and `WAYLAND_DISPLAY`. It sets no scale, but a launcher
@@ -307,7 +307,7 @@ mkdir -p ~/tmp/sshd && cd ~/tmp/sshd
 apt-get download openssh-server openssh-sftp-server
 for deb in *.deb; do dpkg -x "$deb" root; done
 cd -
-PATH="$HOME/tmp/sshd/root/usr/sbin:$PATH" doit test
+PATH="$HOME/tmp/sshd/root/usr/sbin:$PATH" doit code_test
 ```
 
 #### Writing a test that can fail
@@ -338,11 +338,11 @@ PATH="$HOME/tmp/sshd/root/usr/sbin:$PATH" doit test
 
 ```bash
 # Build wheel and sdist
-doit build
+doit package_build
 # or: uv build
 
 # Install locally for testing
-doit install
+doit install_project
 # or: uv pip install -e .
 ```
 
@@ -366,8 +366,8 @@ Configuration is in `pyproject.toml`.
 
 Write a message in English: the text in `_("...")` and in the glade file is the msgid, and a
 locale with no catalog shows it ([ADR-0003](decisions/0003-the-msgids-are-english-and-spanish-is-a-catalog.md)).
-A new message, or one reworded, needs its entry in every `lang/*.po`, and `doit test` fails
-until each has it. `doit translate` compiles them.
+A new message, or one reworded, needs its entry in every `lang/*.po`, and `doit code_test` fails
+until each has it. `doit lang_compile` compiles them.
 
 ## Project Configuration
 
@@ -392,16 +392,16 @@ This project is in the process of modernization:
 ```bash
 # Quick reference
 doit list         # List all tasks
-doit launch       # Run the app
-doit check        # Run all quality checks
-doit coverage     # Test with coverage report
-doit cleanup      # Remove build and cache artifacts
-doit translate    # Compile .po files
+doit app_launch       # Run the app
+doit code_check        # Run all quality checks
+doit code_coverage     # Test with coverage report
+doit code_cleanup      # Remove build and cache artifacts
+doit lang_compile    # Compile .po files
 ```
 
 ## Contributing
 
-1. Run `doit check` before committing
+1. Run `doit code_check` before committing
 2. Add type hints to new code
 3. Write tests for new features
 4. Update documentation

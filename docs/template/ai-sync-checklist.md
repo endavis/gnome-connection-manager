@@ -41,7 +41,7 @@ This checklist guides an AI agent through synchronizing a downstream project wit
   local skill copy is adopted later through the normal drift triage (Phase 2 onward), not by
   overwriting it here — `manage.py check` only warns about it and never writes it.
 - [ ] Verify on `main` branch and clean working tree (`git status`)
-- [ ] Run `doit check` to confirm current state passes
+- [ ] Run `doit code_check` to confirm current state passes
 - [ ] Resolve the target ref (default `main`; a tag, branch or SHA also works) to a full commit
       SHA. The short SHA is its first 7 characters:
   ```bash
@@ -49,7 +49,7 @@ This checklist guides an AI agent through synchronizing a downstream project wit
   ```
 - [ ] Create a GitHub Issue for the sync work, naming the commit in the title:
   ```bash
-  doit issue --type=chore --title="chore: synchronize with pyproject-template <short-sha>" \
+  doit issue_create --type=chore --title="chore: synchronize with pyproject-template <short-sha>" \
     --body="## Description\nSynchronize project with pyproject-template <ref> (<full-sha>)."
   ```
 - [ ] Create branch linked to the issue (e.g., `chore/<issue#>-sync-pyproject-template`)
@@ -187,8 +187,8 @@ Compare each `[tool.*]` section and apply template improvements:
 
 Add any new dev dependencies required by new doit tasks:
 
-- [ ] `vulture` (for `task_deadcode()`)
-- [ ] `radon` (for `task_complexity()` and `task_maintainability()`)
+- [ ] `vulture` (for `task_code_deadcode()`)
+- [ ] `radon` (for `task_code_complexity()` and `task_code_maintainability()`)
 - [ ] `pyright` (for `[tool.pyright]`)
 - [ ] Any other new tools referenced by updated doit tasks
 
@@ -250,9 +250,9 @@ For each workflow file flagged as **Modified** or **Missing**:
 ### 5.2 Quality Tasks
 
 - [ ] Compare `tools/doit/quality.py` - check for new tasks:
-    - `task_deadcode()` (uses vulture)
-    - `task_complexity()` (uses radon cc)
-    - `task_maintainability()` (uses radon mi)
+    - `task_code_deadcode()` (uses vulture)
+    - `task_code_complexity()` (uses radon cc)
+    - `task_code_maintainability()` (uses radon mi)
     - Any new linting/formatting improvements
 
 ### 5.3 All Other Task Files
@@ -295,7 +295,7 @@ AI coding assistants (Claude Code, Copilot, Codex, Antigravity) use hooks to blo
 
 - [ ] Compare `tools/hooks/ai/block-dangerous-commands.py` for new blocked patterns
 - [ ] Compare `tests/test_hook_dangerous_command_matrix.py` for new block/allow cases
-- [ ] Run `doit test` to verify hooks work
+- [ ] Run `doit code_test` to verify hooks work
 
 ### 8.2 AI Agent Configuration
 
@@ -308,7 +308,7 @@ AI coding assistants (Claude Code, Copilot, Codex, Antigravity) use hooks to blo
       `CLAUDE_CODE_SUBAGENT_MODEL`. Nothing in the update-check machinery looks at
       model IDs, so a pin from two generations ago survives indefinitely and silently
       (#696). `tests/template/test_model_pins.py` fails when a pinned ID leaves the
-      current family — run `doit test` after syncing and update
+      current family — run `doit code_test` after syncing and update
       `CURRENT_MODEL_IDS` there if the family has moved on.
 
 **Note:** If these configuration files don't exist in the downstream project, copy them from the template to enable AI safety hooks.
@@ -317,11 +317,11 @@ AI coding assistants (Claude Code, Copilot, Codex, Antigravity) use hooks to blo
 
 ## Phase 9: Validation
 
-- [ ] Run `doit check` - all checks must pass
-- [ ] Run `doit test` - all tests must pass
+- [ ] Run `doit code_check` - all checks must pass
+- [ ] Run `doit code_test` - all tests must pass
 - [ ] Run `doit pre_commit_run` - all hooks must pass
-- [ ] Run `doit lint` - no new linting issues
-- [ ] Run `doit type_check` - no new type errors
+- [ ] Run `doit code_lint` - no new linting issues
+- [ ] Run `doit code_type_check` - no new type errors
 - [ ] If new quality tasks added: run them and verify output is reasonable
 
 ---
@@ -362,7 +362,7 @@ It does not commit or push. The changed `settings.toml` goes into this sync's ow
   - <additional changes summary>
   ```
 - [ ] Create PR, with the same title as the commit (the 7-character `<short-sha>` from Pre-Flight):
-      `doit pr --title="chore: synchronize with pyproject-template <short-sha>" --body-file=<body>`
+      `doit pr_create --title="chore: synchronize with pyproject-template <short-sha>" --body-file=<body>`
 - [ ] PR body should reference the issue and list all synced template PRs
 
 ---
@@ -374,7 +374,7 @@ Once `tools/pyproject_template/manage.py` is installed and sync state is tracked
 1. **Check:** `python tools/pyproject_template/manage.py --yes check`
 2. **Review:** Inspect diffs for Modified/Missing files
 3. **Apply:** Manually merge relevant changes
-4. **Validate:** `doit check`
+4. **Validate:** `doit code_check`
 5. **Mark synced:** `python tools/pyproject_template/manage.py --yes sync`
 6. **Commit:** Follow issue → branch → PR workflow
 
@@ -385,7 +385,7 @@ Once `tools/pyproject_template/manage.py` is installed and sync state is tracked
 - **Selective merging:** Not all template changes apply to every project - review diffs carefully
 - **Preserve divergences:** Projects may intentionally differ from template (document with ADRs)
 - **Replace placeholders:** Any `__PACKAGE_NAME__` references in copied template content must be replaced with the actual package name
-- **Validate before commit:** Always run `doit check` before staging - mandatory per project workflow
+- **Validate before commit:** Always run `doit code_check` before staging - mandatory per project workflow
 - **One PR per sync:** Keep all template synchronization changes in a single PR unless scope is too large
 - **manage.py is the official tool:** Use it for checking updates and marking sync state
 - **Drop stopgaps:** A local change made while waiting for an upstream fix (see [Reporting a template bug upstream](updates.md#reporting-a-template-bug-upstream)) links its upstream issue. When the sync brings in the fix, remove the stopgap.

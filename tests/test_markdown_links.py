@@ -130,7 +130,9 @@ def _points_into_an_excluded_path(
         rel = resolved.relative_to(root).as_posix()
     except ValueError:
         return False
-    return is_excluded(rel, excludes)
+    # Annotated local: where tests/ is a package, is_excluded is Any (#1351).
+    excluded: bool = is_excluded(rel, excludes)
+    return excluded
 
 
 def _broken_links(

@@ -192,7 +192,7 @@ def update_mkdocs_nav(root: Path | None = None, dry_run: bool = False) -> bool:
 # plus the single blank line that separates it from the next section. Greedy
 # comment capture is avoided by anchoring on the module line.
 #
-# Kept as a fallback because ``doit fmt_pyproject`` in the wizard rewrites the
+# Kept as a fallback because ``doit pyproject_format`` in the wizard rewrites the
 # stanza form into inline-array form before the scrubber runs
 # (see ``_PYPROJECT_TEMPLATE_MYPY_OVERRIDE_INLINE_RE``); downstream users that
 # invoke the scrubber on an un-formatted file still need this pattern to hit.
@@ -205,7 +205,7 @@ _PYPROJECT_TEMPLATE_MYPY_OVERRIDE_RE = re.compile(
 )
 
 # ``pyproject.toml`` inline-array form of the mypy override. ``doit
-# fmt_pyproject`` (run earlier in the wizard) rewrites the stanza form into
+# pyproject_format`` (run earlier in the wizard) rewrites the stanza form into
 # an entry inside ``overrides = [...]``. The two comment lines above the
 # dict entry are preserved by the formatter, so they're part of the match.
 _PYPROJECT_TEMPLATE_MYPY_OVERRIDE_INLINE_RE = re.compile(
@@ -242,18 +242,19 @@ _PYPROJECT_TEMPLATE_MYPY_EXCLUDE_ENTRY_RE = re.compile(
 )
 
 # doit-tasks-reference.md ``### template_clean`` section. Runs from the heading
-# up to (but not including) the next ``### build`` heading. The non-greedy body
+# up to (but not including) the next ``### package_build`` heading. The non-greedy body
 # match guards against consuming adjacent sections.
 _DOIT_REF_TEMPLATE_CLEAN_RE = re.compile(
-    r"### `template_clean`\n.*?(?=### `build`)",
+    r"### `template_clean`\n.*?(?=### `package_build`)",
     re.DOTALL,
 )
 
-# doit-tasks-reference.md TOC table row that lists ``template_clean`` alongside
-# ``cleanup``. Rewrites the backtick-delimited command pair so the remaining
-# task (``cleanup``) still shows up in the Maintenance row.
+# doit-tasks-reference.md table rows for the ``template`` target: one in the
+# targets table and one in the Task Categories table. ``template_clean`` is the
+# only task under that target, so both rows go when the section is removed.
 _DOIT_REF_TOC_TEMPLATE_CLEAN_RE = re.compile(
-    r"`cleanup`, `template_clean`",
+    r"^\| `template` \|[^\n]*\n",
+    re.MULTILINE,
 )
 
 # docs/development/github-repository-settings.md intro paragraph (lines 16-20).
@@ -318,11 +319,11 @@ def scrub_template_references(root: Path | None = None, dry_run: bool = False) -
     * ``pyproject.toml`` — removes every ``tools/pyproject_template/``
       artifact: the ruff ``per-file-ignores`` block, the mypy ``exclude``
       entry (and its explanatory comment), and the mypy override (in both
-      stanza and inline-array form, because ``doit fmt_pyproject`` rewrites
+      stanza and inline-array form, because ``doit pyproject_format`` rewrites
       the file before cleanup runs in the wizard).
     * ``docs/development/doit-tasks-reference.md`` — removes the
-      ``### template_clean`` section and rewrites the TOC table row so the
-      remaining ``cleanup`` entry is listed alone.
+      ``### template_clean`` section and the two table rows for the
+      ``template`` target.
 
     ``README.md`` is deliberately absent from this list. It used to be scrubbed
     of template-only sections here; since #697 the consumer README ships
@@ -383,13 +384,13 @@ def scrub_template_references(root: Path | None = None, dry_run: bool = False) -
             changed.append(pyproject)
 
     # 2. docs/development/doit-tasks-reference.md — remove the template_clean
-    #    section and rewrite the TOC row.
+    #    section and the ``template`` target table rows.
     doit_ref = root / "docs" / "development" / "doit-tasks-reference.md"
     if doit_ref.is_file():
         original = doit_ref.read_text(encoding="utf-8")
         new_content = original
         new_content = _DOIT_REF_TEMPLATE_CLEAN_RE.sub("", new_content)
-        new_content = _DOIT_REF_TOC_TEMPLATE_CLEAN_RE.sub("`cleanup`", new_content)
+        new_content = _DOIT_REF_TOC_TEMPLATE_CLEAN_RE.sub("", new_content)
         if new_content != original:
             if dry_run:
                 Logger.info(

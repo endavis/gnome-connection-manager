@@ -47,18 +47,18 @@ From the main checkout, for each issue in turn (never concurrently):
 ```bash
 git worktree list --porcelain
 git branch --list '<type>/<n>-*'
-uv run doit worktree --branch=<type>/<n>-<short-description>
+uv run doit worktree_create --branch=<type>/<n>-<short-description>
 ```
 
 - An issue that already has a worktree on `<type>/<n>-*` is resumed there; do not create another.
-- An issue with a local branch but no worktree stops on its own and is reported: `doit worktree` uses
+- An issue with a local branch but no worktree stops on its own and is reported: `doit worktree_create` uses
   `git worktree add -b`, which fails on an existing branch. The other issues go on.
 - Record each worktree's absolute path as that issue's `WORKTREE`.
 
 ### Step 3: Run one background agent per issue
 
 Start one `general-purpose` subagent per issue with `run_in_background: true`, at most `--max=N` at a
-time (default 2). Overlapping `doit check` runs would each start a pytest-xdist worker per core
+time (default 2). Overlapping `doit code_check` runs would each start a pytest-xdist worker per core
 (#1343), so compute the per-agent budget once: `k = max(1, cpus // max)`, with `cpus` from
 `uv run python -c "from tools.doit.testing import usable_cpu_count; print(usable_cpu_count())"`.
 Issues past the cap wait in a queue; start the next when an agent returns. `--max` counts only these
@@ -72,9 +72,9 @@ Prompt each agent with this, filling in the issue number and absolute `$WORKTREE
 > absolute paths, start every shell command with `cd "<WORKTREE>" &&`, run everything through
 > `uv run` and never pass the active-environment flag, never use a bare `git stash`, and inspect the
 > main checkout only with `git -C`. Run Step 3's Planner or Plan-review brief and the Coder brief as nested
-> subagents (`implement-planner`, `implement-worker`); prefix every `doit check` and `doit test` you run with
+> subagents (`implement-planner`, `implement-worker`); prefix every `doit code_check` and `doit code_test` you run with
 > `PYTEST_XDIST_AUTO_NUM_WORKERS=<k>`, so overlapping agents share the CPUs; Step 4's inline exception does not apply, so always run the Coder brief in `implement-worker`. Run Steps 2 to 5, then Step 6's commit and
-> `git push -u origin <branch>` only. Do not run `doit pr` or Step 7: this run opens no PR and runs no
+> `git push -u origin <branch>` only. Do not run `doit pr_create` or Step 7: this run opens no PR and runs no
 > CI loop. Finish with the Step 8 report, giving the branch name and pushed HEAD SHA in place of the PR
 > URL and CI state. You cannot ask the user. When an ask-first trigger fires, stop and make your final
 > message start with `ASK-FIRST: <trigger> — <detail>`.
@@ -102,11 +102,11 @@ is `git -C <WORKTREE> …` or `cd "<WORKTREE>" && …` through `uv run`; the mai
 2. Otherwise `git rebase origin/main`. Resolve a conflict only when the resolution keeps both sides'
    changes unaltered; any other conflict gets `git rebase --abort` and an ask-first stop to the user:
    `ASK-FIRST: rebase conflict — <files>`.
-3. Do not run `uv run doit check` again. The PR's CI runs every check it runs on the pushed branch,
+3. Do not run `uv run doit code_check` again. The PR's CI runs every check it runs on the pushed branch,
    item 6's CI loop handles a failure, and implement-issue Step 5 already ran a full check before
    the push.
 4. `git push --force-with-lease origin <branch>`, always naming the branch.
-5. `uv run doit pr` from `<WORKTREE>`, with a body that follows the PR template and includes
+5. `uv run doit pr_create` from `<WORKTREE>`, with a body that follows the PR template and includes
    `Addresses #<n>`.
 6. Run implement-issue Step 7's CI loop, at most 3 rounds. A failure that needs a real code change
    goes back to an `implement-worker` subagent for that worktree; you only resolve keep-both-sides

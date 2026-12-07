@@ -9,7 +9,7 @@ manual discipline across dozens of files.
 `plan`, `implement` and the `ghi-finalize` handoff were per-agent matrix files
 until #976 replaced them with the single shared `implement-issue` skill
 (`.agents/skills/implement-issue/SKILL.md`, generated for Claude by `doit
-skills_sync`). Its contract is checked directly against that one source rather
+agent_skills_sync`). Its contract is checked directly against that one source rather
 than per-agent, since there is only one file to agree with itself.
 
 The three `multi-*` orchestrators used to hardcode one agent as the one running
@@ -98,7 +98,7 @@ MULTI_AGENT_FILES: dict[str, Path] = {
 
 # A `gh` subcommand invocation, the thing a delegated prompt must no longer contain (#985):
 # the host now pre-fetches any GitHub data a delegated agent needs with `doit
-# delegation_context` and writes it to files under `tmp/agents/<host>/<task>-<n>/`, so the
+# agent_context` and writes it to files under `tmp/agents/<host>/<task>-<n>/`, so the
 # delegated prompt reads those instead of shelling out to `gh` itself. Matches `gh`
 # followed by any subcommand (`gh issue`, `gh run`, `gh release`, ...) — not a bare
 # mention of `gh` in prose, which several prompts carry when telling the agent NOT
@@ -215,9 +215,9 @@ CONTRACT = {
 IMPLEMENT_ISSUE_CONTRACT: list[tuple[str, str]] = [
     ("plan-comment header", "Implementation Plan for"),
     ("branch-name pattern", "<type>/"),
-    ("validation command", "doit check"),
+    ("validation command", "doit code_check"),
     ("docs validation command", "doit docs_build"),
-    ("pr command", "doit pr"),
+    ("pr command", "doit pr_create"),
     ("issue reference", "Addresses #"),
     ("merge-gate check", "require-label"),
 ]
@@ -365,7 +365,7 @@ def test_implement_issue_briefs_hand_no_gh_command() -> None:
 
     Both briefs run as a subagent, or get handed to a delegated agent's CLI; their caller
     (`implement-issue` itself, or `multi-plan`) fetches the issue with `doit
-    delegation_context` first. The surrounding skill (Step 1's precondition check, Step 3's
+    agent_context` first. The surrounding skill (Step 1's precondition check, Step 3's
     `gh issue comment`) still calls `gh` directly — it runs in the host, not delegated — so
     this is scoped to the two brief sections only.
     """
@@ -589,7 +589,7 @@ def test_multi_agent_delegated_prompts_hand_no_gh_command() -> None:
     """Every multi-* skill's delegated (blockquoted) prompt must never invoke `gh` (#985).
 
     Step 3 of `multi-plan`/`multi-review` now fetches GitHub data once with `doit
-    delegation_context` before delegating; the blockquoted prompt each hands to the
+    agent_context` before delegating; the blockquoted prompt each hands to the
     other agents must read the resulting context directory rather than call `gh`
     itself. `multi-adversarial-review`'s prompt never needed `gh` in the first
     place and is asserted here too, so it cannot regress.
@@ -636,7 +636,7 @@ def test_implement_issue_step_6_honours_caller_stop_after_push() -> None:
     text = IMPLEMENT_ISSUE_FILE.read_text(encoding="utf-8")
     start = text.index("### Step 6:")
     step6 = text[start : text.index("### Step 7:", start)]
-    assert "says to stop after the\npush, skip `doit pr` and Step 7" in step6
+    assert "says to stop after the\npush, skip `doit pr_create` and Step 7" in step6
 
 
 def test_agent_cmd_base_commands_match_non_interactive_invocations() -> None:

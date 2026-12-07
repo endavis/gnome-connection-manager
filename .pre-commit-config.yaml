@@ -85,7 +85,7 @@ repos:
         stages: [pre-commit]
 
       # Type checking (uses project's mypy version)
-      # Scope matches `doit type_check`. It was src/ only, which stopped
+      # Scope matches `doit code_type_check`. It was src/ only, which stopped
       # matching when #700 widened the doit task to tools/ and tests/ --
       # leaving the hook able to pass on code CI would then reject. Warm-cache
       # cost of the wider scope is ~60ms.
@@ -253,6 +253,6 @@ repos:
       # types run before anyone has reviewed the branch just checked out, and
       # a hook of either type is config-from-the-branch, so it cannot be made
       # safe by changing what it does — only by not installing the type. The
-      # replacement reminder lives in `doit check` / `doit test`
+      # replacement reminder lives in `doit code_check` / `doit code_test`
       # (`tools/doit/base.py::warn_if_env_drifted`), which a developer runs on
       # purpose on a branch they have already decided to trust.
