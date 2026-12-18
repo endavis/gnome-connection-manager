@@ -34,6 +34,7 @@ from tools.doit.templates import (
     IssueTemplate,
     get_issue_template,
     get_pr_template,
+    get_pr_template_body,
     get_required_sections,
     parse_issue_template,
 )
@@ -346,7 +347,8 @@ def _validate_issue_content(
     ]
 
     for section_name in required_sections:
-        content = sections.get(section_name, "").strip()
+        # An unfilled skeleton holds only its <!-- ... --> comments: that is no content
+        content = re.sub(r"<!--.*?-->", "", sections.get(section_name, ""), flags=re.DOTALL).strip()
         if not content:
             missing.append(section_name)
             continue
@@ -525,6 +527,11 @@ def task_issue_create() -> dict[str, Any]:
         Direct:       doit issue_create --type=chore --title="chore: update CI"
                       --body="## Description\\n..."
         Upstream:     doit issue_create --upstream --type=fix --title="fix: x" --body-file=issue.md
+        Template:     doit issue_create --type=feat --print-template
+
+    ``--print-template`` prints the type's body skeleton (the template's sections, without editor
+    instructions) to stdout and exits without filing; with ``--upstream`` it prints the template
+    repository's skeleton. Fill it in and pass it as ``--body-file``.
 
     The title must be ``<type>: <subject>`` or ``<type>(<scope>): <subject>`` with the same
     ``<type>`` as ``--type``. The old ``--type=feature`` and ``--type=bug`` are rejected.
@@ -540,6 +547,7 @@ def task_issue_create() -> dict[str, Any]:
         body_file: str | None = None,
         upstream: bool = False,
         include_origin: bool = False,
+        print_template: bool = False,
     ) -> None:
         console = Console()
         if type in RENAMED_ISSUE_TYPES:
@@ -551,6 +559,20 @@ def task_issue_create() -> dict[str, Any]:
                 )
             )
             sys.exit(1)
+        if print_template:
+            if upstream:
+                skeleton = _fetch_upstream_issue_template(type, console).skeleton
+            else:
+                try:
+                    skeleton = get_issue_template(type).skeleton
+                except ValueError as e:
+                    console.print(verbatim(str(e), "red"))
+                    sys.exit(1)
+                except FileNotFoundError as e:
+                    console.print(verbatim(f"Template error: {e}", "red"))
+                    sys.exit(1)
+            sys.stdout.write(skeleton)
+            return
         console.print()
         console.print(
             Panel.fit(
@@ -694,6 +716,13 @@ def task_issue_create() -> dict[str, Any]:
                 "default": False,
                 "help": "With --upstream, name this repository in the issue footer",
             },
+            {
+                "name": "print_template",
+                "long": "print-template",
+                "type": bool,
+                "default": False,
+                "help": "Print the body skeleton for --type to stdout and exit without filing",
+            },
         ],
         "title": title_with_actions,
     }
@@ -726,6 +755,10 @@ def task_pr_create() -> dict[str, Any]:
         Dependent:    doit pr_create --base=feat/41-add-parser
         Skip check:   doit pr_create --no-update-check
         No auto-push: doit pr_create --no-push
+        Template:     doit pr_create --print-template
+
+    ``--print-template`` prints the raw PR template to stdout and exits, before any git or
+    GitHub call. Fill it in and pass it as ``--body-file``.
     """
 
     def create_pr(
@@ -736,8 +769,16 @@ def task_pr_create() -> dict[str, Any]:
         no_update_check: bool = False,
         no_push: bool = False,
         base: str | None = None,
+        print_template: bool = False,
     ) -> None:
         console = Console()
+        if print_template:
+            try:
+                sys.stdout.write(get_pr_template_body())
+            except FileNotFoundError as e:
+                console.print(verbatim(f"Template error: {e}", "red"))
+                sys.exit(1)
+            return
         console.print()
         console.print(
             Panel.fit("[bold cyan]Creating Pull Request[/bold cyan]", border_style="cyan")
@@ -887,6 +928,13 @@ def task_pr_create() -> dict[str, Any]:
                 "long": "base",
                 "default": None,
                 "help": "Open the PR against this branch instead of main",
+            },
+            {
+                "name": "print_template",
+                "long": "print-template",
+                "type": bool,
+                "default": False,
+                "help": "Print the PR template to stdout and exit without creating a PR",
             },
         ],
         "title": title_with_actions,

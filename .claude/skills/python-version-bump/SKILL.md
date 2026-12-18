@@ -75,7 +75,7 @@ Purely additive — nothing to ask permission for.
 
 No `uv lock` needed here — `requires-python` does not move, and a classifier addition alone leaves
 `uv lock --check` at exit 0. Every PR already runs the bookend versions (`oldest` and the new
-`newest`); the `full-matrix` label on a PR additionally runs the middle versions once, per the "CI
+`newest`); the `full-matrix` label on a PR additionally runs every version, oldest through newest, on all three operating systems once, per the "CI
 Matrix Strategy" this skill's policy section describes. That is the user's call, not a step here.
 
 ### Step 3: Raise the floor — ask first

@@ -58,7 +58,7 @@ dev = [
     "vulture>=2.11",
     "radon>=6.0",
     "pytest-benchmark>=4.0",
-    "mutmut>=3.7.0",
+    "mutmut>=3.10.0",
     "hypothesis>=6.165.10",
 ]
 security = [
@@ -327,7 +327,7 @@ do_not_mutate = ["src/gnome_connection_manager/app.py"]
 # What the selected tests read beside the code, measured: the scripts and the glade file
 # under data/, a catalog under lang/, the Makefile's recipes, the README, which must not
 # spell out the version, and docs/ for the WSL guide, which must spell WSLg's notice as GCM
-# does (#585). mutmut 3.7.0 copies a file only into a folder that exists, so not the file alone.
+# does (#585). mutmut 3.10.0 copies a file only into a folder that exists, so not the file alone.
 also_copy = ["data", "lang", "Makefile", "README.md", "docs"]
 # Every test file that imports the package or takes `app_module`, bar those
 # tests/test_mutmut_config.py excuses. That test keeps this list complete.

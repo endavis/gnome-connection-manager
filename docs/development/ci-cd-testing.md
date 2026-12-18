@@ -68,11 +68,11 @@ To balance test coverage with CI efficiency:
 | Run | Python Versions Tested | Operating systems | Jobs |
 |-----|----------------------|-------------------|------|
 | Pull request (default) | Bookends (oldest + newest) | Linux on both; Windows on the newest only | 3 |
-| `full-matrix` label | Middle versions only | all 3 (`all_os: true`) | 3 per middle version |
+| `full-matrix` label | Every version, oldest through newest | all 3 (`all_os: true`) | 3 per version |
 | Release and TestPyPI | Bookends | all 3 (`all_os: true`) | 6 |
 | Nightly (`nightly-matrix.yml`, on `main`) | Bookends | all 3 (`all_os: true`) | 6 |
 
-`ci.yml` takes an `all_os` boolean input (default `false`) beside `full_matrix`. A pull request leaves it off, so macOS and the older-Python Windows runs happen nightly and at release, not on every push. A nightly failure opens or updates an `automated` issue titled "Nightly OS matrix failed on main".
+`ci.yml` takes an `all_os` boolean input (default `false`) beside `full_matrix`. A pull request leaves it off, so macOS and the older-Python Windows runs happen nightly and at release, not on every push. A nightly failure opens or updates an `automated` issue titled "Nightly OS matrix failed on main". A manual dispatch with `full_matrix` but not `all_os` tests only the middle versions, and its setup job fails when there are none (#1377).
 
 The **bookend strategy** tests the oldest and newest supported versions. If both pass, intermediate versions are assumed compatible. Use the `full-matrix` label when:
 - Making changes that might affect version compatibility
@@ -92,7 +92,7 @@ Python versions are configured in `.github/python-versions.json`:
 
 The CI workflow automatically derives:
 - **Bookends**: oldest + newest (tested on every PR)
-- **Middle versions**: everything between (tested when `full-matrix` label is added)
+- **Middle versions**: everything between (with the bookends, tested on every OS when the `full-matrix` label is added)
 
 When updating supported versions, edit this config file - no workflow changes needed.
 
@@ -136,7 +136,7 @@ versions, raw `pytest` instead of `doit`, and mutable action tags this project's
 | :--- | :--- |
 | `setup` | Builds the test matrix from `.github/python-versions.json` |
 | `test` | `pytest`, called directly, on each OS and Python version in the matrix. It does not measure coverage. It prints the duration of each test over 0.05s (`--durations-min=0.05`), writes a JUnit report and uploads it as the `junit-test-<os>-<python>` artifact (see [Run diagnostics](#run-diagnostics)). On Windows it then also runs `doit code_format_check`, `doit code_security` and `doit code_cleanup`, on Git's default line-ending settings (see [Windows doit tasks](#windows-doit-tasks)). |
-| `coverage` | `pytest --cov` on the newest Python on `ubuntu-latest`, in parallel with `test`, plus the opt-in Codecov upload (the only job holding `id-token: write`). It logs which coverage core ran (`COVERAGE_DEBUG=core`) and prints the duration of each test over 0.05s (`--durations-min=0.05`), and uploads its JUnit report as the `junit-coverage` artifact. Skipped on `full_matrix` runs, which test only the middle versions. |
+| `coverage` | `pytest --cov` on the newest Python on `ubuntu-latest`, in parallel with `test`, plus the opt-in Codecov upload (the only job holding `id-token: write`). It logs which coverage core ran (`COVERAGE_DEBUG=core`) and prints the duration of each test over 0.05s (`--durations-min=0.05`), and uploads its JUnit report as the `junit-coverage` artifact. Skipped on `full_matrix` runs; the PR's own CI run already measures coverage on the newest Python. |
 | `lint` | `doit deps_check`, `doit code_format_check`, `doit code_lint`, `doit code_type_check`, `doit code_deadcode`, `doit code_security`, `doit code_spell_check`, `doit deps_audit` and `doit package_wheel_check`, on `ubuntu-latest`. Each runs even when one before it failed, so CI reports every failing check at once. A failure in any of them fails CI. |
 | `docs` | `doit docs_build`, described below |
 | `ci-complete` | Fails if any other job (`test`, `coverage`, `lint`, `docs`) failed; a skipped job passes. It gives the run one result to require ([ADR-9013](../decisions/9013-python-version-support-policy.md)). |
@@ -725,7 +725,7 @@ PR opened → CI runs (6 jobs) → Review/Approval → Add ready-to-merge label 
 **Optional full compatibility check:**
 
 ```
-PR opened → CI runs → Add full-matrix label → Full CI runs (9-15 jobs) → Review → Add ready-to-merge → Merge
+PR opened → CI runs → Add full-matrix label → Full CI runs (3 jobs per supported version) → Review → Add ready-to-merge → Merge
 ```
 
 ## Property-Based Testing
@@ -844,15 +844,39 @@ mutmut does not run all of `tests/`. It copies `src/`, `tests/`, `pyproject.toml
 
 The **mutation score** is the percentage of mutants killed out of total mutants generated. A higher score indicates a more thorough test suite. There is no enforced threshold -- use the score as a guide to identify areas that need better test coverage.
 
+### Accepting Equivalent Mutants
+
+A survivor the `mutation-triage` skill judges equivalent (no input tells it from the original) is recorded in `.config/mutation-accepted.toml`, so the tracking issue stops listing it (#1398). The template ships the file with only a commented-out example; a project adds its entries above or below it. With no entry, or no file, every survivor counts.
+
+```toml
+[[accepted]]
+module = "package_name.exporters"
+function = "xǁJsonLinesExporterǁexport"
+reason = "Python's codec lookup is case-insensitive, so UTF-8 and utf-8 open the same codec."
+diff = '''
+-        with self.path.open("a", encoding="utf-8") as handle:
++        with self.path.open("a", encoding="UTF-8") as handle:
+'''
+```
+
+- `module` and `function` are the mutant's name without the trailing `__mutmut_N`. For a method, `function` is `xǁClassǁmethod`.
+- `diff` holds the `-` and `+` lines of `uv run mutmut show <name>`. Each line is compared with its prefix kept and the surrounding whitespace stripped, in order. The `---`, `+++` and `@@` lines are ignored. The match uses the diff and not the mutant's number, because mutmut renumbers a function's mutants when its code changes. An entry therefore keeps matching its mutant when the function is edited elsewhere, and stops matching it when the mutated line itself changes.
+- `reason` is required and may not be blank. An entry without one, or with a missing, empty or wrongly typed field, or a `diff` with no changed line, makes `tools/mutation_issue.py` exit 1 with a message naming the file and the entry, before it calls `gh`.
+- An entry that matches no survivor is stale. It never keeps the issue open. It is listed in the issue body, in the closing comment and in a `::warning::` line of the `report` job's log. Remove or fix it.
+- The score still counts an accepted survivor as not killed. The issue names how many survivors are accepted, beside the score and in a bullet of its own.
+- A survivor with no diff in the artifact, for instance because `mutmut show` failed for it, is never accepted. The issue says how many survivors could not be checked.
+
+`# pragma: no mutate` is the other way to silence a mutant, and it silences every mutant on that line. Use it only when all of them are equivalent. The allowlist accepts one mutant and keeps its reason and diff in one reviewable file.
+
 ### CI Schedule
 
 Mutation testing runs weekly in CI (Sunday midnight UTC) via the `.github/workflows/mutation.yml` workflow. It is informational: it does not block merges, and surviving mutants do not fail it. A run that cannot test the mutants at all does fail, and its **Mutation results** step prints mutmut's log. Until #873 the workflow ignored mutmut's exit code, and it stayed green through months of runs that checked no mutant.
 
 The **Mutation results** step lists the mutants the tests did not kill, counts the mutants of each status and prints the mutation score. The counts and the score also appear in the run's summary, at the top of its page in the Actions tab, so you need not open the log. Until #878 the run showed only the surviving mutants, and gave no killed count or score.
 
-Results are uploaded as the `mutmut-results.txt` artifact with 90-day retention. It lists every mutant with its status, killed ones included. You can also trigger the workflow manually from the Actions tab using the `workflow_dispatch` event.
+Results are uploaded as the `mutation-results` artifact with 90-day retention. It holds `mutmut-results.txt`, which lists every mutant with its status, killed ones included, and `mutmut-diffs.txt`, the `mutmut show` output of each `survived` and `no tests` mutant, gathered by the **Gather survivor diffs** step. You can also trigger the workflow manually from the Actions tab using the `workflow_dispatch` event.
 
-After a successful run, the `report` job runs `tools/mutation_issue.py` on the downloaded artifact (#1352). It keeps one open issue titled `🧬 Surviving mutants from the weekly mutation run`, labeled `automated` and `needs-triage`, that lists the mutants with status `survived` or `no tests`, with the score, the run URL and the date. Later runs update that issue and comment on it. A run with no such mutant comments on it and closes it, and does nothing when none is open. An empty or missing results file changes nothing. A run whose `mutate` job failed skips `report`. Triage the listed mutants with the `mutation-triage` skill. `issues: write` is granted to `report` only.
+After a successful run, the `report` job runs `tools/mutation_issue.py` on the downloaded artifact (#1352). It keeps one open issue titled `🧬 Surviving mutants from the weekly mutation run`, labeled `automated` and `needs-triage`, that lists the mutants with status `survived` or `no tests`, with the score, the run URL and the date. Later runs update that issue and comment on it. The `report` job runs the script with `uv run --no-project`, so it installs no dependency and runs no project code. A survivor listed in `.config/mutation-accepted.toml` does not count as such a mutant (see [Accepting Equivalent Mutants](#accepting-equivalent-mutants)). A run whose only survivors are accepted ones comments on the issue and closes it, as does a run with no survivor, and both do nothing when no issue is open. An empty or missing results file changes nothing. A run whose `mutate` job failed skips `report`. Triage the listed mutants with the `mutation-triage` skill. `issues: write` is granted to `report` only.
 
 ## Benchmark Tracking
 

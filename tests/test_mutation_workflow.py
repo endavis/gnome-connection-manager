@@ -66,6 +66,11 @@ def _step_index(command: str) -> int:
     return indexes[0]
 
 
+def _upload_paths(step: dict[str, Any]) -> list[str]:
+    """Return the files an upload step names, one per line of its ``path``."""
+    return [line.strip() for line in step["with"]["path"].splitlines() if line.strip()]
+
+
 def _mutmut_run_index() -> int:
     """Return the index of the one step that runs ``mutmut run``."""
     return _step_index("mutmut run")
@@ -199,7 +204,7 @@ def test_the_uploaded_results_list_every_mutant(tmp_path: Path) -> None:
     _summary(_run_results_step(tmp_path, lines))
     (upload,) = [step for step in _steps() if "upload-artifact" in step.get("uses", "")]
 
-    uploaded = tmp_path / upload["with"]["path"]
+    uploaded = tmp_path / next(p for p in _upload_paths(upload) if p.endswith("mutmut-results.txt"))
     assert uploaded.read_text(encoding="utf-8").splitlines() == lines
 
 
@@ -262,5 +267,90 @@ def test_report_reads_the_uploaded_artifact() -> None:
 
     assert download["with"]["name"] == upload["with"]["name"]
     assert f"{download['with']['path']}/mutmut-results.txt" in run["run"]
-    assert upload["with"]["path"].endswith("mutmut-results.txt")
+    assert any(p.endswith("mutmut-results.txt") for p in _upload_paths(upload))
     assert {"GH_TOKEN", "GH_REPO", "RUN_URL", "OWNER"} <= set(run["env"])
+
+
+# `uv run mutmut show NAME`, as mutmut prints it: a `# name: status` line, then the diff.
+# A mutant named in STUB_FAIL makes the stub fail.
+_SHOW_STUB = """\
+#!/bin/bash
+[ "$1 $2 $3" = "run mutmut show" ] || { echo "unexpected: uv $*" >&2; exit 2; }
+[ "$4" = "$STUB_FAIL" ] && exit 1
+echo "# $4: survived"
+echo "--- src/x.py"
+echo "+++ src/x.py"
+echo "-    a"
+echo "+    b"
+"""
+
+
+def _run_gather(
+    tmp_path: Path, lines: list[str] | None, fail: str = "none"
+) -> subprocess.CompletedProcess[str]:
+    """Run the gather step; *lines* None leaves the results file missing."""
+    if lines is not None:
+        (tmp_path / "tmp").mkdir()
+        (tmp_path / "tmp" / "mutmut-results.txt").write_text(
+            "".join(f"{line}\n" for line in lines), encoding="utf-8"
+        )
+    return _run_script(tmp_path, _step_index("mutmut show"), _SHOW_STUB, {"STUB_FAIL": fail})
+
+
+@needs_bash
+def test_the_gather_step_shows_only_the_mutants_not_killed(tmp_path: Path) -> None:
+    result = _run_gather(tmp_path, _results_lines(_MUTANTS))
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    diffs = (tmp_path / "tmp" / "mutmut-diffs.txt").read_text(encoding="utf-8")
+    headers = [line for line in diffs.splitlines() if line.startswith("# ")]
+    assert len(headers) == 6
+    assert not any(h.startswith("# package_name.core.x_greet__mutmut_1:") for h in headers)
+    assert "# package_name.core.x_greet__mutmut_75: survived" in headers
+
+
+@needs_bash
+def test_the_gather_step_writes_an_empty_file_without_results(tmp_path: Path) -> None:
+    (tmp_path / "tmp").mkdir()
+    result = _run_gather(tmp_path, None)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (tmp_path / "tmp" / "mutmut-diffs.txt").read_text(encoding="utf-8") == ""
+
+
+@needs_bash
+def test_the_gather_step_warns_and_goes_on_when_show_fails(tmp_path: Path) -> None:
+    lines = _results_lines({"survived": 3})
+    result = _run_gather(tmp_path, lines, fail="package_name.core.x_greet__mutmut_2")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "::warning::" in result.stdout
+    diffs = (tmp_path / "tmp" / "mutmut-diffs.txt").read_text(encoding="utf-8")
+    assert diffs.count("# package_name.core.") == 2
+
+
+def test_the_gather_step_runs_after_the_results_and_always() -> None:
+    index = _step_index("mutmut show")
+
+    assert index > _step_index("mutmut results")
+    assert "always()" in str(_steps()[index].get("if", ""))
+
+
+def test_both_files_are_uploaded() -> None:
+    (upload,) = [s for s in _steps() if "upload-artifact" in s.get("uses", "")]
+
+    assert _upload_paths(upload) == ["tmp/mutmut-results.txt", "tmp/mutmut-diffs.txt"]
+
+
+def test_report_installs_nothing_and_pins_setup_uv_like_mutate() -> None:
+    mutate_uv = next(s for s in _steps() if "setup-uv" in s.get("uses", ""))
+    steps = _jobs()["report"]["steps"]
+    (uv,) = [s for s in steps if "setup-uv" in s.get("uses", "")]
+    (run,) = [s for s in steps if "mutation_issue.py" in s.get("run", "")]
+
+    assert uv["uses"] == mutate_uv["uses"]
+    assert uv["with"]["enable-cache"] is True
+    assert run["run"].startswith("uv run --no-project python tools/mutation_issue.py")
+    assert "--diffs tmp/mutmut-diffs.txt" in run["run"]
+    assert "--accepted .config/mutation-accepted.toml" in run["run"]
+    assert not any("uv sync" in s.get("run", "") for s in steps)

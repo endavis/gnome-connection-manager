@@ -25,8 +25,8 @@ Adopt a tiered Python version support policy:
 3. **Deprecation**: Versions removed from CI when tests fail, with final compatible release tagged
 
 CI matrix strategy:
-- **Default (6 jobs)**: Bookend versions (oldest + newest) × 3 OSes
-- **Full matrix (+3 jobs per middle version)**: Middle versions only × 3 OSes, triggered by `full-matrix` label
+- **Default**: Bookends (oldest + newest) on Linux, plus Windows on the newest; macOS and older-Python Windows run at release and nightly with `all_os` (#1190)
+- **Full matrix**: Every version, oldest through newest, × 3 OSes, triggered by the `full-matrix` label (#1377)
 
 Version configuration stored in `.github/python-versions.json`:
 ```json
@@ -42,7 +42,7 @@ Middle versions are derived automatically. A `ci-complete` summary job aggregate
 
 Testing every Python version on every PR creates excessive CI load without proportional benefit. The bookend strategy (testing oldest and newest supported versions) catches most compatibility issues:
 - If code works on 3.12 and 3.14, it almost certainly works on 3.13
-- Full matrix testing runs only middle versions (bookends already passed)
+- The `full-matrix` label runs every version on every OS, because the default PR run no longer tests the bookends on macOS (#1190); it is the only pre-merge macOS run
 - Config-driven approach means no workflow or branch protection changes when versions update
 - Passive compatibility allows supporting older versions without maintenance burden
 - Clear deprecation process with tagged releases protects users on older Python versions
@@ -51,6 +51,7 @@ Testing every Python version on every PR creates excessive CI load without propo
 
 - Issue #168: Add Python 3.14 to CI testing matrix
 - Issue #413: Extract python-versions.json readers into a reusable composite action
+- Issue #1377: Make the full-matrix label test the bookends on every OS
 
 ## Related Documentation
 

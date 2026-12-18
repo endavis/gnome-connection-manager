@@ -326,6 +326,21 @@ def test_merge_pr_exists_on_every_wired_surface() -> None:
         assert path.exists(), f"Missing merge-pr file: {path}"
 
 
+def test_create_pr_exists_on_every_wired_surface() -> None:
+    """`create-pr` opens a branch's PR from the template with `Addresses #N` (#1386).
+
+    Same two-surface layout as `merge-pr`.
+    """
+    paths: list[Path] = []
+    if agent_is_present("claude"):
+        paths.append(REPO_ROOT / ".claude" / "skills" / "create-pr" / "SKILL.md")
+    if any(agent_is_present(a) for a in ("codex", "antigravity", "copilot")):
+        paths.append(REPO_ROOT / ".agents" / "skills" / "create-pr" / "SKILL.md")
+
+    for path in paths:
+        assert path.exists(), f"Missing create-pr file: {path}"
+
+
 def test_implement_issues_exists_on_every_wired_surface() -> None:
     """`implement-issues` runs several issues in parallel worktrees (#1097).
 
