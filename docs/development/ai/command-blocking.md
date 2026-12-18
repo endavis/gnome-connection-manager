@@ -746,6 +746,28 @@ The hook reads `os.environ` at hook-startup time (the AI CLI's process environme
 
 **To disable:** run `unset ALLOW_AI_READY_TO_MERGE`, or close the shell, or restart the AI CLI without the variable set.
 
+#### Process Kills
+
+Killing processes by name can end other sessions' work, so the hook blocks it. The check
+(`check_process_kill`) fires only on a command at a command position, so a mention such as
+`grep pkill notes.md` is allowed. Every block reason ends with: kill only PIDs you started,
+recorded when you started them.
+
+| Command | Result |
+|---------|--------|
+| `pkill -f x`, `killall python`, `/usr/bin/pkill x` | BLOCKED |
+| `bash -c 'pkill x'`, `(pkill x)`, `true; pkill x` | BLOCKED (compound and wrapped forms) |
+| `kill $(pgrep -f app)`, ``kill `pidof app` `` | BLOCKED (PIDs found by name lookup) |
+| `pgrep x \| xargs kill`, `pgrep x \| head -1 \| xargs kill -9` | BLOCKED (`xargs kill` fed by `pgrep` or `pidof`) |
+| `kill -1`, `kill -9 -1`, `kill 0`, `kill -- -1` | BLOCKED (every process, or the process group) |
+| `kill 12345`, `kill -9 "$pid"`, `kill -1 1234`, `kill -0 1234`, `kill -l` | ALLOWED |
+| `pgrep -f app`, `cat pids.txt \| xargs kill` | ALLOWED (lookup alone; recorded PIDs) |
+| `grep pkill notes.md`, `echo pkill`, `man killall` | ALLOWED (a mention, not a command) |
+
+**Known residual gaps:** a prefix wrapper such as `sudo`, `timeout`, `nohup`, `exec`, `env` or a
+variable assignment (`sudo pkill x`) is not seen through, the same gap `check_env_dump` has, and
+negative process-group IDs other than `-1` (`kill -9 -4321`) are not blocked.
+
 #### Env-Var Persistence Blocks
 
 The hook fires on **Edit**, **Write**, and **MultiEdit** (Claude/Codex), **write_file**/**replace** (retained for Gemini compatibility), **write_file**/**edit_file**/**write_to_file** (Antigravity), **create**/**edit** (Copilot, `path` key) and Copilot's patch-text **apply_patch** (see [Copilot CLI](#copilot-cli) above) in addition to Bash commands. Tool names are matched case-insensitively. Any other tool name is still checked when its input has the *shape* of a write — a path-shaped key (`file_path`, `path`, `filename`) plus a content-shaped key (`content`, `new_string`, `new_text`, `file_text`, `edits`) — rather than being allowed by default (#1037).

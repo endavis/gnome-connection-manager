@@ -626,7 +626,7 @@ requires-dist = [
     { name = "hypothesis", marker = "extra == 'dev'", specifier = ">=6.165.10" },
     { name = "mkdocs-material", marker = "extra == 'dev'", specifier = ">=9.7.7" },
     { name = "mkdocstrings", extras = ["python"], marker = "extra == 'dev'", specifier = ">=1.0.6" },
-    { name = "mutmut", marker = "extra == 'dev'", specifier = ">=3.7.0" },
+    { name = "mutmut", marker = "extra == 'dev'", specifier = ">=3.10.0" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=2.3.1" },
     { name = "pip", marker = "extra == 'security'", specifier = ">=26.2.1" },
     { name = "pip-audit", marker = "extra == 'security'", specifier = ">=2.10.1" },
@@ -1454,7 +1454,7 @@ wheels = [
 
 [[package]]
 name = "mutmut"
-version = "3.7.0"
+version = "3.10.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
@@ -1464,9 +1464,9 @@ dependencies = [
     { name = "setproctitle" },
     { name = "textual" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/d5/f9/a63500696f3f35c443ef566528e55630bf7e064436416278927f7bc9c408/mutmut-3.7.0.tar.gz", hash = "sha256:dc93260fabb3a6fd3693aa8d1746825885cb6f9e66c7f9cc1a0f34fc6388e14a", size = 63735, upload-time = "2026-07-31T10:52:58.876Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/fe/1b/8d7cae6d549e1bf74ac55f4479efa71a294569d69c134fbaf042162d64f2/mutmut-3.10.0.tar.gz", hash = "sha256:2448fb3ce300a8d54d5e01a088f41bc573b216ab23a9f1b07a7514968e84ef14", size = 106325, upload-time = "2026-12-02T12:27:09.614Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/93/16/93e3e6aa30e5bc4141724463ae9d9bcc283d08b02aa85dbf5a2b665f3108/mutmut-3.7.0-py3-none-any.whl", hash = "sha256:1d2f9a1bfa4a474b2213df6b17223150b492bf4a85af0eda4fb322297337fb32", size = 59070, upload-time = "2026-07-31T10:53:00.005Z" },
+    { url = "https://files.pythonhosted.org/packages/72/86/16480cb678138216f5aefeb3c7085f80a51c1452c331030275ed99ab7cd5/mutmut-3.10.0-py3-none-any.whl", hash = "sha256:b97a9de08e33c1548ab74abdb23c04536ed6ea11a73cea5951e05dcca24758bb", size = 99204, upload-time = "2026-12-02T12:27:08.451Z" },
 ]
 
 [[package]]

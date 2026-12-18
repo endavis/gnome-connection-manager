@@ -19,7 +19,7 @@ that drives an issue to an open PR, self-action and multi-agent review commands 
 `.claude/commands/`; the shared workflow skills (`implement-issue`, `ghi-status`,
 `checkpoint`/`restore`, `template-sync`, `template-migrate`, `add-dependency`, `mutation-triage`,
 `property-tests`, `deprecate-api`, `python-version-bump`, `security-triage`, `dead-code-triage`,
-`perf-change`, `ci-triage`, `merge-pr`, `report-template-bug`) written once under `.agents/skills/` and generated for Claude under `.claude/skills/`
+`perf-change`, `ci-triage`, `merge-pr`, `report-template-bug`, `create-issue`) written once under `.agents/skills/` and generated for Claude under `.claude/skills/`
 by `doit agent_skills_sync` — and the single-agent and multi-agent workflows built on top of them. It is
 written for contributors who want to understand or extend the workflow, and for AI agents that need
 to know which command to run at each stage of the issue lifecycle.
@@ -90,7 +90,7 @@ uses the same format `implement-issue` posts on its own.
 
 ## Shared workflow skills: one source, generated for Claude
 
-Twenty-one workflow skills — `implement-issue`, `implement-issues`, `ghi-status`, `checkpoint`, `restore`, `template-sync`, `template-migrate`, `add-dependency`, `mutation-triage`, `property-tests`, `deprecate-api`, `python-version-bump`, `security-triage`, `dead-code-triage`, `perf-change`, `ci-triage`, `merge-pr`, `multi-plan`, `multi-review`, `multi-adversarial-review`, `report-template-bug` — are written once, in `.agents/skills/<name>/SKILL.md`, with no Claude-only frontmatter so Claude can auto-invoke them from their `description:` the same way Codex, Antigravity and Copilot do. **Edit only the `.agents/skills/` copy.** `doit agent_skills_sync` then copies each one, byte for byte, to `.claude/skills/<name>/SKILL.md` — the path Claude Code reads (verified against Claude Code 2.1.304, which does not read `.agents/skills/`). The task runs only when this project wires Claude Code; `doit agent_skills_sync --check` reports drift and exits non-zero instead of writing anything, and `tests/template/test_skills_sync.py` enforces that the generated copies never drift from source in this repo.
+Twenty-three workflow skills — `implement-issue`, `implement-issues`, `ghi-status`, `checkpoint`, `restore`, `template-sync`, `template-migrate`, `add-dependency`, `mutation-triage`, `property-tests`, `deprecate-api`, `python-version-bump`, `security-triage`, `dead-code-triage`, `perf-change`, `ci-triage`, `merge-pr`, `create-pr`, `multi-plan`, `multi-review`, `multi-adversarial-review`, `report-template-bug`, `create-issue` — are written once, in `.agents/skills/<name>/SKILL.md`, with no Claude-only frontmatter so Claude can auto-invoke them from their `description:` the same way Codex, Antigravity and Copilot do. **Edit only the `.agents/skills/` copy.** `doit agent_skills_sync` then copies each one, byte for byte, to `.claude/skills/<name>/SKILL.md` — the path Claude Code reads (verified against Claude Code 2.1.304, which does not read `.agents/skills/`). The task runs only when this project wires Claude Code; `doit agent_skills_sync --check` reports drift and exits non-zero instead of writing anything, and `tests/template/test_skills_sync.py` enforces that the generated copies never drift from source in this repo.
 
 The slash names are unchanged for Claude users: `/add-dependency` and the rest still work, now as skills rather than single-file commands. `multi-plan`, `multi-review` and `multi-adversarial-review` joined this list in #975, once each could say "the entry in the table that matches the CLI running this skill is you" instead of hardcoding one agent as self — see [Multi-agent orchestration](cross-agent-delegation.md#multi-agent-orchestration-multi-) for what changed. `ghi-finalize` and the per-agent `plan`/`implement` matrix are gone entirely, replaced by `implement-issue` (#976).
 
@@ -248,6 +248,12 @@ Walks an agent through a vulture finding before it deletes code, hides it, or le
 
 For a project made from the template that finds a bug in template-shipped tooling (`tools/doit/`, `tools/hooks/`, AI agent config, skills). It diffs the local file against the template at the recorded commit (a difference is a local customization, so it stops), reproduces the bug keeping the command and output, suggests `template-sync` when the recorded commit is behind upstream `main`, searches upstream for a duplicate, and **files nothing public for a security finding**. Otherwise it files with `doit issue_create --upstream --type=fix --title="fix: <subject>" --body-file=...`, never `gh issue create`, and does not silently patch the template file locally. `tests/test_report_template_bug_skill.py` enforces the contract.
 
+### `/create-issue [what to file]`
+
+**Args:** optional, a description of the issue. **Sources:** `.agents/skills/create-issue/SKILL.md` (Codex, Antigravity, Copilot), `.claude/skills/create-issue/SKILL.md` (Claude, generated by `doit agent_skills_sync`).
+
+Triggers when the user asks for an issue and when an agent decides to file one itself mid-task. It searches for a duplicate with `gh issue list --search ... --state all`, picks the type, **files nothing public for a security finding** (it follows the private advisory path in `.github/SECURITY.md`), prints the template skeleton with `doit issue_create --type=<type> --print-template`, writes a `<type>: <subject>` title and files with `doit issue_create --type=<type> --title=... --body-file=...`, never `gh issue create`. `tests/test_create_issue_skill.py` enforces the contract.
+
 ### `/ci-triage [PR or run]`
 
 **Args:** the failing PR or run, or the two runs to compare. **Sources:** `.agents/skills/ci-triage/SKILL.md` (Codex, Antigravity, Copilot), `.claude/skills/ci-triage/SKILL.md` (Claude, generated by `doit agent_skills_sync`).
@@ -270,6 +276,12 @@ Merges a finished PR and closes the issues it fully addresses. It checks that th
 
 **Consent scope:** invoking `merge-pr` is consent to merge that PR and to close the issues it fully addresses. It never adds `ready-to-merge` (the human merge gate), never uses `--admin`, `--force` or `--no-verify` to override a block, and stops when a precondition or check fails. **Workflow position:** after the PR is reviewed and the user has added the `ready-to-merge` label. `tests/test_merge_pr_skill.py` enforces the contract.
 
+### `/create-pr`
+
+**Args:** none; "open a PR" and "create the PR" invoke it, and `implement-issue` and `implement-issues` follow it at their PR step. **Sources:** `.agents/skills/create-pr/SKILL.md` (Codex, Antigravity, Copilot), `.claude/skills/create-pr/SKILL.md` (Claude, generated by `doit agent_skills_sync`).
+
+Opens the PR for the current branch. It refuses `main`, finds the issue number, rebases on `origin/main` only when the branch is behind, pushes, reads the template from `doit pr_create --print-template`, writes the body file by hand with `Addresses #N` and the checklist, opens the PR with `doit pr_create --title --body-file` and deletes the temp file. It never adds `ready-to-merge`, merges or closes the issue. `tests/test_create_pr_skill.py` enforces the contract.
+
 ## Codex
 
 Codex does not use repo-defined slash commands in this project. Instead, the Codex workflow is provided through **repo-scoped skills** under `.agents/skills/`, which Codex can invoke through its built-in `/skills` browser or explicit mentions such as `$implement-issue`, `$codex-review`, and `$ghi-status`.
@@ -282,6 +294,7 @@ Codex does not use repo-defined slash commands in this project. Instead, the Cod
 - `$ghi-status` inspects the current branch, issue, plan comment, uncommitted changes and PR state, and suggests the next step — read-only, no side effects
 - `$template-sync` upgrades the project to the latest template, posting a plan on the tracking issue for the admin to approve before applying anything
 - `$report-template-bug` files a bug in template-shipped tooling on the template repository with `doit issue_create --upstream`, refusing security findings
+- `$create-issue` files an issue after a duplicate search, a security screen and the template skeleton, with `doit issue_create --body-file`
 - `$template-migrate` is the standalone precursor: copied into a project that does not use the template yet, it plans the migration and writes it to `TEMPLATE_MIGRATION_PLAN.md`
 - `$add-dependency` prepares a new dependency for the user to approve and install, since the agent cannot run `uv add`, then settles its typing and runs the license and audit checks
 - `$mutation-triage` classifies each `doit code_mutate` survivor or `doit code_coverage` gap in scope, writes behavior tests for the genuine ones, and re-runs them by name or pattern to prove each is killed
@@ -311,6 +324,7 @@ Antigravity (`agy`) does not use repo-defined slash commands in this project. In
 - The shared `ghi-status` skill inspects the current branch, issue, plan comment, uncommitted changes and PR state, and suggests the next step — read-only, no side effects
 - The shared `template-sync` skill (from `.agents/skills/`) upgrades the project to the latest template behind an admin review gate
 - The shared `report-template-bug` skill files a bug in template-shipped tooling upstream with `doit issue_create --upstream`, refusing security findings
+- The shared `create-issue` skill files an issue after a duplicate search, a security screen and the template skeleton, with `doit issue_create --body-file`
 - The shared `template-migrate` skill plans an existing project's move onto the template, changing nothing until the owner approves
 - The shared `add-dependency` skill prepares a new dependency for the user to approve and install, then settles its typing and runs the license and audit checks
 - The shared `mutation-triage` skill classifies each `doit code_mutate` survivor or `doit code_coverage` gap in scope, writes behavior tests for the genuine ones, and re-runs them by name or pattern to prove each is killed

@@ -1797,6 +1797,94 @@ def test_secret_exposure(
     assert _outcome_exit_code(hook, monkeypatch, payload) == expected, description
 
 
+# --- Process kills (#1382) -------------------------------------------------
+#
+# Killing by name (`pkill`, `killall`), killing PIDs found by a name lookup, and
+# `kill` aimed at every process (`-1`) or the process group (`0`) can end other
+# sessions. Only a command at a command position counts, so a mention in
+# arguments or heredoc data stays allowed.
+
+PROCESS_KILL_CASES: list[tuple[str, str, str]] = [
+    ("pkill -f x", "BLOCK", "pkill"),
+    ("killall python", "BLOCK", "killall"),
+    ("/usr/bin/pkill x", "BLOCK", "path-qualified pkill"),
+    ("echo hi && pkill -f x 2>/dev/null", "BLOCK", "after &&"),
+    ("true; killall x", "BLOCK", "after ;"),
+    ("true\npkill x", "BLOCK", "after a newline"),
+    ("true;pkill x", "BLOCK", "glued separator"),
+    ("bash -c 'pkill x'", "BLOCK", "bash -c"),
+    ('sh -c "killall x"', "BLOCK", "sh -c"),
+    ("bash <<EOF\npkill x\nEOF", "BLOCK", "heredoc fed to a shell"),
+    ("(pkill x)", "BLOCK", "subshell"),
+    ("if true; then pkill x; fi", "BLOCK", "after then"),
+    ("time pkill x", "BLOCK", "after time"),
+    ("kill $(pgrep -f app)", "BLOCK", "kill of a pgrep substitution"),
+    ("kill -9 $(pgrep -f 'uv run app')", "BLOCK", "kill -9 of a quoted pgrep"),
+    ('kill "$(pidof app)"', "BLOCK", "quoted pidof substitution"),
+    ("kill `pgrep app`", "BLOCK", "backtick pgrep"),
+    ("kill $(/usr/bin/pgrep x)", "BLOCK", "path-qualified pgrep"),
+    ("kill $( pgrep x )", "BLOCK", "space inside the substitution"),
+    ("kill -9 $(pgrep x | head -1)", "BLOCK", "pgrep piped inside the substitution"),
+    ("pgrep -f x | xargs kill", "BLOCK", "pgrep into xargs kill"),
+    ("pidof x | xargs kill", "BLOCK", "pidof into xargs kill"),
+    ("pgrep x | xargs -r kill", "BLOCK", "xargs -r kill"),
+    ("pgrep x | xargs kill -9", "BLOCK", "xargs kill -9"),
+    ("pgrep x | xargs -I{} kill {}", "BLOCK", "xargs -I{} kill"),
+    ("pgrep x | xargs -n 1 kill", "BLOCK", "xargs -n 1 kill"),
+    ("pgrep x | head -1 | xargs kill", "BLOCK", "multi-stage pipeline"),
+    ("kill -1", "BLOCK", "bare kill -1"),
+    ("kill -9 -1", "BLOCK", "kill -9 -1"),
+    ("kill -s KILL -1", "BLOCK", "kill -s KILL -1"),
+    ("kill -KILL -1", "BLOCK", "kill -KILL -1"),
+    ("kill -- -1", "BLOCK", "kill -- -1"),
+    ("kill 0", "BLOCK", "kill 0"),
+    ("kill -9 0", "BLOCK", "kill -9 0"),
+    ("kill -TERM 0", "BLOCK", "kill -TERM 0"),
+    ("kill 12345", "ALLOW", "kill one PID"),
+    ("kill -9 12345", "ALLOW", "kill -9 one PID"),
+    ('kill -INT "$pid"', "ALLOW", "kill a variable"),
+    ('kill "$(cat run.pid)"', "ALLOW", "kill a recorded PID file"),
+    ("kill $PID", "ALLOW", "kill an unquoted variable"),
+    ("kill -1 1234", "ALLOW", "SIGHUP to one PID"),
+    ("kill -0 1234", "ALLOW", "existence check"),
+    ("kill -l", "ALLOW", "list signals"),
+    ("pgrep -f app", "ALLOW", "pgrep alone"),
+    ("pidof app", "ALLOW", "pidof alone"),
+    ("cat pids.txt | xargs kill", "ALLOW", "recorded PIDs into xargs kill"),
+    ("grep pkill notes.md", "ALLOW", "pkill as a grep pattern"),
+    ("git log --grep killall", "ALLOW", "killall as a git log pattern"),
+    ("echo pkill", "ALLOW", "echo of pkill"),
+    ("echo then pkill", "ALLOW", "pkill after a keyword that is an argument"),
+    ('git commit -m "never use pkill"', "ALLOW", "pkill in a commit message"),
+    ("cat > notes.md <<'EOF'\npkill x\nEOF", "ALLOW", "pkill in heredoc data"),
+    ("man killall", "ALLOW", "man page"),
+]
+
+
+@pytest.mark.parametrize(
+    ("command", "expected", "description"),
+    PROCESS_KILL_CASES,
+    ids=_ids(PROCESS_KILL_CASES, 2),
+)
+def test_process_kill(
+    hook: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    command: str,
+    expected: str,
+    description: str,
+) -> None:
+    """Killing by name or every process is blocked; killing one recorded PID is not."""
+    payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}})
+    assert _outcome_exit_code(hook, monkeypatch, payload) == expected, description
+
+
+def test_process_kill_reason_carries_advice(hook: types.ModuleType) -> None:
+    """The block reason tells the agent what to do instead."""
+    dangerous, reason = hook.check_command("pkill -f x")
+    assert dangerous
+    assert "kill only PIDs you started" in reason
+
+
 # --- Heredoc bodies: data or code (#762) -----------------------------------
 #
 # `check_command` recurses into `bash -c <payload>`, but a heredoc on stdin is

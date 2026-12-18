@@ -190,7 +190,7 @@ each workflow, its trigger, and required permissions.
   `.github/python-versions.json`; only the bookend versions are tested on
   every push. Adding the `full-matrix` label to a PR triggers the dedicated
   `CI (full matrix)` workflow, which calls `ci.yml` with
-  `full_matrix: true` to cover the middle versions.
+  `full_matrix: true` and `all_os: true` to test every supported version on every OS.
 - **Merge Gate** requires the `ready-to-merge` label on a PR before the
   `require-label` status check passes. This is a manual gate added by a reviewer.
 - **Release** publishes to TestPyPI first, then PyPI, then creates a GitHub

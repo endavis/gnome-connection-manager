@@ -19,6 +19,40 @@ Read it after `bootstrap.py --sync` and before adopting drift. It is also linked
 
 ## Breaking
 
+### Every doit task was renamed to `<target>_<action>`, with no aliases
+
+**What changed.** Every doit task except `default` is now named for the target it acts on, then
+the action: `issue` became `issue_create`, `pr` became `pr_create`, `check` became `code_check`,
+`test` became `code_test`, `skills_sync` became `agent_skills_sync`, and so on. The old names are
+removed, not aliased (#1370, #1372, ADR-9033).
+
+**Who breaks.** Everything outside the synced files that still calls an old name:
+
+- shell aliases, scripts and muscle memory;
+- CI and hooks that are not part of the template's synced workflows;
+- your own docs, skills and agent instructions, including lines you customized that a 3-way merge
+  cannot rename, and a local copy of the `template-sync` skill older than the rename, which is
+  the first thing a syncing agent reads.
+
+**What it looks like.** doit refuses the old name:
+
+```
+ERROR: Invalid parameter: "check". Must be a command, task, or a target.
+```
+
+and `doit code_check` fails on any doc that still names an old task, through the new
+`tests/test_doc_doit_commands.py`:
+
+```
+FAILED tests/test_doc_doit_commands.py::test_doc_names_only_real_doit_tasks[docs/development/ci-cd-testing.md]
+```
+
+The assertion message lists the old names it found in that file.
+
+**The fix.** Replace each old name with its new one from the
+[ADR-9033 migration table](../decisions/9033-doit-task-names-lead-with-the-target-they-act-on.md#migration-table),
+then run `doit code_check` until the doc test passes. `doit list` shows the new names.
+
 ### `/claude:plan`, `/claude:implement`, `/ghi-finalize` and the per-agent plan/implement matrix are gone
 
 **What changed.** The three-step chain — `/<ai>:plan`, `/<ai>:implement`, `/ghi-finalize` — and the

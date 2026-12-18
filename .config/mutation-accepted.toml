@@ -1,0 +1,17 @@
+# Surviving mutants triaged as equivalent: no input tells them from the original.
+#
+# tools/mutation_issue.py leaves a survivor that matches an entry out of the
+# weekly "Surviving mutants" tracking issue. An entry matches by module, by
+# function, and by the `-`/`+` lines of `uv run mutmut show <name>`, not by the
+# mutant's number, which changes when the function's code changes. Every entry
+# needs a reason. See "Accepting Equivalent Mutants" in
+# docs/development/ci-cd-testing.md.
+#
+# [[accepted]]
+# module = "package_name.exporters"
+# function = "xǁJsonLinesExporterǁexport"
+# reason = "Python's codec lookup is case-insensitive, so UTF-8 and utf-8 open the same codec."
+# diff = '''
+# -        with self.path.open("a", encoding="utf-8") as handle:
+# +        with self.path.open("a", encoding="UTF-8") as handle:
+# '''

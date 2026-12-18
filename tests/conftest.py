@@ -9,6 +9,7 @@ import types
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import click.globals
 import pytest
 
 from tests import xdisplay
@@ -351,6 +352,33 @@ def app_module(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     # until the functions were read against production.
 
     return module
+
+
+@pytest.fixture(autouse=True)
+def _isolated_click_context() -> Iterator[None]:
+    """Give each test an empty click context stack, and restore the previous one.
+
+    mutmut 3.10 runs its stats pass inside its own ``run`` click command, so
+    ``click.get_current_context(silent=True)`` returns mutmut's context instead of
+    ``None``. A test that writes ``ctx.meta`` or pushes a context then leaks into
+    later tests, and only under mutmut (pyproject-template#1387).
+
+    click has no public API to clear the stack; ``click.globals._local.stack`` is
+    the private list it lives in. ``_local`` is read directly, so a click release
+    that renames it raises ``AttributeError`` here rather than silently isolating
+    nothing; ``tests/test_conftest_click_isolation.py`` also asserts it exists.
+    """
+    local = click.globals._local
+    had_stack = hasattr(local, "stack")
+    original = getattr(local, "stack", None)
+    local.stack = []
+    try:
+        yield
+    finally:
+        if had_stack:
+            local.stack = original
+        else:
+            del local.stack
 
 
 @pytest.fixture(autouse=True)

@@ -54,6 +54,11 @@ Decide, for each survivor, which of these it is:
 - **Equivalent.** No input distinguishes the mutant from the original. **An equivalent verdict must
   say why no input tells the two apart — never record it without one.** "It's probably fine" is not a
   reason.
+  Record the verdict as an `[[accepted]]` entry in `.config/mutation-accepted.toml`: the `module`, the
+  `function` (the mutant's name without `__mutmut_N`), the `-`/`+` lines of its `uv run mutmut show`
+  diff, and the `reason`. The weekly tracking issue then stops counting that survivor as open. Use
+  `# pragma: no mutate` only when every mutant on the line is equivalent, as it suppresses the whole line.
+  Format and matching rules: "## Mutation Testing" in `docs/development/ci-cd-testing.md` (see "### Accepting Equivalent Mutants").
 - **Missing assertion.** A test already executes the mutated line, but nothing checks the value it
   produces.
 - **Untested branch.** No test executes the mutated line at all.

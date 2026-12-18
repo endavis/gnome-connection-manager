@@ -106,8 +106,8 @@ is `git -C <WORKTREE> …` or `cd "<WORKTREE>" && …` through `uv run`; the mai
    item 6's CI loop handles a failure, and implement-issue Step 5 already ran a full check before
    the push.
 4. `git push --force-with-lease origin <branch>`, always naming the branch.
-5. `uv run doit pr_create` from `<WORKTREE>`, with a body that follows the PR template and includes
-   `Addresses #<n>`.
+5. Open the PR from `<WORKTREE>` by following [`create-pr`](../create-pr/SKILL.md), which runs
+   `uv run doit pr_create` with a body that includes `Addresses #<n>`.
 6. Run implement-issue Step 7's CI loop, at most 3 rounds. A failure that needs a real code change
    goes back to an `implement-worker` subagent for that worktree; you only resolve keep-both-sides
    conflicts and run commands.

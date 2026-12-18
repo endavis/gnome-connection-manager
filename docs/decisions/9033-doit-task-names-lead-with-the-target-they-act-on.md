@@ -37,7 +37,7 @@ Leading with the target groups related tasks in `doit list` and in shell complet
 
 - **Breaking change.** Every caller of an old name must change: scripts, CI, hooks, docs and muscle memory. The commit carries a `BREAKING CHANGE:` footer, and `doit release_create` writes it into the changelog.
 - The dangerous-command hook matches `("doit", "release_create")` exactly, so the release block follows the new name.
-- A new task must pick an existing target or add one to `NAMING_TARGETS` in `tools/doit/naming.py`; the guard test enforces this.
+- A new template task must pick an existing target or add one to `NAMING_TARGETS` in `tools/doit/naming.py`; a downstream project declares its own in `[tool.pyproject-template.doit-naming].extra-targets` in its `pyproject.toml` instead of editing `naming.py`. The guard test enforces this.
 - An open daily-check issue titled with the old task name is not deduplicated once.
 
 ## Migration table
@@ -89,6 +89,7 @@ Leading with the target groups related tasks in `doit list` and in shell complet
 ## Related Issues
 
 - Issue #1370: rename doit tasks so the first word names what they act on
+- Issue #1375: downstream projects add naming targets in pyproject.toml
 - [ADR-9004](9004-auto-discover-doit-tasks.md): task discovery, unchanged
 
 ## Related Documentation

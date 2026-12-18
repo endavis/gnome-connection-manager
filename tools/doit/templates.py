@@ -9,9 +9,12 @@ from __future__ import annotations
 import re
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import yaml
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 
 class AdrTemplate(NamedTuple):
@@ -47,6 +50,8 @@ class IssueTemplate(NamedTuple):
     labels: str
     editor_template: str
     required_sections: list[str]
+    # The sections without editor instructions, for `--print-template`; empty if none.
+    skeleton: str = ""
 
 
 # Map issue types to template filenames
@@ -107,6 +112,65 @@ def _parse_yaml_template(template_path: Path) -> dict[str, Any]:
         return result
 
 
+def _template_fields(
+    yaml_data: dict,
+) -> Iterator[tuple[str, bool, str, str, list[str], str]]:
+    """Yield the fillable fields of a YAML issue template.
+
+    Args:
+        yaml_data: Parsed YAML template data
+
+    Yields:
+        Tuples of (section_name, is_required, description, item_type, options, placeholder)
+        for each textarea and dropdown item; markdown intro items are skipped
+    """
+    for item in yaml_data.get("body", []):
+        item_type = item.get("type")
+        if item_type not in ("textarea", "dropdown"):
+            continue
+        attrs = item.get("attributes", {})
+        validations = item.get("validations", {})
+        field_id = item.get("id", "")
+        section_name = FIELD_ID_TO_SECTION.get(field_id) or attrs.get("label", "")
+        yield (
+            section_name,
+            bool(validations.get("required", False)),
+            attrs.get("description", ""),
+            item_type,
+            list(attrs.get("options", [])),
+            attrs.get("placeholder", ""),
+        )
+
+
+def _field_lines(
+    section_name: str,
+    is_required: bool,
+    description: str,
+    item_type: str,
+    options: list[str],
+    placeholder: str,
+) -> list[str]:
+    """Build the markdown lines of one template section, ending with a blank line."""
+    req_text = "Required" if is_required else "Optional"
+    lines = [f"## {section_name}"]
+    if description:
+        lines.append(f"<!-- {req_text}: {description} -->")
+    else:
+        lines.append(f"<!-- {req_text} -->")
+
+    if item_type == "dropdown":
+        # For dropdowns, list options as choices
+        lines.append(" / ".join(options))
+    elif placeholder:
+        # Clean up placeholder - remove leading pipe formatting
+        lines.append(placeholder.strip())
+    else:
+        lines.append("")
+
+    lines.append("")
+    return lines
+
+
 def _yaml_to_editor_markdown(yaml_data: dict) -> tuple[str, list[str]]:
     """Convert YAML template structure to editor-friendly markdown.
 
@@ -124,54 +188,28 @@ def _yaml_to_editor_markdown(yaml_data: dict) -> tuple[str, list[str]]:
     ]
     required_sections: list[str] = []
 
-    body = yaml_data.get("body", [])
-    for item in body:
-        item_type = item.get("type")
-        attrs = item.get("attributes", {})
-        validations = item.get("validations", {})
-
-        if item_type == "markdown":
-            # Skip markdown intro sections
-            continue
-
-        if item_type in ("textarea", "dropdown"):
-            field_id = item.get("id", "")
-            label = attrs.get("label", "")
-            description = attrs.get("description", "")
-            placeholder = attrs.get("placeholder", "")
-            is_required = validations.get("required", False)
-
-            # Map field ID to section name
-            section_name = FIELD_ID_TO_SECTION.get(field_id) or label
-
-            if is_required and section_name:
-                required_sections.append(section_name)
-
-            # Build section
-            lines.append(f"## {section_name}")
-
-            # Add requirement indicator in comment
-            req_text = "Required" if is_required else "Optional"
-            if description:
-                lines.append(f"<!-- {req_text}: {description} -->")
-            else:
-                lines.append(f"<!-- {req_text} -->")
-
-            # Add placeholder content
-            if item_type == "dropdown":
-                # For dropdowns, list options as choices
-                options = attrs.get("options", [])
-                lines.append(" / ".join(options))
-            elif placeholder:
-                # Clean up placeholder - remove leading pipe formatting
-                placeholder_clean = placeholder.strip()
-                lines.append(placeholder_clean)
-            else:
-                lines.append("")
-
-            lines.append("")
+    for field in _template_fields(yaml_data):
+        section_name, is_required = field[0], field[1]
+        if is_required and section_name:
+            required_sections.append(section_name)
+        lines.extend(_field_lines(*field))
 
     return "\n".join(lines), required_sections
+
+
+def _yaml_to_skeleton(yaml_data: dict) -> str:
+    """Convert YAML template structure to a body skeleton without editor instructions.
+
+    Args:
+        yaml_data: Parsed YAML template data
+
+    Returns:
+        The template's sections as markdown, ready to fill in and pass as ``--body-file``
+    """
+    lines: list[str] = []
+    for field in _template_fields(yaml_data):
+        lines.extend(_field_lines(*field))
+    return "\n".join(lines)
 
 
 def parse_issue_template(yaml_text: str, issue_type: str) -> IssueTemplate:
@@ -203,6 +241,7 @@ def parse_issue_template(yaml_text: str, issue_type: str) -> IssueTemplate:
         labels=labels,
         editor_template=editor_template,
         required_sections=required_sections,
+        skeleton=_yaml_to_skeleton(yaml_data),
     )
 
 
@@ -234,11 +273,11 @@ def get_issue_template(issue_type: str) -> IssueTemplate:
 
 
 @lru_cache(maxsize=1)
-def get_pr_template() -> str:
-    """Get the PR template content.
+def get_pr_template_body() -> str:
+    """Get the raw PR template content, without editor instructions.
 
     Returns:
-        PR template as markdown string with editor comments added
+        PR template as markdown string
 
     Raises:
         FileNotFoundError: If PR template doesn't exist
@@ -249,7 +288,20 @@ def get_pr_template() -> str:
     if not template_file.exists():
         raise FileNotFoundError(f"PR template not found: {template_file}")
 
-    content = template_file.read_text(encoding="utf-8")
+    return template_file.read_text(encoding="utf-8")
+
+
+@lru_cache(maxsize=1)
+def get_pr_template() -> str:
+    """Get the PR template content.
+
+    Returns:
+        PR template as markdown string with editor comments added
+
+    Raises:
+        FileNotFoundError: If PR template doesn't exist
+    """
+    content = get_pr_template_body()
 
     # Add editor instructions at the top
     header = """\
@@ -291,6 +343,7 @@ def get_required_sections(issue_type: str) -> list[str]:
 def clear_template_cache() -> None:
     """Clear the template cache. Useful for testing."""
     get_issue_template.cache_clear()
+    get_pr_template_body.cache_clear()
     get_pr_template.cache_clear()
     get_adr_template.cache_clear()
 

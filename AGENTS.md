@@ -240,8 +240,8 @@ flakiness unless asked.
   scenarios are left out, and `relay.py`'s mutants are reached by `tests/test_relay.py`,
   which runs it in pytest's own process. A mutant no input tells apart from the original
   is marked `# pragma: no mutate`, the reason beside it, where every mutant on its line
-  is one: mutmut 3.7.0 marks whole lines, so one sharing a line with a mutant a test
-  kills is left alive, and #337 records which. mutmut makes all its runs in one process and forks it for each
+  is one: it marks whole lines. One sharing a line with one a test kills goes in
+  `.config/mutation-accepted.toml` (older: #337). mutmut makes all its runs in one process and forks it for each
   mutant, and GTK stays connected to the first run's Xvfb, which ends with that run: its
   clean run exited 1 and printed nothing. So `tests/conftest.py` keeps the real `gi` out
   of mutmut's process, and a selected test that wants it asks with

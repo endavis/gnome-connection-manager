@@ -172,10 +172,11 @@ asks interactive questions this run cannot answer. Then:
 
 ```bash
 git push -u origin <type>/<n>-<short-description>
-uv run doit pr_create --title="<type>: <subject>" --body-file=<pr-body-file>
 ```
 
-The PR body follows `.github/pull_request_template.md` and includes `Addresses #<n>`.
+Then open the PR by following [`create-pr`](../create-pr/SKILL.md): it writes the body from the PR
+template, includes `Addresses #<n>`, and runs `uv run doit pr_create --title="<type>: <subject>"
+--body-file=<pr-body-file>`.
 
 When the caller's prompt, such as an `implement-issues` per-issue agent's, says to stop after the
 push, skip `doit pr_create` and Step 7 and report the pushed branch.

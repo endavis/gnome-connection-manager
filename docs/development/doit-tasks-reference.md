@@ -54,6 +54,17 @@ The rule and its list of targets live in `tools/doit/naming.py`. `tests/template
 | `template` | Template cleanup |
 | `worktree` | Git worktrees |
 
+### Project naming targets
+
+A downstream project adds its own targets, such as `web` for `web_build`, in its own `pyproject.toml` instead of editing `tools/doit/naming.py` (#1375):
+
+```toml
+[tool.pyproject-template.doit-naming]
+extra-targets = ["web"]
+```
+
+Each target is lowercase words joined by `_`. Extra targets add to the template targets and cannot remove any. A target the template already has is accepted. A missing file, table or key changes nothing. A malformed setting makes `tests/template/test_doit_naming.py` fail with a message naming the file and the key.
+
 ## Task Categories
 
 | Target | Tasks | Description |
@@ -686,6 +697,9 @@ doit issue_create --type=feat
 # Non-interactive mode (for scripts/AI)
 doit issue_create --type=feat --title="feat: add feature" --body="## Problem\n..."
 doit issue_create --type=fix --title="fix: fix bug" --body-file=issue.md
+
+# Print the body skeleton for a type, to fill in and pass as --body-file
+doit issue_create --type=feat --print-template
 ```
 
 **Issue types:**
@@ -717,6 +731,10 @@ message naming the replacement (`feat`, `fix`).
   See [Reporting a template bug upstream](../template/updates.md#reporting-a-template-bug-upstream).
 - `--include-origin`: With `--upstream`, add this repository's `owner/repo` to the footer. Off by
   default because a project may be private.
+- `--print-template`: Print the type's body skeleton (its sections, without editor instructions) to
+  stdout and exit; nothing is filed. With `--upstream` it prints the template repository's
+  skeleton. A section left as comments only counts as empty, so an unfilled required section
+  fails validation.
 
 ### `pr_create`
 
@@ -735,6 +753,9 @@ doit pr_create --draft
 
 # Open against the unmerged branch this work builds on
 doit pr_create --base=feat/42-add-parser
+
+# Print the raw PR template, to fill in and pass as --body-file
+doit pr_create --print-template
 ```
 
 **Features:**
@@ -747,6 +768,7 @@ doit pr_create --base=feat/42-add-parser
 - `--body`: PR body content (non-interactive)
 - `--body-file`: File containing PR body (non-interactive)
 - `--draft`: Create as draft PR
+- `--print-template`: Print the raw PR template to stdout and exit, before any git or GitHub call.
 - `--base`: Open the PR against this branch instead of `main`, for work that builds on an unmerged
   branch. The up-to-date check then compares with `origin/<branch>`. After that branch merges,
   the PR must be rebased onto `main` and retargeted before `doit pr_merge` accepts it. The steps

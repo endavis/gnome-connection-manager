@@ -640,7 +640,7 @@ Every code change must be linked to a GitHub Issue. This ensures:
 
 #### 1. **Issue:** Ensure GitHub Issue Exists
 
-**Create issue using doit (recommended):**
+**Create the issue with doit:**
 ```bash
 # Interactive: Opens $EDITOR with template
 doit issue_create --type=feat       # For new features
@@ -652,15 +652,17 @@ doit issue_create --type=chore      # For maintenance tasks
 # Non-interactive: For AI agents or scripts
 doit issue_create --type=feat --title="feat: add export" --body-file=issue.md
 doit issue_create --type=docs --title="docs: add guide" --body="## Description\n..."
+
+# Print the body skeleton for a type (stdout only, files nothing), fill it in, pass as --body-file
+doit issue_create --type=feat --print-template
 ```
 
 The title must be `<type>: <subject>` or `<type>(<scope>): <subject>`, with the same `<type>` as
 `--type`. The old `--type=feature` and `--type=bug` are rejected; use `feat` and `fix`.
 
-**Or use gh CLI directly:**
-```bash
-gh issue create --title "<description>" --label "enhancement" --body "..."
-```
+File issues with `doit issue_create` only, never raw `gh`: it is what checks the title prefix and
+the template's required sections, applies the labels below, and refuses security content. AI agents
+follow the `create-issue` skill, which wraps these steps.
 
 **Issue types auto-apply labels:**
 - `feat` → `enhancement, needs-triage`
@@ -735,6 +737,9 @@ doit pr_create --title="feat: add export" --body="## Description\n..."
 
 # Create as draft
 doit pr_create --draft
+
+# Print the raw PR template (stdout only, no git or GitHub call), fill it in, pass as --body-file
+doit pr_create --print-template
 ```
 
 Features:
