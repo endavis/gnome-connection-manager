@@ -580,11 +580,12 @@ def connected():
     return [int(line.split()[1]) for line in said() if line.startswith("connected ")]
 
 def ended(pid):
-    # Gone, or a zombie not reaped yet.
+    # Gone, or a zombie not reaped yet. The read raises ProcessLookupError where the
+    # process is reaped after the open: that is gone too (#594).
     try:
         with open("/proc/%d/stat" % pid) as file:
             return file.read().rsplit(")", 1)[1].split()[0] == "Z"
-    except FileNotFoundError:
+    except (FileNotFoundError, ProcessLookupError):
         return True
 
 def asked_first(pid):

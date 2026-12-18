@@ -539,13 +539,13 @@ def fake_pid():
     return int([line for line in said() if line.startswith("pid ")][-1].split()[1])
 
 def ended(pid):
+    # A child VTE has not reaped yet is a zombie, and ended as far as this goes. The read
+    # raises ProcessLookupError where the process is reaped after the open: gone too (#594).
     try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
+        with open("/proc/%d/stat" % pid) as file:
+            return file.read().rsplit(")", 1)[1].split()[0] == "Z"
+    except (FileNotFoundError, ProcessLookupError):
         return True
-    # A child VTE has not reaped yet is a zombie, and ended as far as this goes.
-    with open("/proc/%d/stat" % pid) as file:
-        return file.read().split(") ")[1].startswith("Z")
 
 x11 = ctypes.cdll.LoadLibrary("libX11.so.6")
 xtst = ctypes.cdll.LoadLibrary("libXtst.so.6")
