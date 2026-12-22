@@ -4321,7 +4321,11 @@ class Wmain(GladeComponent):
         try:
             # VTE wants PCRE2_MULTILINE, which PCRE2_FLAGS has. A search is not a match
             # regex: those are the terminal's links, and a searched word is none (#498).
-            new_reg = Vte.Regex.new_for_search(r, len(r), urlregex.PCRE2_FLAGS)
+            # Its length is in bytes, which `len` does not count: a word with an accent was
+            # searched for without its end, and one ending in an escaped character, as `año?`
+            # does, was cut to a pattern VTE rejects. PCRE2_FLAGS skips the UTF-8 check, so a
+            # cut inside a character was no error, only a shorter word (#614).
+            new_reg = Vte.Regex.new_for_search(r, len(r.encode()), urlregex.PCRE2_FLAGS)
             terminal.search_set_regex(new_reg, 0)
             terminal.search_set_wrap_around(True)
             trace.note(
@@ -7926,7 +7930,8 @@ class Wmain(GladeComponent):
         if host is None:
             return
         cb = Gtk.Clipboard.get_default(Gdk.Display.get_default())
-        cb.set_text(host.host, len(host.host))
+        # GTK takes the text's length in bytes, which `len` does not count (#615).
+        cb.set_text(host.host, len(host.host.encode()))
         cb.store()
 
     # A host's files, outside its console (#267).
