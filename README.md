@@ -74,7 +74,8 @@ Requires Python 3.12+ and GTK 3.
   taken the mouse, what Copy All copies, pasting, session recording and transcripts, OSC 52,
   the buffer viewer, tab titles, consoles in windows of their own, typing into several
   consoles at once, tabs that need your attention, sessions that end or drop, font zoom,
-  the shortcut table, snippets, and what GCM does with a `gcm.conf` it cannot read
+  the shortcut table, snippets, and what GCM does with a `gcm.conf` it cannot
+  read or cannot write
 - [Hosts and folders in GCM](docs/HOSTS-AND-FOLDERS.md) — the server tree: making and moving
   folders, putting it in the order you want, and what export and import carry; the host
   dialog, commands on this computer, RDP, VNC, web and command hosts, and a host's files
@@ -235,7 +236,7 @@ Preferences covers the settings. A few are edited in the file by hand — the `[
 has no dialog at all — and GCM writes `[options]` from memory whenever it saves, closing
 the window included, so **edit the file with GCM closed** or your change will be written
 over. [Using terminals in GCM](docs/TERMINAL-USAGE.md) gives each setting with its
-Preferences control, and says what GCM does with a file it cannot read.
+Preferences control, and says what GCM does with a file it cannot read or cannot write.
 
 ### Language
 

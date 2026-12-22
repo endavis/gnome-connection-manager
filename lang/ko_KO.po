@@ -1960,3 +1960,12 @@ msgstr "읽을 수 없는 암호 유지"
 
 msgid "GCM could not read the stored password. Type a new one to replace it, or untick the box for a host without a password."
 msgstr "GCM이 저장된 암호를 읽을 수 없었습니다. 바꾸려면 새 암호를 입력하고, 암호가 없는 호스트라면 상자의 선택을 해제하십시오."
+
+msgid "GCM could not save its configuration."
+msgstr "GCM이 설정을 저장하지 못했습니다."
+
+msgid "Your changes are lost when GCM closes unless a later save works. GCM saves everything again at your next change and when you quit."
+msgstr "GCM을 닫기 전에 다시 저장하지 못하면 변경한 내용이 사라집니다. GCM은 다음에 무언가를 변경할 때와 끝낼 때 모든 내용을 다시 저장합니다."
+
+msgid "If you quit now, what you changed since the last save that worked is lost. Quit anyway?"
+msgstr "지금 끝내면 마지막으로 저장한 뒤에 변경한 내용이 사라집니다. 그래도 끝낼까요?"

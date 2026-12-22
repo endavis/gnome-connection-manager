@@ -60,6 +60,15 @@ the git log.
   the format before `v2$`, a wrong key's reading of a one-block value was taken for a password
   2,566 times in 300,000, about 1 in 117 for a password of under 16 bytes, and 0 times in
   600,000 with the whole padding checked (#598).
+- **GCM says when it cannot save its configuration, and Quit works where it cannot.** On a full
+  disk, or in a configuration folder GCM may not write to, a save failed with a traceback on
+  standard error and nothing in the window. A host just added was lost when GCM closed, its
+  dialog stayed open after **OK**, and **File → Quit** and `Ctrl+Q` did nothing. A message now
+  names the file and the reason after each change that could not be saved. The change stays in
+  GCM and goes with the next save that works. **File → Quit** and `Ctrl+Q` ask whether to quit
+  anyway before any session is ended, and closing the window ends GCM without asking, with the
+  reason on standard error. Delete no longer saves when you cancel it or nothing is selected
+  (#600).
 - **The test suite no longer opens its windows on your desktop when Xvfb is missing.** For
   developers only. The suite used to fall back to your own display, and on a Wayland desktop
   its real-GTK tests took the screen over. It now clears `DISPLAY` and `WAYLAND_DISPLAY`,

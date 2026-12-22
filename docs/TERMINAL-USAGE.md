@@ -1,6 +1,6 @@
 ---
 title: "Using terminals in GCM"
-description: "Selection, copy and paste, session recording, OSC 52, the buffer viewer, tab titles, consoles in windows of their own, typing into several consoles at once, tabs that need your attention, sessions that end or drop, font zoom, the shortcut table, snippets, a host's first connection, and what GCM does with a gcm.conf it cannot read"
+description: "Selection, copy and paste, session recording, OSC 52, the buffer viewer, tab titles, consoles in windows of their own, typing into several consoles at once, tabs that need your attention, sessions that end or drop, font zoom, the shortcut table, snippets, a host's first connection, and what GCM does with a gcm.conf it cannot read or cannot write"
 audience:
   - gcm-users
 tags:
@@ -1405,6 +1405,29 @@ that the host has none. For many hosts at once, close GCM and empty their `pass`
 
 Passwords saved by GCM 1.2.0 and 1.2.1 cannot be read by this GCM, and are kept and named
 in the same way.
+
+### When GCM cannot save its configuration
+
+GCM saves `gcm.conf` when you add, change, move or delete a host or a folder, and at **OK** in
+Preferences. Where it cannot, as on a full disk or in a folder it may not write to, it says
+so, with the file and the reason:
+
+> **GCM could not save its configuration.**
+>
+> /home/you/.config/gcm/gcm.conf
+> [Errno 28] No space left on device
+>
+> Your changes are lost when GCM closes unless a later save works. GCM saves everything again
+> at your next change and when you quit.
+
+The file stays as the last save that worked left it, and what you changed stays in the window.
+So free some space, or put the folder's permissions right, then change something else or quit:
+that save writes everything, the change that could not be saved included.
+
+**File → Quit**, and `Ctrl+Q` with the keyboard outside a console, save too. Where that save
+fails, GCM asks whether to quit anyway before it ends any session, and **Cancel** leaves
+everything as it was. Closing the main window does not ask, since at the end of a desktop
+session there may be nobody to answer: GCM closes, and the reason goes to standard error.
 
 ### Finding out which directory is in use
 

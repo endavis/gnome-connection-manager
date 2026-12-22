@@ -1889,3 +1889,12 @@ msgstr "Das nicht lesbare Passwort behalten"
 
 msgid "GCM could not read the stored password. Type a new one to replace it, or untick the box for a host without a password."
 msgstr "GCM konnte das gespeicherte Passwort nicht lesen. Geben Sie ein neues ein, um es zu ersetzen, oder entfernen Sie das Häkchen für einen Host ohne Passwort."
+
+msgid "GCM could not save its configuration."
+msgstr "GCM konnte seine Konfiguration nicht speichern."
+
+msgid "Your changes are lost when GCM closes unless a later save works. GCM saves everything again at your next change and when you quit."
+msgstr "Ihre Änderungen gehen beim Schließen von GCM verloren, wenn bis dahin kein Speichern gelingt. GCM speichert bei Ihrer nächsten Änderung und beim Beenden alles erneut."
+
+msgid "If you quit now, what you changed since the last save that worked is lost. Quit anyway?"
+msgstr "Wenn Sie GCM jetzt beenden, geht verloren, was Sie seit dem letzten erfolgreichen Speichern geändert haben. Trotzdem beenden?"

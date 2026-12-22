@@ -1823,3 +1823,12 @@ msgstr "Conserver le mot de passe illisible"
 
 msgid "GCM could not read the stored password. Type a new one to replace it, or untick the box for a host without a password."
 msgstr "GCM n'a pas pu lire le mot de passe enregistré. Saisissez-en un nouveau pour le remplacer, ou décochez la case pour un hôte sans mot de passe."
+
+msgid "GCM could not save its configuration."
+msgstr "GCM n'a pas pu enregistrer sa configuration."
+
+msgid "Your changes are lost when GCM closes unless a later save works. GCM saves everything again at your next change and when you quit."
+msgstr "Vos modifications seront perdues à la fermeture de GCM si aucun enregistrement ne réussit d'ici là. GCM enregistre de nouveau tout à votre prochaine modification et quand vous quittez."
+
+msgid "If you quit now, what you changed since the last save that worked is lost. Quit anyway?"
+msgstr "Si vous quittez maintenant, ce que vous avez modifié depuis le dernier enregistrement réussi sera perdu. Quitter quand même ?"
