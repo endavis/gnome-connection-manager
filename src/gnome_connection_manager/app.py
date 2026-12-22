@@ -10884,14 +10884,24 @@ class TranscriptReplayer:
         # frame after it. Sampled alone, the screen shows what it held before, and VTE
         # does not clear it for `?47h`. Measured, an earlier session's last page was
         # there, and the tracker took it for a page turned and wrote it out again (#340).
+        # A stretch of primary runs is gathered and joined once, where it ends. Adding each
+        # to what is gathered copies all of it each time, which took 44 s for 30 MB (#613). A
+        # lone switch is still added to its frame, which copies each of the two once.
         merged: list[tuple[bytes, bool]] = []
+        stretch: list[bytes] = []
         for data, alternate in runs:
-            if merged and not alternate and not merged[-1][1]:
-                merged[-1] = (merged[-1][0] + data, False)
-            elif merged and alternate and merged[-1][1] and merged[-1][0] in transcript.SWITCHES:
+            if not alternate:
+                stretch.append(data)
+                continue
+            if stretch:
+                merged.append((b"".join(stretch), False))
+                stretch = []
+            if merged and merged[-1][1] and merged[-1][0] in transcript.SWITCHES:
                 merged[-1] = (merged[-1][0] + data, True)
             else:
-                merged.append((data, alternate))
+                merged.append((data, True))
+        if stretch:
+            merged.append((b"".join(stretch), False))
         # A primary run is cut before each erase of the scrollback, which `_step` reads
         # before it goes in (#362).
         return [

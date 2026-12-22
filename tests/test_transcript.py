@@ -10,15 +10,21 @@ from __future__ import annotations
 import inspect
 import json
 import os
+import random
 import re
 import subprocess
 import sys
 import types
+from collections import Counter
+from itertools import pairwise
 from pathlib import Path
+from typing import Any, NoReturn
 
 import pytest
 
 from gnome_connection_manager.utils.transcript import (
+    FRAME_GAP,
+    SWITCHES,
     AltScreenScanner,
     ScreenTracker,
     Transcript,
@@ -598,6 +604,27 @@ def test_what_an_erase_took_is_kept_when_nothing_follows():
     assert unreprinted(wordy(0, 30), []) == wordy(0, 30)
 
 
+class Unread(list[str]):
+    """Lines that fail a test when anything reads them."""
+
+    def __iter__(self) -> NoReturn:
+        raise AssertionError("the lines were read")
+
+    def __len__(self) -> NoReturn:
+        raise AssertionError("the lines were counted")
+
+
+@pytest.mark.parametrize("following", [[], ["$ one"], wordy(0, 30), boxed(wordy(0, 30), 40)])
+def test_nothing_erased_leaves_nothing_to_keep_whatever_follows(following: list[str]) -> None:
+    assert unreprinted([], following) == []
+
+
+def test_what_follows_is_not_read_when_nothing_was_erased() -> None:
+    """A read of the scrollback that follows no erase is most of them, and finding the
+    words of all that follows cost about half a second of a recording of 30 MB (#613)."""
+    assert unreprinted([], Unread(wordy(0, 30))) == []
+
+
 def test_a_redraw_begins_with_twenty_words_of_what_was_erased():
     """Fewer could be any short output printed again."""
     erased = wordy(0, 30)
@@ -782,6 +809,231 @@ def test_the_replayer_cuts_a_primary_run_before_each_erase(tmp_path, app_module)
         (b"\x1b[?1049l", False),
         (b"\x1bcz", False),
     ]
+
+
+# -- a long recording is prepared in time that grows with its size (#613) --------------
+#
+# `coalesce` and `TranscriptReplayer._plan` added each write, and each run, to the bytes they
+# had gathered, and each such addition copies all of them. They now gather the pieces and
+# join them once, so these tests hold two things: that every recording is planned as it was,
+# against the code as it was, and that what is copied by adding stays within what the
+# recording holds. Neither asserts a time, which would only be flaky.
+
+
+def old_coalesce(writes: list[tuple[float, bytes]], gap: float = FRAME_GAP) -> list[bytes]:
+    """`coalesce` as it was before #613, which added each write to the frame so far."""
+    frames: list[bytes] = []
+    for delay, chunk in writes:
+        if frames and delay < gap:
+            frames[-1] += chunk
+        else:
+            frames.append(chunk)
+    return frames
+
+
+def old_plan(raw_path: str, timing_path: str) -> list[tuple[bytes, bool]]:
+    """`TranscriptReplayer._plan` as it was before #613, which added each primary run to the
+    one before it."""
+    scanner = AltScreenScanner()
+    runs: list[tuple[bytes, bool]] = []
+    for frame in old_coalesce(read_writes(raw_path, timing_path)):
+        runs += scanner.split(frame)
+    runs += scanner.close()
+    merged: list[tuple[bytes, bool]] = []
+    for data, alternate in runs:
+        if merged and not alternate and not merged[-1][1]:
+            merged[-1] = (merged[-1][0] + data, False)
+        elif merged and alternate and merged[-1][1] and merged[-1][0] in SWITCHES:
+            merged[-1] = (merged[-1][0] + data, True)
+        else:
+            merged.append((data, alternate))
+    return [
+        (piece, alternate)
+        for data, alternate in merged
+        for piece in ([data] if alternate else split_at_erases(data))
+    ]
+
+
+# The recordings below are random but seeded, and not a Hypothesis property test: Hypothesis
+# is a development dependency that no test of GCM's imports, `--strict-markers` is on with no
+# `property` marker registered, and there is no settings profile, so a property test would
+# first need all that, which is no part of #613. A failure names its seed.
+SEEDS = range(300)
+SWITCH_WRITES = [
+    b"\x1b[?1049h",
+    b"\x1b[?1049l",
+    b"\x1b[?1047h",
+    b"\x1b[?1047l",
+    b"\x1b[?47h",
+    b"\x1b[?47l",
+]
+# What a write is made of: a switch, text, an erase, or part of a switch or an erase, which a
+# write ends with and the next, a frame later or the same one, begins with the rest of.
+FRAGMENTS = [
+    *SWITCH_WRITES,
+    b"text ",
+    b"more text\r\n",
+    b"\r\n",
+    b"\x1b[3J",
+    b"\x1bc",
+    b"\x1b[H\x1b[2J",
+    b"\x1b",
+    b"\x1b[?10",
+    b"49h",
+    b"\x1b[?4",
+    b"7l",
+    b"\x1b[3",
+    b"J",
+]
+# Well under the gap between frames, just under it, at it, and over it. The sidecar keeps six
+# decimals, which these are, so what is read back is what was written.
+DELAYS = [0.0, 0.0001, 0.007999, 0.008, 0.05, 0.05]
+
+
+def random_writes(seed: int) -> list[tuple[float, bytes]]:
+    """A recording of up to 40 writes, three in ten a switch of their own, as `seed` makes it."""
+    chance = random.Random(seed)
+    writes: list[tuple[float, bytes]] = []
+    for _ in range(chance.randint(1, 40)):
+        if chance.random() < 0.3:
+            chunk = chance.choice(SWITCH_WRITES)
+        else:
+            chunk = b"".join(chance.choice(FRAGMENTS) for _ in range(chance.randint(0, 4)))
+        writes.append((chance.choice(DELAYS), chunk))
+    return writes
+
+
+def merge_cases(writes: list[tuple[float, bytes]]) -> dict[str, int]:
+    """How often `writes` give the plan's merge each case it has, in the runs it is cut into."""
+    scanner = AltScreenScanner()
+    runs: list[tuple[bytes, bool]] = []
+    for frame in old_coalesce(writes):
+        runs += scanner.split(frame)
+    runs += scanner.close()
+    return {
+        "a lone switch before an alternate run": sum(
+            1 for (first, was), (_, now) in pairwise(runs) if was and now and first in SWITCHES
+        ),
+        "a primary run after another": sum(
+            1 for (_, was), (_, now) in pairwise(runs) if not was and not now
+        ),
+        "an erase cutting a primary run": sum(
+            len(split_at_erases(data)) - 1 for data, alternate in runs if not alternate
+        ),
+    }
+
+
+def test_the_random_recordings_give_the_plan_every_case_it_merges() -> None:
+    """Else the tests below could pass for a merge that was wrong in one of them."""
+    seen: Counter[str] = Counter()
+    for seed in SEEDS:
+        seen.update(merge_cases(random_writes(seed)))
+
+    assert min(seen.values()) >= 50, seen
+
+
+def test_coalesce_makes_the_frames_it_made_before_it_joined_each_burst_once() -> None:
+    assert coalesce([]) == old_coalesce([]) == []
+    for seed in SEEDS:
+        writes = random_writes(seed)
+        for gap in (FRAME_GAP, 0.05):
+            assert coalesce(writes, gap) == old_coalesce(writes, gap), f"seed {seed}, gap {gap}"
+
+
+def test_the_replayer_plans_a_recording_as_it_did_before_it_joined_runs_once(
+    tmp_path: Path, app_module: types.ModuleType
+) -> None:
+    """The same runs as the old code's, and whatever it did, none of the recording is lost
+    and no run is empty."""
+    for seed in SEEDS:
+        writes = random_writes(seed)
+        raw, timing = write_recording(tmp_path, writes)
+
+        runs = app_module.TranscriptReplayer._plan(raw, timing)
+
+        assert runs == old_plan(raw, timing), f"seed {seed}"
+        assert b"".join(data for data, _ in runs) == Path(raw).read_bytes(), f"seed {seed}"
+        assert all(data for data, _ in runs), f"seed {seed}"
+
+
+def test_the_replayer_plans_each_replayed_scenario_as_it_did_before(
+    tmp_path: Path, app_module: types.ModuleType
+) -> None:
+    """Every recording the replays below are made from, each write a frame of its own."""
+    for scenarios in (REPLAYED, ERASED, BLANKED):
+        for name, (writes, _) in scenarios.items():
+            raw, timing = write_recording(tmp_path, [(0.05, chunk) for chunk in writes])
+
+            assert app_module.TranscriptReplayer._plan(raw, timing) == old_plan(raw, timing), name
+
+
+def counting_bytes() -> tuple[type[bytes], list[int]]:
+    """A `bytes` that counts what adding it to another copies, and the count, in a list.
+
+    `+` makes a new object of both sides, which copies the size of both. Joining copies
+    each piece once and is not counted: the old code added to what it had gathered and the
+    new code does not, which is the difference between the two.
+    """
+    copied = [0]
+
+    class Counted(bytes):
+        def __add__(self, other: Any) -> bytes:
+            copied[0] += len(self) + len(other)
+            return bytes(self) + bytes(other)
+
+        def __radd__(self, other: Any) -> bytes:
+            copied[0] += len(other) + len(self)
+            return bytes(other) + bytes(self)
+
+    return Counted, copied
+
+
+@pytest.mark.parametrize("count", [2000, 4000])
+def test_coalesce_copies_no_more_than_the_burst_it_joins(count: int) -> None:
+    """Adding each write to the burst copies it all each time, so what is copied grows with
+    the square of the burst; joined once, none of it is added (#613). Two sizes, to show
+    that what is copied does not grow faster than the burst."""
+    counted, copied = counting_bytes()
+    writes = [(0.0001, counted(b"x" * 100)) for _ in range(count)]
+
+    frames = coalesce(writes)
+
+    assert frames == [b"x" * 100 * count]
+    assert copied[0] <= 100 * count
+
+
+@pytest.mark.parametrize("count", [1000, 2000])
+def test_the_replayer_copies_no_more_than_the_recording_it_plans(
+    tmp_path: Path, app_module: types.ModuleType, monkeypatch: pytest.MonkeyPatch, count: int
+) -> None:
+    """Primary runs are joined once, where a stretch of them ends. What is still added is a
+    switch that is a frame of its own, to the frame after it: here the start of each of three
+    cycles of the alternate screen, between stretches of `count` writes, each a frame and a
+    run. Two sizes, to show that what is copied does not grow faster than the recording."""
+    counted, copied = counting_bytes()
+
+    class CountedScanner(AltScreenScanner):
+        """Hands on the runs it cuts as the counted bytes."""
+
+        def split(self, chunk: bytes) -> list[tuple[bytes, bool]]:
+            return [(counted(data), alternate) for data, alternate in super().split(chunk)]
+
+        def close(self) -> list[tuple[bytes, bool]]:
+            return [(counted(data), alternate) for data, alternate in super().close()]
+
+    cycle = [(0.05, b"\x1b[?1049h"), (0.05, b"a frame"), (0.05, b"\x1b[?1049l")]
+    writes: list[tuple[float, bytes]] = []
+    for part in range(3):
+        writes += [(0.05, b"line %d.%05d\r\n" % (part, n)) for n in range(count)]
+        writes += cycle
+    raw, timing = write_recording(tmp_path, writes)
+    expected = old_plan(raw, timing)
+    monkeypatch.setattr(app_module.transcript, "AltScreenScanner", CountedScanner)
+
+    runs = app_module.TranscriptReplayer._plan(raw, timing)
+
+    assert runs == expected
+    assert copied[0] <= Path(raw).stat().st_size
 
 
 def test_the_replayer_marker_changes_every_frame(app_module):

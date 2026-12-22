@@ -59,6 +59,14 @@ the git log.
   `requires-python` states it. It refuses before the version replaces the one in use: before
   apt installs GCM's packages where `python3` is installed already, and after, where apt has
   just installed it (#564).
+- Save Transcript no longer freezes GCM for a time that grows with the square of the recording's
+  size. Preparing a recording added each write, and each run on the primary screen, to the bytes
+  gathered so far, and every addition copied them all, so the window was held for 4.2 s at 10 MB and
+  44 s at 30 MB before the replay began, measured on one machine. The pieces are now joined once,
+  and that takes 0.1 to 0.3 s at 30 MB. The end of the replay also read all the output for a
+  redraw of an erase there had not been, half a second at 30 MB, and no longer does. The window is
+  still held for about 0.7 s at the end of a replay of 30 MB, all of it VTE: parsing the output,
+  then one call that reads the whole scrollback (#613).
 
 ## [2.3.0] - 2026-11-09
 
