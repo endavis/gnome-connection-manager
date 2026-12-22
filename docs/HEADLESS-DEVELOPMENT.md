@@ -205,7 +205,18 @@ uv sync --all-extras --dev
 uv run doit pre_commit_install
 ```
 
-`doit worktree_create` builds each worktree's `.venv` the same way.
+`doit worktree_create` builds each worktree's `.venv` the same way, and names
+`UV_PYTHON=/usr/bin/python3` for both its `uv` commands itself, so that a shell without the
+variable no longer lets `uv sync` replace what `uv venv` built (#605). It then checks
+`include-system-site-packages = true` in `.venv/pyvenv.cfg` and a working `import gi`. Where
+either fails it prints what is wrong and the commands to run, and exits 1, the worktree
+staying.
+
+That check runs once, as the task ends. A later `uv run` or `uv sync` in that worktree, in a
+shell without `UV_PYTHON`, replaces the `.venv` again, which step 5's variable prevents.
+Measured on 2026-12-22 on Ubuntu 26.04 with uv 0.13.10 (`/usr/bin/python3` 3.14.4,
+`.python-version` 3.12.3): a `uv run` in a `.venv` built that way left it on uv's own CPython
+3.12.3, with `include-system-site-packages = false`.
 
 ### 7. Logins (Both)
 
