@@ -152,3 +152,40 @@ only as far as that reaches: measured, a tab of 274 by 71 replayed at 239 by 63 
 window gives the terminal its least size, a grid of 2 by 1, so once it is shown the
 grid is set again and the terminal asks for its natural size, which `check_resize`
 applies before the window is hidden.
+
+## The time a long recording takes
+
+`coalesce` and the merge in `TranscriptReplayer._plan` added each write, and each primary
+run, to the bytes gathered so far, and every addition copies them all, so Save Transcript
+held the window for a time that grew with the square of the recording (#613). Measured with
+512-byte writes on Python 3.14.4, 10 MB took 4.2 s and 30 MB took 44 s, in `coalesce` where
+the recording was one burst and in the merge where each write was a frame of its own. Both
+now gather the pieces in a list and join it once, and `_plan` takes 0.1 to 0.3 s at 30 MB.
+
+What stays on the main loop was measured at 30 MB of plain output against real VTE 0.84 on
+an Xvfb of its own. After the plan the replay took 0.71 to 0.75 s in three runs, and the
+main loop ran no timer for 0.70 to 0.73 s of it: VTE parsing the feed, about 0.2 s, and then
+the last step, 0.53 to 0.55 s. That step took 1.05 s until `unreprinted`, which `_keep` calls
+for each read, was made to return first when nothing was erased: it read the words of every
+line that followed, to look for a redraw of an erase there had not been. Of what is left of
+it, about 0.5 s is `_harvest(final=True)`, one call of `get_text_range_format` over some
+362,000 lines. That is left. Reading it in slices would give the main loop a turn between
+them, but it would change the transcript too: VTE reads the rows of a line that wraps as one
+line, and a read cut between two of them reads it as two (measured on VTE 0.84, a line of
+200 characters at 80 columns). And `_harvest`'s callers do not expect a replay that yields in
+the middle of it.
+
+One cost is left as it was. `AltScreenScanner.split` looks for each of the six switches
+again from the same place after each one it finds, so a frame that holds many of them costs
+its size times their number. Measured on one burst of 31.5 MB, none took 0.06 s, 10 took
+0.3 s, 100 took 2.2 s and 1,000 took 21 s. A frame is a burst of writes less than
+`FRAME_GAP` apart, so a session has such a frame only where that much output, with that
+many switches in it, arrives with no pause.
+
+`tests/test_transcript.py` keeps the old `coalesce` and merge as `old_coalesce` and
+`old_plan`, and holds the new plan to theirs over random recordings of fixed seeds and every
+scenario of the replay tests. It counts what `+` copies, with a `bytes` subclass, and
+asserts no time, which would be flaky. That count cannot see a join of everything gathered
+for each write, which is quadratic as well: only a review can. Not Hypothesis: it is a
+development dependency that no test of GCM's imports, `--strict-markers` is on with no
+`property` marker registered, and there is no settings profile.

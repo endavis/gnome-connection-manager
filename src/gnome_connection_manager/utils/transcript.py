@@ -97,13 +97,22 @@ def coalesce(writes: list[tuple[float, bytes]], gap: float = FRAME_GAP) -> list[
     per frame rather than per write is the difference between one sample and several
     for the same screen; measured on a viewer redrawing at 20Hz, 18 writes became the
     11 frames it actually drew.
+
+    A burst's writes are gathered and joined once, when the burst ends. Adding each to
+    what is gathered copies all of it each time, so the time grew with the square of the
+    burst: measured, 44 s for a burst of 30 MB (#613).
     """
     frames: list[bytes] = []
+    burst: list[bytes] = []
     for delay, chunk in writes:
-        if frames and delay < gap:
-            frames[-1] += chunk
+        if burst and delay < gap:
+            burst.append(chunk)
         else:
-            frames.append(chunk)
+            if burst:
+                frames.append(b"".join(burst))
+            burst = [chunk]
+    if burst:
+        frames.append(b"".join(burst))
     return frames
 
 
@@ -241,6 +250,10 @@ def unreprinted(erased: list[str], following: list[str]) -> list[str]:
     when the line with words below them goes, or there is none, and the one above them
     goes too, or comes before the redraw, or there is none. Everything else is kept.
     """
+    if not erased:
+        # Nothing to find a redraw of, and reading the words of all that follows cost about
+        # 0.5 s for a recording of 30 MB (#613).
+        return []
     again = [word for word, _ in _words(following)]
     probe = again[:REPRINT_WORDS]
     if len(probe) < REPRINT_WORDS:
