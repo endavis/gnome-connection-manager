@@ -922,6 +922,61 @@ def carried_config():
         return configparser.RawConfigParser()
 
 
+def try_save(controller: "Wmain") -> str | None:
+    """Save gcm.conf. None where it was saved, else what to say of it: the file and why (#600).
+
+    The one caller of `writeConfig`, which raises an OSError where the disk or the folder
+    refuses the file, and a UnicodeError where the locale's encoding lacks a character.
+    gcm.conf is then as it was, as a save writes gcm.conf.tmp first, and what GCM holds in
+    memory goes into the next save that works. Nothing else is caught: it would be a fault
+    of GCM's own, and its text could quote a stored value.
+
+    It shows nothing, for the one save GCM makes by itself, as its window closes. A save
+    after something the user did is `save_changes`, and a quit's is `save_before_quit`.
+    """
+    try:
+        controller.writeConfig()
+    except (OSError, UnicodeError) as error:
+        logger.error("Could not save %s: %s", CONFIG_FILE, error)
+        return f"{CONFIG_FILE}\n{error}"
+    return None
+
+
+def save_changes(controller: "Wmain") -> None:
+    """Save after something the user did, and tell them where it could not be saved (#600)."""
+    failure = try_save(controller)
+    if failure is not None:
+        msgbox(
+            _("GCM could not save its configuration."),
+            detail="{}\n\n{}".format(
+                failure,
+                _(
+                    "Your changes are lost when GCM closes unless a later save works. GCM saves everything again at your next change and when you quit."
+                ),
+            ),
+        )
+
+
+def save_before_quit(controller: "Wmain") -> bool:
+    """Save as GCM quits, and ask whether to quit anyway where it could not be saved (#600).
+
+    True where GCM may quit: the save worked, or the person chose to quit without it.
+    """
+    failure = try_save(controller)
+    if failure is None:
+        return True
+    answer = msgconfirm(
+        _("GCM could not save its configuration."),
+        detail="{}\n\n{}".format(
+            failure,
+            _(
+                "If you quit now, what you changed since the last save that worked is lost. Quit anyway?"
+            ),
+        ),
+    )
+    return bool(answer == Gtk.ResponseType.OK)
+
+
 def trace_dropped_sections(cp):
     """The names of the sections gcm.conf holds now that `cp`, about to replace it, lacks;
     None where the file cannot be read. Names only, never a value (#513)."""
@@ -1758,8 +1813,9 @@ def dialog_parent(preferred: Gtk.Window | None = None) -> Gtk.Window | None:
     return main if isinstance(main, Gtk.Window) else None
 
 
-def msgbox(text: str, parent: Gtk.Window | None = None) -> None:
-    """Show an error message dialog, over `parent` or else where `dialog_parent` says."""
+def msgbox(text: str, parent: Gtk.Window | None = None, detail: str = "") -> None:
+    """Show an error message dialog, over `parent` or else where `dialog_parent` says, with
+    `detail` under `text` where there is any."""
     msgBox = Gtk.MessageDialog(
         parent=dialog_parent(parent),
         modal=True,
@@ -1767,6 +1823,8 @@ def msgbox(text: str, parent: Gtk.Window | None = None) -> None:
         buttons=Gtk.ButtonsType.OK,
         text=text,
     )
+    if detail:
+        msgBox.format_secondary_text(detail)
     msgBox.set_icon_from_file(ICON_PATH)
     msgBox.run()
     msgBox.destroy()
@@ -1787,8 +1845,9 @@ def msginfo(text: str, parent: Gtk.Window | None = None) -> None:
     msgBox.destroy()
 
 
-def msgconfirm(text: str) -> int:
-    """Show a confirmation dialog and return the response."""
+def msgconfirm(text: str, detail: str = "") -> int:
+    """Show a confirmation dialog, with `detail` under `text` where there is any, and return
+    the response."""
     msgBox = Gtk.MessageDialog(
         parent=dialog_parent(),
         modal=True,
@@ -1796,6 +1855,8 @@ def msgconfirm(text: str) -> int:
         buttons=Gtk.ButtonsType.OK_CANCEL,
         text=text,
     )
+    if detail:
+        msgBox.format_secondary_text(detail)
     msgBox.set_icon_from_file(ICON_PATH)
     response = msgBox.run()
     msgBox.destroy()
@@ -4432,7 +4493,7 @@ class Wmain(GladeComponent):
                 newhost.name = newname
                 groups[group].append(newhost)
                 self.updateTree()
-                self.writeConfig()
+                save_changes(self)
             return True
         elif item == "R":  # RENAME TAB
             tab = self.get_context_tab_label()
@@ -8408,7 +8469,7 @@ class Wmain(GladeComponent):
         groups.setdefault(group, []).append(newhost)
         place_copy(host, newhost)
         self.updateTree()
-        self.writeConfig()
+        save_changes(self)
 
     def selected_tree_folder(self):
         """The folder the selection is in: a folder row's own, a host row's folder, or
@@ -8444,7 +8505,7 @@ class Wmain(GladeComponent):
                 msgbox(text)
             return False
         self.updateTree()
-        self.writeConfig()
+        save_changes(self)
         return True
 
     def new_folder(self):
@@ -8479,7 +8540,7 @@ class Wmain(GladeComponent):
             return
         folder.tab_color = color
         self.updateTree()
-        self.writeConfig()
+        save_changes(self)
         self.select_folder_row(folder.id)
 
     def sort_selected_folder(self):
@@ -8491,7 +8552,7 @@ class Wmain(GladeComponent):
         for child in order:
             child.position = None
         self.updateTree()
-        self.writeConfig()
+        save_changes(self)
 
     def select_folder_row(self, folder_id):
         """Show a folder after a redraw, opening whatever it sits in."""
@@ -8620,8 +8681,11 @@ class Wmain(GladeComponent):
                 folders.move(subject, folder_id)
             place(order, record, beside, after=after)
             self.updateTree()
-            self.writeConfig()
         Gtk.drag_finish(context, accepted, False, time)
+        if accepted:
+            # After the drop is finished, which a message that the save failed would hold up
+            # until it is answered (#600).
+            save_changes(self)
 
     def expand_all_groups(self):
         self.treeServers.expand_all()
@@ -8702,9 +8766,8 @@ class Wmain(GladeComponent):
 
     def request_quit(self):
         (conf.WINDOW_WIDTH, conf.WINDOW_HEIGHT) = self.get_widget("wMain").get_size()
-        if not self.confirm_exit("request_quit"):
+        if not self.confirm_exit("request_quit") or not save_before_quit(self):
             return
-        self.writeConfig()
         self.end_sessions()
         self.quit_application()
 
@@ -8726,10 +8789,14 @@ class Wmain(GladeComponent):
     def on_wMain_destroy(self, widget, *args):
         # Closing the main window quits GCM. A console window's sessions end with it, as
         # the main window's do: each terminal reports its end as it is destroyed (#255).
-        for window in self.console_windows:
-            window.destroy()
-        self.writeConfig()
-        self.quit_application()
+        try:
+            for window in self.console_windows:
+                window.destroy()
+            # A save that fails here is only logged: the window is going already, and nobody
+            # may be there to answer a message, as at the end of a desktop session (#600).
+            try_save(self)
+        finally:
+            self.quit_application()
 
     # -- Wmain.on_wMain_destroy }
 
@@ -8984,6 +9051,7 @@ class Wmain(GladeComponent):
                     )
                     groups[host.group].remove(host)
                     self.updateTree()
+                    save_changes(self)
             else:
                 # Eliminar todo el grupo
                 folder_id = self.folder_id_at(self.treeServers.get_selection().get_selected()[1])
@@ -9002,7 +9070,7 @@ class Wmain(GladeComponent):
                     for path in groups:
                         groups[path] = [h for h in groups[path] if h.folder not in doomed]
                     self.updateTree()
-        self.writeConfig()
+                    save_changes(self)
 
     # -- Wmain.on_btnDel_clicked }
 
@@ -9787,9 +9855,11 @@ class Whost(GladeComponent):
 
         global wMain
         wMain.updateTree()
-        wMain.writeConfig()
 
+        # Closed first, so that a message that the save failed is over the main window, where
+        # the host is in the tree, and not over a dialog with nothing left to do in it (#600).
         self.get_widget("wHost").destroy()
+        save_changes(wMain)
 
     # -- Whost.on_okbutton1_clicked }
 
@@ -10664,9 +10734,10 @@ class Wconfig(GladeComponent):
 
         # Recrear menu de comandos personalizados
         wMain.populateCommandsMenu()
-        wMain.writeConfig()
 
+        # Closed first, as the host dialog is (#600).
         self.get_widget("wConfig").destroy()
+        save_changes(wMain)
 
     # -- Wconfig.on_okbutton1_clicked }
 

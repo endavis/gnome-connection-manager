@@ -1099,3 +1099,12 @@ msgstr "Conservar la contraseña ilegible"
 
 msgid "GCM could not read the stored password. Type a new one to replace it, or untick the box for a host without a password."
 msgstr "GCM no pudo leer la contraseña guardada. Ingrese una nueva para reemplazarla, o desmarque la casilla si el servidor no tiene contraseña."
+
+msgid "GCM could not save its configuration."
+msgstr "GCM no pudo guardar su configuración."
+
+msgid "Your changes are lost when GCM closes unless a later save works. GCM saves everything again at your next change and when you quit."
+msgstr "Sus cambios se perderán al cerrar GCM si antes no se logra guardarlos. GCM vuelve a guardar todo cuando usted haga otro cambio y al salir."
+
+msgid "If you quit now, what you changed since the last save that worked is lost. Quit anyway?"
+msgstr "Si sale ahora, se perderá lo que usted cambió desde la última vez que se pudo guardar. ¿Desea salir de todos modos?"

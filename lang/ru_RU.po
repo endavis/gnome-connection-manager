@@ -1827,3 +1827,12 @@ msgstr "Оставить нечитаемый пароль"
 
 msgid "GCM could not read the stored password. Type a new one to replace it, or untick the box for a host without a password."
 msgstr "GCM не смог прочитать сохранённый пароль. Введите новый, чтобы заменить его, или снимите флажок для хоста без пароля."
+
+msgid "GCM could not save its configuration."
+msgstr "GCM не смог сохранить свою конфигурацию."
+
+msgid "Your changes are lost when GCM closes unless a later save works. GCM saves everything again at your next change and when you quit."
+msgstr "Ваши изменения будут потеряны при закрытии GCM, если до этого их не удастся сохранить. GCM снова сохраняет всё при следующем изменении и при выходе."
+
+msgid "If you quit now, what you changed since the last save that worked is lost. Quit anyway?"
+msgstr "Если выйти сейчас, всё, что вы изменили после последнего удачного сохранения, будет потеряно. Всё равно выйти?"
