@@ -18,6 +18,7 @@ import io  # noqa: E402
 
 import gi  # noqa: E402
 
+gi.require_version("Gdk", "3.0")
 gi.require_version("Gtk", "3.0")
 gi.require_version("Vte", "2.91")
 from gi.repository import Gdk, Gtk, Vte  # noqa: E402
