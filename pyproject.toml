@@ -267,6 +267,17 @@ ignore_names = [
     # from string annotations, which vulture does not parse. Matches upstream.
     "ConsoleType",
 ]
+ignore_decorators = [
+    # The dead-code-triage skill tells an agent that this list already exempts registration
+    # patterns, and tests/test_dead_code_triage_skill.py checks that the table holds every
+    # setting the skill names. The entries are the template's (#609).
+    "@pytest.fixture",
+    "@pytest.mark.*",
+    "@click.command",
+    "@click.option",
+    "@click.group",
+    "@abstractmethod",
+]
 
 # Codespell - spelling
 [tool.codespell]
@@ -302,6 +313,28 @@ addopts = [
     # gcm tags its documents need, and it does not release through release.yml (#602).
     "--deselect=tests/template/test_doit_adr.py::TestCreatedAdrFrontmatter::test_body_gets_the_template_frontmatter",
     "--deselect=tests/test_workflow_gates.py::TestReleaseGates",
+    # What tests/test_workflow_scripts.py and tests/test_release_steps_doc.py read that GCM
+    # leaves out on purpose (#611); the rest of both files runs. --deselect matches the start
+    # of a test's id, so each entry covers a group, and a test that a sync adds under one of
+    # these names is left out with it.
+    #
+    # ci.yml has no `setup` job that builds a test matrix: GCM tests on the one Ubuntu its
+    # PyGObject is built for.
+    "--deselect=tests/test_workflow_scripts.py::test_matrix",
+    # breaking-change-detection.yml, release.yml and testpypi.yml are not GCM's: it releases by
+    # tag alone, as a wheel cannot supply GTK (.config/pyproject_template/sync-exclude.toml). A
+    # test that reads one finds no file, and the three that run griffe skip where it is not
+    # installed.
+    "--deselect=tests/test_workflow_scripts.py::test_griffe",
+    "--deselect=tests/test_workflow_scripts.py::test_the_report_step",
+    "--deselect=tests/test_workflow_scripts.py::test_fork_pr",
+    "--deselect=tests/test_workflow_scripts.py::test_same_repo_pr",
+    "--deselect=tests/test_workflow_scripts.py::test_breaking_change_job",
+    "--deselect=tests/test_workflow_scripts.py::test_publish_action_is_pinned",
+    "--deselect=tests/test_workflow_scripts.py::test_sbom",
+    # GCM's Release Process in .github/CONTRIBUTING.md is its own, a tag on main, and has none
+    # of the template's `doit release_create` steps that this test looks for there.
+    "--deselect=tests/test_release_steps_doc.py::test_the_list_names_the_checks_before_the_pull_in_code_order[.github/CONTRIBUTING.md]",
 ]
 
 # Coverage
