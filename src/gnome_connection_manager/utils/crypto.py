@@ -5,6 +5,10 @@ bare-SHA-256 key (no `_KDF_PREFIX`) and, before that, a repeating-key XOR. Neith
 legacy format is written any more, only read, and both have to keep working -- the
 passwords already in a user's gcm.conf were written with them.
 
+A text `decrypt` cannot read raises `DecryptionError` rather than come back as "", which
+is what no password reads as (#598). The exception is XOR under another key: nothing in
+that format tells its reading from a password.
+
 Pure by design. Nothing here reads configuration, touches a widget or does I/O, so it
 is tested directly rather than through the `gi` stub in tests/conftest.py. That
 matters more here than elsewhere: the stub once hid the legacy XOR path failing
@@ -17,6 +21,7 @@ outright on Python 3 (#141).
 from __future__ import annotations
 
 import base64
+import contextlib
 import functools
 import hashlib
 import logging
@@ -26,6 +31,15 @@ import os
 import pyaes
 
 logger = logging.getLogger("gnome_connection_manager")
+
+
+class DecryptionError(Exception):
+    """A stored text that cannot be decrypted: damaged, or encrypted with another key (#598).
+
+    No message, cause or context, as each could quote the text or what it decrypted to: a
+    UnicodeDecodeError holds all of it. And not a ValueError, so that no handler meant for a
+    malformed option swallows it.
+    """
 
 
 def xor(pw: str | bytes, data: str | bytes) -> bytes:
@@ -57,12 +71,16 @@ def encrypt_old(passw: str, string: str) -> str:
 
 
 def decrypt_old(passw: str, string: str) -> str:
-    """Decrypt a string using XOR (legacy method)."""
-    try:
-        plaintext = xor(passw, base64.b64decode(string))
-    except (ValueError, TypeError, UnicodeError):
-        logger.exception("Legacy decryption error")  # pragma: no mutate -- log text alone
-        return ""
+    """Decrypt a string using XOR (legacy method).
+
+    Raises for what it can see: `ValueError` for an empty key and for a text that is not
+    base64, and `DecryptionError` for one of the newest format's, whose `$` b64decode drops
+    and whose rest would read as garbage: measured, a password of 16 to 31 characters did.
+    `decrypt` raises `DecryptionError` for all three.
+    """
+    if string.startswith(_KDF_PREFIX):
+        raise DecryptionError
+    plaintext = xor(passw, base64.b64decode(string))
     try:
         return plaintext.decode("utf-8")
     except UnicodeDecodeError:
@@ -124,11 +142,18 @@ def _pkcs7_pad(data: bytes) -> bytes:
 
 
 def _pkcs7_unpad(data: bytes) -> bytes:
-    if not data:
-        return data
+    """`data` without its padding. Raises `DecryptionError` where it does not end in any.
+
+    Every padding byte is checked, as nothing else tells another key's reading from a
+    password, and a save wrote what it read over the stored text (#598). Measured on the
+    format before `v2$`, with 100,000 wrong keys for each length: a one-block value was
+    taken for a password 2,566 times in 300,000 by its last byte alone (1 in 117, 1,185 of
+    them for none), at 0, 6 and 15 characters. By the whole padding, 0 times in 600,000,
+    at 0, 6, 15, 16, 31 and 40.
+    """
     pad_len = data[-1]
-    if pad_len < 1 or pad_len > 16:
-        return data
+    if not 1 <= pad_len <= 16 or data[-pad_len:] != bytes([pad_len]) * pad_len:
+        raise DecryptionError
     return data[:-pad_len]
 
 
@@ -177,16 +202,22 @@ def decrypt(passw: str, string: str, legacy: bool = False) -> str:
 
     The caller decides which: the flag stands in for `conf.VERSION == 0`, which is
     configuration and stays in app.py so that nothing here has to read it.
+
+    An empty text is no password. One that cannot be decrypted raises DecryptionError: read
+    as "", it was a password like any other, and the next save wrote it over the text (#598).
     """
-    try:
+    if not string:
+        return ""
+    # Raised past the `with`, or it would carry the error suppressed there as its context.
+    with contextlib.suppress(Exception):
         if legacy:
             return decrypt_old(passw, string)
         if string.startswith(_KDF_PREFIX):
             data = base64.b64decode(string[len(_KDF_PREFIX) :])
-            # A value with no whole block after its salt and IV would decrypt to "" as
-            # well, so the bound only spares a key derivation (#337).
+            # A value with no whole block after its salt and IV has no padding either, so
+            # the bound only spares a key derivation (#337).
             if len(data) <= _KDF_SALT_BYTES + 16:  # pragma: no mutate
-                return ""
+                raise DecryptionError
             salt = data[:_KDF_SALT_BYTES]
             iv = data[_KDF_SALT_BYTES : _KDF_SALT_BYTES + 16]
             ciphertext = data[_KDF_SALT_BYTES + 16 :]
@@ -196,9 +227,9 @@ def decrypt(passw: str, string: str, legacy: bool = False) -> str:
             # is the whole point of the prefix; it is rewritten in the new form the next
             # time the config is saved.
             data = base64.b64decode(string)
-            # As above: one with no whole block after its IV would decrypt to "" too.
+            # As above: one with no whole block after its IV has no padding.
             if len(data) <= 16:  # pragma: no mutate
-                return ""
+                raise DecryptionError
             iv, ciphertext = data[:16], data[16:]
             key = _password_to_key(passw)
         keystream = _generate_keystream(key, iv)
@@ -207,6 +238,4 @@ def decrypt(passw: str, string: str, legacy: bool = False) -> str:
             stream_block = next(keystream)
             plaintext.extend(bytes(b ^ s for b, s in zip(block, stream_block, strict=True)))
         return _pkcs7_unpad(bytes(plaintext)).decode("utf-8")
-    except Exception:
-        logger.exception("AES decryption error")  # pragma: no mutate -- log text alone
-        return ""
+    raise DecryptionError

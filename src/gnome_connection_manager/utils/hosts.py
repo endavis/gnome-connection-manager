@@ -130,6 +130,10 @@ class Host:
         # The colour of the host's tabs in place of its folder's (#350), as written, and
         # empty for that; see utils/tabcolors.py. Not an argument either.
         self.tab_color = ""
+        # The host's `pass` text as gcm.conf has it, where it could not be read, and empty
+        # where it was (#598). `password` is "" then, so the host connects as one without. A
+        # save writes the text back until a password is typed. Not an argument either.
+        self.unread_pass = ""
         try:
             self.i = 0
             self.group = self.get_arg(args, None)
@@ -227,6 +231,7 @@ class Host:
         copy.tab_name = self.tab_name
         copy.prefix_keys = self.prefix_keys
         copy.tab_color = self.tab_color
+        copy.unread_pass = self.unread_pass
         return copy
 
 
@@ -276,7 +281,14 @@ class HostUtils:
         name = cp.get(section, "name")
         host = cp.get(section, "host")
         user = cp.get(section, "user")
-        password = crypto.decrypt(pwd, cp.get(section, "pass"), legacy=legacy)
+        stored = cp.get(section, "pass")
+        # A text that cannot be read is kept as it is, and the host has no password meanwhile
+        # (#598).
+        unread = ""
+        try:
+            password = crypto.decrypt(pwd, stored, legacy=legacy)
+        except crypto.DecryptionError:
+            password, unread = "", stored
         description = HostUtils.get_val(cp, section, "description", "")
         private_key = HostUtils.get_val(cp, section, "private_key", "")
         port = HostUtils.get_val(cp, section, "port", "22")
@@ -348,17 +360,26 @@ class HostUtils:
         h.tab_name = HostUtils.get_val(cp, section, "tab-name", "")
         h.prefix_keys = HostUtils.get_val(cp, section, "prefix-keys", "")
         h.tab_color = HostUtils.get_val(cp, section, "tab-color", "")
+        h.unread_pass = unread
         return h
 
     @staticmethod
-    def save_host_to_ini(cp, section, host, pwd):
-        """Write one host. `pwd` is the caller's to supply, as for load_host_from_ini."""
+    def save_host_to_ini(cp, section, host, pwd, *, keep_unread: bool = True):
+        """Write one host. `pwd` is the caller's to supply, as for load_host_from_ini.
+
+        A password that could not be read is written back as the file had it, until one is
+        typed (#598). An export passes `keep_unread` False and gets none: its passwords are
+        encrypted with its own, and this text is not.
+        """
         cp.set(section, "group", host.group)
         cp.set(section, "name", host.name)
         cp.set(section, "description", host.description)
         cp.set(section, "host", host.host)
         cp.set(section, "user", host.user)
-        cp.set(section, "pass", crypto.encrypt(pwd, host.password))
+        if host.unread_pass and not host.password:
+            cp.set(section, "pass", host.unread_pass if keep_unread else "")
+        else:
+            cp.set(section, "pass", crypto.encrypt(pwd, host.password))
         cp.set(section, "private_key", host.private_key)
         cp.set(section, "port", host.port)
         cp.set(section, "tunnel", host.tunnel_as_string())

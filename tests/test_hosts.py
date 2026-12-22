@@ -164,7 +164,8 @@ def test_load_honours_the_legacy_flag():
     config.set("h", "pass", "BhYcAhU=")  # XOR ciphertext for "value" under key "pw"
 
     assert hosts.HostUtils.load_host_from_ini(config, "h", "pw", legacy=True).password == "value"
-    assert hosts.HostUtils.load_host_from_ini(config, "h", "pw").password != "value"
+    without = hosts.HostUtils.load_host_from_ini(config, "h", "pw")
+    assert (without.password, without.unread_pass) == ("", "BhYcAhU=")
 
 
 # -- commands and their enable flag are stored separately (#151) --------------
@@ -959,6 +960,7 @@ def test_each_option_missing_from_a_host_reads_as_its_default():
         "tab_name": "",
         "prefix_keys": "",
         "tab_color": "",
+        "unread_pass": "",
     }
 
 
@@ -1000,6 +1002,7 @@ def test_a_host_made_from_a_name_alone_takes_each_default():
         "tab_name": "",
         "prefix_keys": "",
         "tab_color": "",
+        "unread_pass": "",
     }
     assert {name: attributes(host)[name] for name in defaults} == defaults
 
@@ -1138,3 +1141,65 @@ def test_a_word_for_an_erase_key_raises_without_the_value(option: str) -> None:
     assert "hunter2" not in str(error)
     assert error.__cause__ is None
     assert error.__suppress_context__
+
+
+# -- a stored password that could not be read (#598) ----------------------------
+
+
+def host_with_a_pass_of_another_key() -> tuple[hosts.Host, str]:
+    """The host as loaded with the wrong passphrase, and the text gcm.conf has for it."""
+    config = configparser.RawConfigParser()
+    config.add_section("host 1")
+    hosts.HostUtils.save_host_to_ini(config, "host 1", make_sample_host(), pwd="another")
+    host = hosts.HostUtils.load_host_from_ini(reread(config), "host 1", pwd="secret")
+    return host, config.get("host 1", "pass")
+
+
+def pass_written(host: hosts.Host, **options: bool) -> str:
+    config = configparser.RawConfigParser()
+    config.add_section("host 1")
+    hosts.HostUtils.save_host_to_ini(config, "host 1", host, pwd="secret", **options)
+    written: str = reread(config).get("host 1", "pass")
+    return written
+
+
+def test_a_password_that_could_not_be_read_is_written_as_the_file_had_it() -> None:
+    host, stored = host_with_a_pass_of_another_key()
+
+    assert (host.password, host.unread_pass) == ("", stored)
+    assert pass_written(host) == stored
+
+
+def test_a_password_typed_replaces_the_one_that_could_not_be_read() -> None:
+    host, _stored = host_with_a_pass_of_another_key()
+    host.password = "typed"
+
+    assert crypto.decrypt("secret", pass_written(host)) == "typed"
+
+
+def test_a_host_without_a_password_is_written_with_an_empty_one_encrypted() -> None:
+    """As GCM has always written it, so that the file does not show which hosts have none."""
+    host = make_sample_host()
+    host.password = ""
+
+    written = pass_written(host)
+
+    assert written.startswith(crypto._KDF_PREFIX)
+    assert crypto.decrypt("secret", written) == ""
+
+
+def test_a_clone_keeps_a_password_that_could_not_be_read() -> None:
+    """Nothing in the text binds it to one host, so the key put back restores both."""
+    host, stored = host_with_a_pass_of_another_key()
+
+    assert host.clone().unread_pass == stored
+
+
+def test_an_export_gets_no_password_where_one_could_not_be_read() -> None:
+    """Not the text, which is not encrypted with the export's password, nor an empty one
+    encrypted, which reads as a host that has none."""
+    host, _stored = host_with_a_pass_of_another_key()
+
+    assert pass_written(host, keep_unread=False) == ""
+    host.password = "typed"
+    assert crypto.decrypt("secret", pass_written(host, keep_unread=False)) == "typed"

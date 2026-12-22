@@ -9,12 +9,10 @@ whether a stored value is legacy.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING
+
+import pytest
 
 from gnome_connection_manager.utils import crypto
-
-if TYPE_CHECKING:
-    import pytest
 
 
 def test_get_username_prefers_user_env(app_module, monkeypatch: pytest.MonkeyPatch):
@@ -83,7 +81,8 @@ def test_decrypt_takes_the_aes_path_for_a_saved_config(app_module, monkeypatch):
     monkeypatch.setattr(app_module.conf, "VERSION", "1")
     written = crypto.encrypt("pw", "secret")
     assert app_module.decrypt("pw", written) == "secret"
-    assert app_module.decrypt("pw", "BhYcAhU=") != "value"
+    with pytest.raises(crypto.DecryptionError):
+        app_module.decrypt("pw", "BhYcAhU=")
 
 
 def test_decrypt_wrapper_forwards_the_version_flag(app_module, monkeypatch):

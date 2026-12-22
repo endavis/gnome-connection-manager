@@ -171,6 +171,94 @@ elif scenario == "round-trip":
     w.loadConfig()
     passwords = {host.type: host.password for host in app.groups["Work"]}
     assert set(passwords.values()) == {"s3cret"}, passwords
+elif scenario == "unread-password":
+    # A host of each type, and four more of SSH's, saved under one key and read under
+    # another (#598).
+    def stored():
+        saved = configparser.RawConfigParser()
+        saved.read(app.CONFIG_FILE)
+        return {
+            saved.get(name, "name"): saved.get(name, "pass")
+            for name in saved.sections()
+            if name.startswith(HOST_PREFIX)
+        }
+
+    def box_of(dialog):
+        # The box as drawn, by its text, or None.
+        pump(0.1)
+        found, left = [], [dialog.get_widget("wHost")]
+        while left:
+            widget = left.pop()
+            if isinstance(widget, Gtk.CheckButton) and widget.get_mapped() and widget.get_label() == app._("Keep the unreadable password"):
+                found.append(widget)
+            if isinstance(widget, Gtk.Container):
+                left += widget.get_children()
+        assert len(found) < 2, found
+        return found[0] if found else None
+
+    kinds = [kind.id for kind in connections.CONNECTION_TYPES]
+    names = [*kinds, "typed", "none", "cleared", "wheel"]
+    for name in names:
+        type_id = name if name in kinds else "ssh"
+        host = app.Host(
+            "Work", name, "", "" if type_id == "local" else "box.example", "alice", "s3cret",
+            "", "22", "", type_id, "", "0", "", "", False, False, False, "", "", False, 0, 0, "", False, "id-" + name,
+        )
+        if type_id == "command":
+            host.type_settings = {"command.line": "echo {name}"}
+        app.groups.setdefault("Work", []).append(host)
+    w.writeConfig()
+    before, key = stored(), app.enc_passwd
+    app.enc_passwd = "another key"
+    app.groups.clear()
+    w.loadConfig()
+    for name in names:
+        [host] = [host for host in app.groups["Work"] if host.name == name]
+        dialog = opened("Work", host)
+        box = box_of(dialog)
+        assert box.get_active() and dialog.txtPass.get_text() == ""
+        if name in ("typed", "cleared"):
+            dialog.txtPass.set_text("new one")
+            assert not box.get_active() and not box.get_sensitive()
+        if name == "cleared":
+            dialog.txtPass.set_text("")
+            assert box.get_active() and box.get_sensitive()
+            # Spaces alone are no password, as OK reads it.
+            dialog.txtPass.set_text("new one")
+            dialog.txtPass.set_text("  ")
+            assert box.get_active() and box.get_sensitive()
+        if name == "none":
+            box.set_active(False)
+        if name == "wheel":
+            # A change of type leaves the box alone, as one the wheel over Type makes in
+            # passing does. It empties the field for a type without credentials, and the
+            # address for a local one, which OK refuses empty.
+            for type_id in ("local", "web", "ssh"):
+                dialog.cmbType.set_active_id(type_id)
+                assert box_of(dialog) is box, type_id
+                assert box.get_active() and box.is_sensitive(), type_id
+                assert dialog.txtPass.get_text() == "", type_id
+            dialog.txtHost.set_text("box.example")
+        dialog.on_okbutton1_clicked(None)
+    after = stored()
+    kept = {name for name in names if after[name] == before[name]}
+    assert kept == {*kinds, "cleared", "wheel"}, sorted(kept)
+    app.groups.clear()
+    w.loadConfig()
+    read = {host.name: host.password for host in app.groups["Work"]}
+    assert (read["typed"], read["none"]) == ("new one", ""), read
+    for name in ("typed", "none"):
+        # A password GCM reads, or none: no box.
+        [host] = [host for host in app.groups["Work"] if host.name == name]
+        dialog = opened("Work", host)
+        assert box_of(dialog) is None
+        dialog.get_widget("wHost").destroy()
+    # The key put back.
+    app.enc_passwd = key
+    app.groups.clear()
+    w.loadConfig()
+    read = {host.name: host.password for host in app.groups["Work"]}
+    assert {read[name] for name in kept} == {"s3cret"}, read
 else:
     raise SystemExit("no scenario " + scenario)
 print(json.dumps(shown))
@@ -195,7 +283,7 @@ def expected_tabs(vnc):
 
 @pytest.mark.skipif(not os.environ.get("DISPLAY"), reason="needs a display for a real dialog")
 @pytest.mark.parametrize("vnc", ["drawn", "viewer"])
-@pytest.mark.parametrize("scenario", ["tabs", "round-trip"])
+@pytest.mark.parametrize("scenario", ["tabs", "round-trip", "unread-password"])
 def test_the_host_dialog_against_real_gtk(scenario, vnc):
     pytest.importorskip("gi", reason="PyGObject not available")
     result = subprocess.run(
@@ -210,7 +298,7 @@ def test_the_host_dialog_against_real_gtk(scenario, vnc):
     assert "Traceback" not in result.stderr, result.stderr[-3000:]
     assert glib_complaints(result.stderr) == []
     shown = json.loads(result.stdout.splitlines()[-1])
-    expected = expected_tabs(vnc)
+    expected = {} if scenario == "unread-password" else expected_tabs(vnc)
     if scenario == "tabs":
         expected["ssh again"] = expected["ssh"]
     assert shown == expected

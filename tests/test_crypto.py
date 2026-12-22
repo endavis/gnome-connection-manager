@@ -140,7 +140,8 @@ def test_decrypt_old_falls_back_to_latin1_on_undecodable_bytes():
 def test_decrypt_takes_the_legacy_path_only_when_asked():
     """The `legacy` flag replaces the `conf.VERSION` read that stayed in app.py."""
     assert crypto.decrypt("pw", "BhYcAhU=", legacy=True) == "value"
-    assert crypto.decrypt("pw", "BhYcAhU=") != "value"
+    with pytest.raises(crypto.DecryptionError):
+        crypto.decrypt("pw", "BhYcAhU=")
 
 
 # -- the KDF migration (#117) -----------------------------------------------
@@ -186,12 +187,6 @@ def test_the_new_form_is_not_keyed_with_the_bare_digest():
     assert crypto._derive_key(b"pw", salt) != crypto._password_to_key("pw")
 
 
-def test_the_wrong_password_does_not_decrypt():
-    written = crypto.encrypt("right", "secret")
-
-    assert crypto.decrypt("wrong", written) != "secret"
-
-
 def test_every_value_in_one_config_shares_a_salt():
     """A per-value salt would cost a key derivation per host: 51 hosts, five seconds.
 
@@ -210,7 +205,7 @@ def test_every_value_in_one_config_shares_a_salt():
 # -- every length a password has, and every value that holds none (#337) ----------
 
 
-@pytest.mark.parametrize("length", [15, 16, 17, 31, 40])
+@pytest.mark.parametrize("length", [0, 15, 16, 17, 31, 40])
 def test_a_password_of_any_length_round_trips(length):
     """A byte short of a block, a block exactly, and into a second and a third.
 
@@ -219,38 +214,6 @@ def test_a_password_of_any_length_round_trips(length):
     password = "p" * length
 
     assert crypto.decrypt("pw", crypto.encrypt("pw", password)) == password
-
-
-@pytest.mark.parametrize("last", [0, 17, 255])
-def test_unpadding_leaves_data_whose_last_byte_is_no_padding_length(last):
-    data = b"x" * 20 + bytes([last])
-
-    assert crypto._pkcs7_unpad(data) == data
-
-
-def test_a_value_cut_short_gives_no_password():
-    """Not the part of it still there, which OFB would decrypt as it does the rest."""
-    raw = base64.b64decode(crypto.encrypt("pw", "secret")[len(crypto._KDF_PREFIX) :])
-    cut = crypto._KDF_PREFIX + base64.b64encode(raw[:-4]).decode("ascii")
-
-    assert crypto.decrypt("pw", cut) == ""
-
-
-def test_a_value_too_short_to_hold_a_password_gives_none():
-    """A salt and an IV with nothing after them, or an IV alone before the prefix."""
-    assert crypto.decrypt("pw", crypto._KDF_PREFIX + base64.b64encode(bytes(32)).decode()) == ""
-    assert crypto.decrypt("pw", base64.b64encode(bytes(16)).decode()) == ""
-
-
-@pytest.mark.parametrize("value", [crypto._KDF_PREFIX + "not base64!", "not base64!"])
-def test_a_value_that_is_not_base64_gives_no_password(value):
-    assert crypto.decrypt("pw", value) == ""
-
-
-def test_the_legacy_path_writes_and_reads_no_password_without_a_key():
-    """get_password() gives "" when the key file is unreadable, which xor refuses."""
-    assert crypto.encrypt_old("", "secret") == ""
-    assert crypto.decrypt_old("", "BhYcAhU=") == ""
 
 
 def test_a_password_that_cannot_be_encoded_is_not_written():
@@ -267,3 +230,106 @@ def test_the_first_value_a_process_encrypts_draws_its_salt(monkeypatch):
 
     assert crypto.decrypt("pw", written) == "secret"
     assert len(crypto._process_salt) == crypto._KDF_SALT_BYTES
+
+
+# -- a stored text that cannot be decrypted (#598) ------------------------------
+
+
+def _cut_short(stored: str) -> str:
+    """`stored`, a text of the newest format, without the last four bytes of its ciphertext."""
+    raw = base64.b64decode(stored.removeprefix(crypto._KDF_PREFIX))
+    return crypto._KDF_PREFIX + base64.b64encode(raw[:-4]).decode("ascii")
+
+
+UNREADABLE = {
+    "another key": lambda: crypto.encrypt("another", "topsecret"),
+    "another key, before the prefix": lambda: _legacy_ciphertext("another", "topsecret"),
+    "cut short": lambda: _cut_short(crypto.encrypt("pw", "topsecret")),
+    "a salt and an IV alone": lambda: crypto._KDF_PREFIX + base64.b64encode(bytes(32)).decode(),
+    "an IV alone": lambda: base64.b64encode(bytes(16)).decode(),
+    "not base64": lambda: "not base64!",
+    "not base64 after the prefix": lambda: crypto._KDF_PREFIX + "not base64!",
+    "an XOR text": lambda: "BhYcAhU=",
+}
+
+
+@pytest.mark.parametrize("case", UNREADABLE)
+def test_a_text_that_cannot_be_decrypted_raises_and_quotes_nothing(
+    case: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """As "" it was a password like any other, which the next save wrote over the text."""
+    stored = UNREADABLE[case]()
+
+    with (
+        caplog.at_level("DEBUG", logger="gnome_connection_manager"),
+        pytest.raises(crypto.DecryptionError) as caught,
+    ):
+        crypto.decrypt("pw", stored)
+
+    error = caught.value
+    assert (error.args, error.__cause__, error.__context__) == ((), None, None)
+    assert not isinstance(error, ValueError)
+    assert caplog.records == []
+
+
+@pytest.mark.parametrize("legacy", [True, False])
+@pytest.mark.parametrize("passw", ["", "pw"])
+def test_an_empty_text_is_no_password(passw: str, legacy: bool) -> None:
+    assert crypto.decrypt(passw, "", legacy=legacy) == ""
+
+
+def _reading_as(block: bytes, passw: str, prefix: str) -> str:
+    """A stored text that `passw` turns into `block`, as another key now and then does."""
+    salt, iv = b"s" * crypto._KDF_SALT_BYTES, b"i" * 16
+    key = crypto._derive_key(passw.encode(), salt) if prefix else crypto._password_to_key(passw)
+    stream = next(crypto._generate_keystream(key, iv))
+    text = bytes(b ^ s for b, s in zip(block, stream, strict=True))
+    return prefix + base64.b64encode((salt if prefix else b"") + iv + text).decode("ascii")
+
+
+@pytest.mark.parametrize("prefix", [crypto._KDF_PREFIX, ""])
+@pytest.mark.parametrize(
+    "block",
+    [
+        b"abcdefghijklmno\x10",
+        b"kabcdefghijklm\x0e\x0f",
+        b"abcdefghijklmno\x00",
+        b"abcdefghijklmno\x11",
+    ],
+    ids=["none", "one letter", "zero", "seventeen"],
+)
+def test_a_reading_that_is_not_padded_is_no_password(block: bytes, prefix: str) -> None:
+    """By its last byte alone the first read as no password, the second as `k`, and the
+    others as all sixteen characters."""
+    with pytest.raises(crypto.DecryptionError):
+        crypto.decrypt("pw", _reading_as(block, "pw", prefix))
+
+
+def test_a_reading_that_is_padded_is_the_password() -> None:
+    """So the texts above fail for their padding, and not for how they are made."""
+    padded = crypto._pkcs7_pad(b"secret")
+
+    assert crypto.decrypt("pw", _reading_as(padded, "pw", "")) == "secret"
+    assert crypto.decrypt("pw", _reading_as(padded, "pw", crypto._KDF_PREFIX)) == "secret"
+
+
+def test_no_padding_is_longer_than_a_block() -> None:
+    with pytest.raises(crypto.DecryptionError):
+        crypto._pkcs7_unpad(bytes([17]) * 32)
+
+
+def test_xor_without_a_key_writes_no_password_and_reads_none() -> None:
+    """get_password() gives "" with no login name and no key, which xor refuses."""
+    assert crypto.encrypt_old("", "secret") == ""
+    with pytest.raises(crypto.DecryptionError):
+        crypto.decrypt("", "BhYcAhU=", legacy=True)
+
+
+def test_xor_does_not_read_a_text_of_the_newest_format() -> None:
+    """A gcm.conf that lost its `version` line holds them. b64decode drops the `$`, and,
+    measured, a password of 16 to 31 characters came out as garbage, which the next save
+    wrote over the text."""
+    stored = crypto.encrypt("pw", "p" * 20)
+
+    with pytest.raises(crypto.DecryptionError):
+        crypto.decrypt("pw", stored, legacy=True)

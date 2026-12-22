@@ -1078,3 +1078,24 @@ msgstr "GCM no se está ejecutando en X11, así que FreeRDP muestra el escritori
 
 msgid "WSLg could not open the shared memory it draws windows through, so GCM's window may stay blank, its title starting with [WARN:COPY MODE]. Run `wsl --shutdown` in Windows, then start GCM again. See docs/WSL-SETUP.md, 'When something goes wrong'."
 msgstr "WSLg no pudo abrir la memoria compartida con la que dibuja las ventanas, por lo que la ventana de GCM puede quedar en blanco, con un título que empieza por [WARN:COPY MODE]. Ejecute `wsl --shutdown` en Windows y luego inicie GCM de nuevo. Consulte docs/WSL-SETUP.md, 'When something goes wrong'."
+
+msgid "Some stored passwords could not be read, so GCM connects to these hosts without one."
+msgstr "No se pudieron leer algunas contraseñas guardadas, así que GCM se conecta a estos servidores sin contraseña."
+
+msgid "GCM reads them with your login name and the key in {file}. If either has changed or is missing, put it right and start GCM again."
+msgstr "GCM las lee con su nombre de usuario y la clave de {file}. Si alguno cambió o falta, corríjalo e inicie GCM de nuevo."
+
+msgid "They are not encrypted with the password you gave, as where two exports were merged into one file."
+msgstr "No están cifradas con la contraseña que usted ingresó, como cuando se unieron dos exportaciones en un solo archivo."
+
+msgid "GCM keeps each stored password as it is until you edit the host and type the password again, or say there that it has none. Hosts that never had one can be listed too, as GCM encrypts an empty password as well."
+msgstr "GCM conserva cada contraseña guardada tal como está hasta que usted edite el servidor e ingrese la contraseña de nuevo, o indique allí que no tiene ninguna. También pueden aparecer servidores que nunca tuvieron una, ya que GCM también cifra una contraseña vacía."
+
+msgid "The exported file has no password for these hosts, as GCM could not read the stored one."
+msgstr "El archivo exportado no tiene contraseña para estos servidores, ya que GCM no pudo leer la guardada."
+
+msgid "Keep the unreadable password"
+msgstr "Conservar la contraseña ilegible"
+
+msgid "GCM could not read the stored password. Type a new one to replace it, or untick the box for a host without a password."
+msgstr "GCM no pudo leer la contraseña guardada. Ingrese una nueva para reemplazarla, o desmarque la casilla si el servidor no tiene contraseña."

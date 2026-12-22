@@ -44,6 +44,22 @@ the git log.
   `ñññ` was for `ññ`, and one for `año?` raised an error and did nothing. Copy Address on a
   host at `höst.example` put `höst.exampl` on the clipboard, and on one at `ñññ` text that is
   not valid UTF-8. Both now pass the length in bytes (#614, #615).
+- **A stored password GCM could not read is no longer replaced by an empty one.** A password
+  stored under a key or login name that is no longer there was read as no password, and the
+  next save wrote an empty one over it: at the window's close, after a host's edit or a drag,
+  and at Preferences' OK. Every such password was lost, with a line on standard error for
+  each and nothing in the window. GCM now keeps such a text in `gcm.conf` as the file had
+  it, until you type a password or say that the host has none, and connects to the host
+  without one meanwhile. It says so once at start, naming the first ten hosts and counting the
+  rest. The host's dialog has a box under **Password** for such a host, **Keep the unreadable
+  password**, ticked. An export writes no password for it, as the text is not encrypted with
+  the export's password, and names the hosts once the file is written. An import keeps what it
+  cannot read, as where two exports were merged into one file, and names those hosts at once.
+  Passwords saved by GCM 1.2.0 and 1.2.1 cannot be read by this GCM, and are kept in the same
+  way. Reading a password now checks every padding byte, not the last alone: measured with
+  the format before `v2$`, a wrong key's reading of a one-block value was taken for a password
+  2,566 times in 300,000, about 1 in 117 for a password of under 16 bytes, and 0 times in
+  600,000 with the whole padding checked (#598).
 - **The test suite no longer opens its windows on your desktop when Xvfb is missing.** For
   developers only. The suite used to fall back to your own display, and on a Wayland desktop
   its real-GTK tests took the screen over. It now clears `DISPLAY` and `WAYLAND_DISPLAY`,

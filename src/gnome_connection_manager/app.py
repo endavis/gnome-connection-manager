@@ -179,7 +179,6 @@ from gnome_connection_manager.utils.folders import ROOT as ROOT_FOLDER  # noqa: 
 from gnome_connection_manager.utils.hosts import Host, HostUtils, copy_name  # noqa: E402
 from gnome_connection_manager.utils.logpaths import (  # noqa: E402
     describe_log_session,
-    sanitize_log_name,
     sanitize_tab_title,
     truncate_tab_label,
 )
@@ -882,6 +881,15 @@ def host_tab_color(host):
     its id in the configuration, its own or its folder's, as utils/tabcolors.py finds it."""
     hosts = [each for filed in groups.values() for each in filed]
     return tabcolors.tab_color(configured_host(host, hosts), folders)
+
+
+# How many hosts a message about stored passwords names; the rest are counted (#598).
+REPORTED_HOSTS = 10
+
+
+def hosts_with_unread_pass() -> list[Host]:
+    """The hosts whose stored password could not be read, and is kept as it was (#598)."""
+    return [host for filed in groups.values() for host in filed if host.unread_pass]
 
 
 def refile_ambiguous_hosts(groups_by_path, ambiguous_folders):
@@ -2906,7 +2914,8 @@ def decrypt(passw: str, string: str) -> str:
     """Decrypt a stored string, choosing the legacy path from the config version.
 
     The `conf.VERSION` read lives here rather than in utils.crypto so that nothing in
-    that module has to know about configuration.
+    that module has to know about configuration. A text it cannot read raises
+    `crypto.DecryptionError` (#598).
     """
     return crypto.decrypt(passw, string, legacy=conf.VERSION == 0)
 
@@ -5241,16 +5250,19 @@ class Wmain(GladeComponent):
                     )
                 return True
             terminal.log_handler_id = terminal.connect("contents-changed", self.on_contents_changed)
-            # The host entry, not the tab label: a label is presentation, it can be
-            # renamed, and once #18 makes it track window-title-changed it stops being
-            # stable at all. terminal.host is set in addTab before any branching.
+            # The host entry, not the tab label, describes the session in the log's first
+            # line: a label is presentation, it can be renamed, and once #18 makes it track
+            # window-title-changed it stops being stable at all. terminal.host is set in
+            # addTab before any branching.
             host = getattr(terminal, "host", None)
-            title = sanitize_log_name(getattr(host, "name", "") or "")
             log_dir = Path(conf.LOG_PATH).expanduser()
             # Through session_file_for, as the recording is, so the two share a number.
             filename = session_file_for(terminal, ".log")
             if filename is None:
-                logger.error("Refusing to write a log outside %s for host %r", log_dir, title)
+                # The folder alone, nothing read off the host: a Host carries the stored
+                # password, and CodeQL taints every attribute read off one, its name
+                # included (#598). The box says which folder to the person too.
+                logger.error("Refusing to write a log outside %s", log_dir)
                 msgbox("{}\n{}".format(_("Invalid log path"), log_dir))
                 terminal.disconnect(terminal.log_handler_id)
                 del terminal.log_handler_id
@@ -5913,6 +5925,61 @@ class Wmain(GladeComponent):
         dialog.destroy()
         return False
 
+    def report_unread_passwords(self, imported: bool = False) -> bool:
+        """Say which hosts' stored passwords could not be read (#598).
+
+        Each is kept in the file as it is. Run from an idle once the window is up, hence the
+        False, and after an import, whose file's key is the password given for it.
+        """
+        hosts = hosts_with_unread_pass()
+        if not hosts:
+            return False
+        if imported:
+            why = _(
+                "They are not encrypted with the password you gave, as where two exports were merged into one file."
+            )
+        else:
+            why = _(
+                "GCM reads them with your login name and the key in {file}. If either has changed or is missing, put it right and start GCM again."
+            ).format(file=KEY_FILE)
+        kept = _(
+            "GCM keeps each stored password as it is until you edit the host and type the password again, or say there that it has none. Hosts that never had one can be listed too, as GCM encrypts an empty password as well."
+        )
+        self.warn_of_passwords(
+            hosts,
+            _(
+                "Some stored passwords could not be read, so GCM connects to these hosts without one."
+            ),
+            why,
+            kept,
+        )
+        return False
+
+    def warn_of_passwords(self, hosts: list[Host], text: str, *advice: str) -> None:
+        """Warn with `text` of `hosts`, whose stored passwords could not be read, and give `advice`.
+
+        One message, however many hosts (#598). A password stored under a key or login name
+        that is no longer there cannot be read, and GCM stores one for every host, an empty
+        password included. So the hosts can be all of them, and only the first REPORTED_HOSTS
+        are named, the rest counted: the message stays on the screen.
+        """
+        lines = [
+            "/".join(part for part in (host.group, host.name) if part)
+            for host in hosts[:REPORTED_HOSTS]
+        ]
+        if len(hosts) > REPORTED_HOSTS:
+            lines.append(f"… (+{len(hosts) - REPORTED_HOSTS})")
+        dialog = Gtk.MessageDialog(
+            parent=dialog_parent(self.wMain),
+            modal=True,
+            message_type=Gtk.MessageType.WARNING,
+            buttons=Gtk.ButtonsType.OK,
+            text=text,
+        )
+        dialog.format_secondary_text("\n\n".join(["\n".join(lines), *advice]))
+        dialog.run()
+        dialog.destroy()
+
     def report_renamed_hosts(self, renamed):
         """Say which hosts were renamed for repeating a name in their folder (#351).
 
@@ -6046,6 +6113,13 @@ class Wmain(GladeComponent):
             # A count rather than which entries: a Host carries the stored password, and
             # CodeQL taints every attribute read off one, naming included.
             logger.warning("Reassigned %d duplicate host id(s)", len(reassigned))
+
+        unread = hosts_with_unread_pass()
+        if unread:
+            # A count, for the same reason.
+            logger.warning(
+                "Could not read %d stored password(s); each is kept as it is", len(unread)
+            )
 
         refile_ambiguous_hosts(groups, reading.ambiguous_folders)
         # A config written before ADR-0002 has no folder sections: the tree starts empty
@@ -8685,7 +8759,10 @@ class Wmain(GladeComponent):
                 cp = reading.config
 
                 # validar el pass
-                s = decrypt(password, cp.get("gcm", "gcm"))
+                try:
+                    s = decrypt(password, cp.get("gcm", "gcm"))
+                except crypto.DecryptionError:
+                    s = None
                 if s != password[::-1]:
                     msgbox(_("Invalid password"))
                     return
@@ -8739,6 +8816,8 @@ class Wmain(GladeComponent):
             if renamed:
                 self.updateTree()
                 self.report_renamed_hosts(renamed)
+            # A file merged by hand from two exports holds passwords encrypted with each's.
+            self.report_unread_passwords(imported=True)
 
     # -- Wmain.on_importar_servidores1_activate }
 
@@ -8767,13 +8846,23 @@ class Wmain(GladeComponent):
                     for host in groups[grupo]:
                         section = "host " + str(i)
                         cp.add_section(section)
-                        HostUtils.save_host_to_ini(cp, section, host, password)
+                        HostUtils.save_host_to_ini(cp, section, host, password, keep_unread=False)
                         i += 1
                 with Path(filename + ".tmp").open("w") as f:
                     cp.write(f)
                 Path(filename + ".tmp").rename(filename)
             except (OSError, PermissionError) as e:
                 msgbox(f"{_('Invalid file')}: {e}")
+                return
+            # Written, so what the file lacks can be said: a kept password is not exported.
+            unread = hosts_with_unread_pass()
+            if unread:
+                self.warn_of_passwords(
+                    unread,
+                    _(
+                        "The exported file has no password for these hosts, as GCM could not read the stored one."
+                    ),
+                )
 
     # -- Wmain.on_exportar_servidores1_activate }
 
@@ -9155,6 +9244,11 @@ class Whost(GladeComponent):
 
     SHOWN_BY_INIT = True
 
+    # The box offer_to_keep_password adds, and the stored text it is about (#598). For
+    # every other host, and a dialog built without new(), as tests build one: none.
+    keep_password: Gtk.CheckButton | None = None
+    old_unread_pass = ""
+
     def __init__(
         self, path="gnome-connection-manager.glade", root="wHost", domain=domain_name, **kwargs
     ):
@@ -9389,6 +9483,8 @@ class Whost(GladeComponent):
                 i = self.cmbType.get_model().iter_next(i)
         self.txtUser.set_text(host.user)
         self.txtPass.set_text(host.password)
+        if host.unread_pass:
+            self.offer_to_keep_password(host.unread_pass)
         self.txtPrivateKey.set_text(host.private_key)
         self.txtPort.set_text(host.port)
         for t in host.tunnel:
@@ -9456,6 +9552,43 @@ class Whost(GladeComponent):
             self.btnTabColor.set_rgba(parse_color_rgba(shown))
         self.chkTabColor.set_active(bool(own))
         self.fill_type_pages(host)
+
+    def offer_to_keep_password(self, stored: str) -> None:
+        """A box under Password, for a host whose stored password GCM could not read (#598).
+
+        Ticked, as it starts, OK keeps `stored` in gcm.conf as it is. A password typed
+        replaces it, so the box is unticked and greyed while there is one. Unticked with
+        none typed, the host has no password, which an empty field alone cannot say here.
+        A change of type leaves the box alone: it clears the field for a type without
+        credentials, as the wheel over Type does in passing, and a password GCM could not
+        read could not be typed back.
+
+        A row of its own, which only such a host's dialog has: in the glade file, even
+        hidden, it makes every host's taller, as the grid's rows share one height. Measured
+        with GTK 3.24.52, a grid of 12 rows with one hidden asks 428 px, and one of 11 asks 394.
+        """
+        self.old_unread_pass = stored
+        self.keep_password = box = Gtk.CheckButton(
+            label=_("Keep the unreadable password"),
+            tooltip_text=_(
+                "GCM could not read the stored password. Type a new one to replace it, or untick the box for a host without a password."
+            ),
+            active=True,
+            margin_start=10,
+        )
+        self.txtPass.set_tooltip_text(box.get_tooltip_text())
+        grid = self.txtPass.get_parent()
+        grid.insert_next_to(self.txtPass, Gtk.PositionType.BOTTOM)
+        grid.attach_next_to(box, self.txtPass, Gtk.PositionType.BOTTOM, 1, 1)
+        box.show()
+
+        def typed(entry: Gtk.Entry) -> None:
+            # Read as OK reads it, so that the two agree.
+            nothing = not entry.get_text().strip()
+            box.set_active(nothing)
+            box.set_sensitive(nothing)
+
+        self.txtPass.connect("changed", typed)
 
     def update_texttags(self, *args):
         buf = self.txtCommands.get_buffer()
@@ -9587,6 +9720,8 @@ class Whost(GladeComponent):
             if kind.opens_tab and self.chkTabColor.get_active()
             else ""
         )
+        if self.keep_password is not None and self.keep_password.get_active():
+            host.unread_pass = self.old_unread_pass
         if not self.isNew and group == self.oldGroup:
             # Only while it stays in the same folder: a position means nothing elsewhere.
             host.position = self.oldPosition
@@ -12770,6 +12905,8 @@ class GcmApplication(Gtk.Application):
             GLib.idle_add(self._controller.report_unread_options)
             if unread_hosts:
                 GLib.idle_add(self._controller.report_unread_hosts)
+            if hosts_with_unread_pass():
+                GLib.idle_add(self._controller.report_unread_passwords)
             if renamed_hosts:
                 GLib.idle_add(self._controller.report_renamed_hosts, renamed_hosts)
 

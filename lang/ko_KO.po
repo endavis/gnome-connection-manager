@@ -1939,3 +1939,24 @@ msgstr "GCM이 X11에서 실행되고 있지 않아서, FreeRDP가 데스크톱�
 
 msgid "WSLg could not open the shared memory it draws windows through, so GCM's window may stay blank, its title starting with [WARN:COPY MODE]. Run `wsl --shutdown` in Windows, then start GCM again. See docs/WSL-SETUP.md, 'When something goes wrong'."
 msgstr "WSLg가 창을 그리는 데 쓰는 공유 메모리를 열지 못해 GCM 창이 빈 채로 남고 제목이 [WARN:COPY MODE]로 시작할 수 있습니다. Windows에서 `wsl --shutdown`을 실행한 다음 GCM을 다시 시작하세요. docs/WSL-SETUP.md, 'When something goes wrong'을 참조하세요."
+
+msgid "Some stored passwords could not be read, so GCM connects to these hosts without one."
+msgstr "저장된 암호 일부를 읽을 수 없어서 GCM은 이 호스트들에 암호 없이 연결합니다."
+
+msgid "GCM reads them with your login name and the key in {file}. If either has changed or is missing, put it right and start GCM again."
+msgstr "GCM은 로그인 이름과 {file}에 있는 키로 암호를 읽습니다. 둘 중 하나가 바뀌었거나 없으면 바로잡은 뒤 GCM을 다시 시작하십시오."
+
+msgid "They are not encrypted with the password you gave, as where two exports were merged into one file."
+msgstr "입력한 암호로 암호화되어 있지 않습니다. 내보낸 파일 두 개를 하나로 합친 경우가 그렇습니다."
+
+msgid "GCM keeps each stored password as it is until you edit the host and type the password again, or say there that it has none. Hosts that never had one can be listed too, as GCM encrypts an empty password as well."
+msgstr "호스트를 편집하여 암호를 다시 입력하거나 암호가 없다고 지정할 때까지 GCM은 저장된 암호를 그대로 보관합니다. GCM은 빈 암호도 암호화하므로 암호가 없었던 호스트도 목록에 나올 수 있습니다."
+
+msgid "The exported file has no password for these hosts, as GCM could not read the stored one."
+msgstr "GCM이 저장된 암호를 읽을 수 없어서 내보낸 파일에는 이 호스트들의 암호가 없습니다."
+
+msgid "Keep the unreadable password"
+msgstr "읽을 수 없는 암호 유지"
+
+msgid "GCM could not read the stored password. Type a new one to replace it, or untick the box for a host without a password."
+msgstr "GCM이 저장된 암호를 읽을 수 없었습니다. 바꾸려면 새 암호를 입력하고, 암호가 없는 호스트라면 상자의 선택을 해제하십시오."

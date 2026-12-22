@@ -2,14 +2,21 @@
 
 from __future__ import annotations
 
+import base64
 import configparser
 import logging
 import os
 import re
 import types
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 import pytest
+
+from gnome_connection_manager.utils import crypto
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 
 def make_host(app_module):
@@ -1445,6 +1452,259 @@ def test_activation_reports_the_unread_hosts_once(app_module, monkeypatch):
         application._controller.report_unread_options,
         application._controller.report_unread_hosts,
     ]
+
+
+# -- a stored password gcm.conf has that cannot be read (#598) -----------------------
+
+
+@pytest.fixture
+def quick_keys(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """PBKDF2 at one round: these tests are about which key reads a password, not about how
+    slow one is to make. The cache holds a key by its secret and salt alone, so it is
+    cleared on both sides of the change."""
+    crypto._derive_key.cache_clear()
+    monkeypatch.setattr(crypto, "_KDF_ITERATIONS", 1)
+    yield
+    crypto._derive_key.cache_clear()
+
+
+def saved_passwords(path: Path) -> dict[str, str]:
+    """Each saved host's `pass` text, by the host's name."""
+    config = saved_sections(path)
+    return {
+        config.get(section, "name"): config.get(section, "pass")
+        for section in config.sections()
+        if section.startswith("host ")
+    }
+
+
+def config_with_passwords(
+    tmp_path: Path, app_module: types.ModuleType, monkeypatch: pytest.MonkeyPatch, *passwords: str
+) -> Path:
+    """gcm.conf as GCM saved it for `tester`, with the key `the key` and a host for each of
+    `passwords`, named router1, router2 and so on."""
+    path = tmp_path / "gcm.conf"
+    monkeypatch.setattr(app_module, "CONFIG_FILE", str(path))
+    monkeypatch.setattr(app_module, "KEY_FILE", str(tmp_path / "keyfile"))
+    monkeypatch.setattr(app_module, "shortcuts", {})
+    monkeypatch.setattr(app_module, "folders", app_module.FolderTree())
+    monkeypatch.setenv("USER", "tester")
+    monkeypatch.setattr(app_module, "enc_passwd", "the key")
+    filed = []
+    for number, password in enumerate(passwords, 1):
+        host = make_host(app_module)
+        host.name, host.password = f"router{number}", password
+        filed.append(host)
+    monkeypatch.setattr(app_module, "groups", {"ops/prod": filed})
+    save_config(app_module)
+    return path
+
+
+def started(app_module: types.ModuleType) -> dict[str, Any]:
+    """The hosts as GCM reads them at its start: the key file first, then gcm.conf."""
+    app_module.load_encryption_key()
+    object.__new__(app_module.Wmain).loadConfig()
+    return {host.name: host for filed in app_module.groups.values() for host in filed}
+
+
+@pytest.mark.parametrize("wrong", ["no key file", "another key", "another login name"])
+def test_a_password_gcm_cannot_read_is_saved_byte_for_byte(
+    tmp_path: Path,
+    app_module: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    quick_keys: None,
+    wrong: str,
+) -> None:
+    """Read as "", each was encrypted afresh by every save: a password of one block, one of
+    three, and none."""
+    passwords = ["topsecret", "p" * 40, ""]
+    path = config_with_passwords(tmp_path, app_module, monkeypatch, *passwords)
+    before = saved_passwords(path)
+    held = tmp_path / "keyfile"
+    if wrong != "no key file":
+        held.write_text("the key" if wrong == "another login name" else "another")
+    if wrong == "another login name":
+        monkeypatch.setenv("USER", "somebody")
+
+    loaded = started(app_module)
+    save_config(app_module)
+    save_config(app_module)
+
+    assert [host.password for host in loaded.values()] == ["", "", ""]
+    assert saved_passwords(path) == before
+
+    held.write_text("the key")
+    monkeypatch.setenv("USER", "tester")
+    assert [host.password for host in started(app_module).values()] == passwords
+
+
+def test_what_another_key_reads_is_not_saved_over_the_password(
+    tmp_path: Path,
+    app_module: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    quick_keys: None,
+) -> None:
+    """A wrong key's reading ended in a 16, as 1 in 256 do. Taken by that byte alone for a
+    password of no characters, it was saved over the text."""
+    path = config_with_passwords(tmp_path, app_module, monkeypatch, "topsecret")
+    salt, iv = b"s" * crypto._KDF_SALT_BYTES, b"i" * 16
+    stream = next(crypto._generate_keystream(crypto._derive_key(b"testeranother", salt), iv))
+    text = bytes(a ^ b for a, b in zip(b"abcdefghijklmno\x10", stream, strict=True))
+    stored = crypto._KDF_PREFIX + base64.b64encode(salt + iv + text).decode("ascii")
+    path.write_text(path.read_text().replace(saved_passwords(path)["router1"], stored))
+    (tmp_path / "keyfile").write_text("another")
+
+    started(app_module)
+    save_config(app_module)
+
+    assert saved_passwords(path) == {"router1": stored}
+
+
+def test_an_xor_password_that_cannot_be_read_is_kept_once_the_version_says_aes(
+    tmp_path: Path,
+    app_module: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    quick_keys: None,
+) -> None:
+    """A save writes `version = 1`, so the next start reads the text as AES, which refuses
+    it: it stays as it was, and the login name it was made with does not read it again."""
+    path = write_minimal_hosts_config(tmp_path, [{}])
+    path.write_text(re.sub(r"(?m)^pass = .*$", "pass = BhYcAhU=", path.read_text()))
+    monkeypatch.setattr(app_module, "CONFIG_FILE", str(path))
+    monkeypatch.setattr(app_module, "KEY_FILE", str(tmp_path / "keyfile"))
+    monkeypatch.setattr(app_module, "groups", {})
+    monkeypatch.setattr(app_module, "shortcuts", {})
+    monkeypatch.setattr(app_module.conf, "VERSION", 0)
+    for name in ("USER", "LOGNAME", "USERNAME"):
+        monkeypatch.delenv(name, raising=False)
+
+    [host] = started(app_module).values()
+    save_config(app_module)
+
+    assert (app_module.conf.VERSION, host.password) == (0, "")
+    assert saved_sections(path).get("options", "version") == "1"
+
+    monkeypatch.setenv("USER", "pw")  # the key that read "value" from this text as XOR
+    [host] = started(app_module).values()
+    save_config(app_module)
+
+    assert (app_module.conf.VERSION, host.password) == ("1", "")
+    assert list(saved_passwords(path).values()) == ["BhYcAhU="]
+
+
+def test_a_load_logs_how_many_passwords_it_could_not_read_and_nothing_of_them(
+    tmp_path: Path,
+    app_module: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    quick_keys: None,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    path = config_with_passwords(tmp_path, app_module, monkeypatch, "topsecret", "other")
+
+    with caplog.at_level("DEBUG", logger="gnome_connection_manager"):
+        started(app_module)
+
+    [said] = [r.getMessage() for r in caplog.records if "password" in r.getMessage()]
+    assert "2 stored password(s)" in said
+    for text in ("topsecret", "router1", *saved_passwords(path).values()):
+        assert text not in caplog.text
+
+    (tmp_path / "keyfile").write_text("the key")
+    caplog.clear()
+    started(app_module)
+    assert "password" not in caplog.text
+
+
+def unread_password_notice(
+    app_module: types.ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> list[Any]:
+    """What `report_unread_passwords` shows for the hosts GCM has now."""
+    monkeypatch.setattr(RefusalDialog, "shown", [])
+    monkeypatch.setattr(app_module.Gtk, "MessageDialog", RefusalDialog)
+    wmain = object.__new__(app_module.Wmain)
+    wmain.wMain = object()
+
+    assert wmain.report_unread_passwords() is False
+
+    for dialog in RefusalDialog.shown:
+        assert dialog.parent is wmain.wMain
+        assert dialog.message_type == app_module.Gtk.MessageType.WARNING
+    return RefusalDialog.shown
+
+
+def test_one_notice_names_the_hosts_whose_password_could_not_be_read(
+    tmp_path: Path,
+    app_module: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    quick_keys: None,
+) -> None:
+    path = config_with_passwords(tmp_path, app_module, monkeypatch, *["topsecret"] * 10)
+    started(app_module)
+
+    [dialog] = unread_password_notice(app_module, monkeypatch)
+
+    named = [line for line in dialog.detail.splitlines() if line.startswith("ops/prod/")]
+    assert named == [f"ops/prod/router{number}" for number in range(1, 11)]
+    assert "(+" not in dialog.detail
+    assert str(tmp_path / "keyfile") in dialog.detail
+    for text in ("topsecret", *saved_passwords(path).values()):
+        assert text not in dialog.text + dialog.detail
+
+
+def test_the_notice_names_ten_hosts_and_counts_the_rest(
+    tmp_path: Path,
+    app_module: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    quick_keys: None,
+) -> None:
+    config_with_passwords(tmp_path, app_module, monkeypatch, *["topsecret"] * 12)
+    started(app_module)
+
+    [dialog] = unread_password_notice(app_module, monkeypatch)
+
+    named = [line for line in dialog.detail.splitlines() if line.startswith("ops/prod/")]
+    assert named == [f"ops/prod/router{number}" for number in range(1, 11)]
+    assert "(+2)" in dialog.detail
+
+
+def test_there_is_no_notice_when_every_password_reads(
+    tmp_path: Path,
+    app_module: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    quick_keys: None,
+) -> None:
+    config_with_passwords(tmp_path, app_module, monkeypatch, "topsecret", "")
+    (tmp_path / "keyfile").write_text("the key")
+    started(app_module)
+
+    assert unread_password_notice(app_module, monkeypatch) == []
+
+
+def test_activation_reports_the_unread_passwords_once_and_only_where_there_are_any(
+    app_module: types.ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scheduled: list = []
+    monkeypatch.setattr(app_module.GLib, "idle_add", lambda func, *args: scheduled.append(func))
+    monkeypatch.setattr(app_module, "sync_shortcut_accels", lambda: None)
+    host = make_host(app_module)
+    monkeypatch.setattr(app_module, "groups", {"ops": [host]})
+
+    def activated() -> list[str]:
+        application = app_module.GcmApplication()
+        application._controller = types.SimpleNamespace(
+            get_widget=lambda _name: None,
+            report_unread_options=lambda: False,
+            report_unread_passwords=lambda: False,
+        )
+        scheduled.clear()
+        application.do_activate()
+        application.do_activate()
+        reports = application._controller
+        return [name for func in scheduled for name, own in vars(reports).items() if own is func]
+
+    assert activated() == ["report_unread_options"]
+    host.unread_pass = "kept"
+    assert activated() == ["report_unread_options", "report_unread_passwords"]
 
 
 # -- a command without a key, and the keys a console is not taken from (#419) ---------
