@@ -1,10 +1,13 @@
-"""What `doit worktree_create` builds, and what `doit pr_merge` leaves of it (#327, #332).
+"""What `doit worktree_create` builds, and what `doit pr_merge` leaves of it (#327, #332, #605).
 
 The vendored task builds the worktree's .venv with `uv sync` alone, which leaves out the
 system's site packages, the only place PyGObject comes from. In a worktree `gi` did not
 import, and the suite failed and skipped there. GCM's override in tools/doit/gcm.py runs
 the vendored task and then builds that .venv again, from /usr/bin/python3 with
---system-site-packages (#327).
+--system-site-packages (#327). Where /usr/bin/python3 is not the version `.python-version`
+pins, a `uv sync` in a shell without UV_PYTHON replaced that .venv with one on uv's own
+Python and the task said that all was well; it now names UV_PYTHON for both commands and
+checks what it built, and a check that fails fails the task (#605).
 
 `doit pr_merge` removes a merged worktree only while every file git ignores there can be
 rebuilt. Under a bare `tmp/` in .gitignore, git listed a tmp/ holding anything as the one
@@ -12,8 +15,10 @@ entry `!! tmp/`, a cache included, and GCM's audit left its export there, so eve
 worktree was kept (#332).
 
 Git and uv are faked here, as the template's own tests of the task fake them, so nothing
-runs a real worktree or venv. The .gitignore is tried with a real git, in a repository of
-the test's own.
+runs a real worktree or a real uv. The fake uv, `FakeUv`, builds real virtual environments
+with the standard library, as uv would, and the check under test runs each one's own
+interpreter, so that it finds what it would find in a real .venv. The .gitignore is tried
+with a real git, in a repository of the test's own.
 """
 
 from __future__ import annotations
@@ -22,9 +27,11 @@ import os
 import runpy
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from unittest.mock import MagicMock, patch
+from venv import EnvBuilder
 
 import pytest
 import yaml
@@ -34,15 +41,92 @@ from tools.doit import gcm, git
 REPO = Path(__file__).resolve().parents[1]
 BRANCH = "fix/1-example"
 EXPORTED = "pyaes==1.6.1\n"
+# The literal, not gcm.SYSTEM_PYTHON: a change to that must fail a test here. One test ties it
+# to the venv command's --python, and another ties that command to ci.yml.
+SYSTEM_PYTHON = "/usr/bin/python3"
+# The system's site packages stand, in a test, for a gi.py in the venv's own site-packages:
+# an empty one, which imports, where the system's Python has PyGObject, and one that raises as
+# an import of a PyGObject that is not there does, where it has not.
+BENIGN_GI = ""
+BROKEN_GI = "raise ModuleNotFoundError(\"No module named 'gi'\")\n"
+# Named in the messages the check reports.
+FLAG = "include-system-site-packages = true"
+NO_GI = "ModuleNotFoundError: No module named 'gi'"
+
+needs_a_posix_venv = pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="a venv's interpreter is bin/python here, GCM runs on POSIX only",
+)
+
+
+def make_venv(folder: Path, *, system: bool, gi: str | None) -> None:
+    """A real virtual environment at *folder*, made with the standard library as uv makes one.
+
+    `system` is whether it reaches the system's site packages, as its pyvenv.cfg says, and
+    `gi` the text of a gi.py in its own site-packages, or `None` for none. A venv with the
+    system's site packages and no gi.py imports the machine's own `gi`, if it has one, which
+    is the machine's to say: no test relies on that.
+    """
+    EnvBuilder(system_site_packages=system, clear=True, symlinks=True, with_pip=False).create(
+        folder
+    )
+    if gi is not None:
+        site_packages = next(folder.glob("lib/python*/site-packages"))
+        (site_packages / "gi.py").write_text(gi, encoding="utf-8")
+
+
+class FakeUv:
+    """uv's two commands on a .venv, which make real virtual environments.
+
+    Measured with uv 0.13.10, where /usr/bin/python3 is not the version `.python-version`
+    pins, as on Ubuntu 26.04 (#605): `uv sync` keeps a .venv that is on the Python UV_PYTHON
+    names, and without UV_PYTHON replaces it with one on uv's own Python, which reaches no
+    system site packages and has no `gi`. Taken from that, not measured: `uv venv` makes the
+    .venv on the Python --python names, and a sync with no .venv makes one on the Python it
+    would have kept it on.
+
+    `system_gi` is the gi.py that the system's site packages stand for, `BROKEN_GI` for a
+    system Python with no PyGObject. `replaces_on_sync` makes every sync replace the .venv,
+    whatever UV_PYTHON says.
+    """
+
+    def __init__(self, *, replaces_on_sync: bool = False, system_gi: str = BENIGN_GI) -> None:
+        self.replaces_on_sync = replaces_on_sync
+        self.system_gi = system_gi
+
+    def __call__(
+        self, cmd: list[str], *, env: dict[str, str], cwd: Path, **_kwargs: object
+    ) -> None:
+        venv = cwd / ".venv"
+        if cmd[:2] == ["uv", "venv"]:
+            system = "--system-site-packages" in cmd
+            make_venv(venv, system=system, gi=self.system_gi if system else None)
+        elif cmd[:2] == ["uv", "sync"]:
+            if env.get("UV_PYTHON") == SYSTEM_PYTHON and not self.replaces_on_sync:
+                if not venv.exists():
+                    make_venv(venv, system=True, gi=self.system_gi)
+            else:
+                make_venv(venv, system=False, gi=None)
 
 
 @pytest.fixture
 def faked(tmp_path, monkeypatch):
-    """Git, which lists the new worktree once made, and uv, which records each command."""
-    monkeypatch.chdir(tmp_path)
-    worktree = tmp_path / "worktrees" / BRANCH
+    """Git, which lists the new worktree once made, and a uv that builds real environments.
 
-    def git(cmd, **_kwargs):
+    The shell has no UV_PYTHON, which is the case #605 is about: a developer's shell that
+    sets it hid the fault, and a test must not pass because of that.
+    """
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("UV_PYTHON", raising=False)
+    worktree = tmp_path / "worktrees" / BRANCH
+    real_run = subprocess.run
+
+    def git(cmd, **kwargs):
+        if cmd[0] != "git":
+            # `tools.doit.git.subprocess` is the subprocess module, so patching its `run`
+            # patches it for the check of the .venv too, which must run the .venv's own
+            # interpreter for real, or it would pass whatever the .venv holds.
+            return real_run(cmd, **kwargs)
         listing = ""
         if cmd[1:3] == ["worktree", "list"]:
             listing = (
@@ -51,7 +135,7 @@ def faked(tmp_path, monkeypatch):
             )
         return subprocess.CompletedProcess(cmd, 0, stdout=listing, stderr="")
 
-    uv = MagicMock()
+    uv = MagicMock(side_effect=FakeUv())
     with (
         patch("tools.doit.git.subprocess.run", side_effect=git) as git_run,
         patch("tools.doit.git.run_streamed", uv),
@@ -66,6 +150,7 @@ def create_worktree():
         action(branch=BRANCH)
 
 
+@needs_a_posix_venv
 def test_the_venv_is_built_again_from_the_system_python_with_its_packages(faked, monkeypatch):
     worktree, _, uv = faked
     monkeypatch.setenv("VIRTUAL_ENV", "/main/.venv")
@@ -84,9 +169,51 @@ def test_the_venv_is_built_again_from_the_system_python_with_its_packages(faked,
         assert ours.kwargs["cwd"] == worktree
         # The environment the vendored sync gets: no VIRTUAL_ENV naming the main
         # checkout's .venv, and this checkout's cache rather than one inside the worktree.
-        assert ours.kwargs["env"] == vendored.kwargs["env"]
+        # And the system's Python named, which the vendored sync does not have (#605).
+        assert ours.kwargs["env"] == {**vendored.kwargs["env"], "UV_PYTHON": "/usr/bin/python3"}
         assert "VIRTUAL_ENV" not in ours.kwargs["env"]
         assert ours.kwargs["env"]["UV_CACHE_DIR"] == str(Path("tmp/.uv_cache").resolve())
+
+
+@needs_a_posix_venv
+@pytest.mark.parametrize(
+    "shell", [None, "3.12", "/usr/bin/python3"], ids=["unset", "another version", "the system's"]
+)
+def test_uv_python_names_the_system_python_for_both_commands_whatever_the_shell_had(
+    faked, monkeypatch, shell
+):
+    _, _, uv = faked
+    if shell is not None:
+        monkeypatch.setenv("UV_PYTHON", shell)
+
+    create_worktree()
+
+    venv, sync = uv.call_args_list[-2:]
+    assert [venv.args[0][:2], sync.args[0][:2]] == [["uv", "venv"], ["uv", "sync"]]
+    for command in (venv, sync):
+        assert command.kwargs["env"]["UV_PYTHON"] == "/usr/bin/python3"
+
+
+def test_the_system_python_is_the_one_the_venv_command_names():
+    command = gcm.VENV_COMMAND
+
+    assert command[command.index("--python") + 1] == gcm.SYSTEM_PYTHON == SYSTEM_PYTHON
+
+
+@needs_a_posix_venv
+def test_a_shell_without_uv_python_still_ends_with_the_system_venv(faked, capsys):
+    """#605: the sync replaced the .venv the venv command had made, and the task said that
+    all was well.
+    """
+    worktree, _, _ = faked
+
+    create_worktree()
+
+    out = capsys.readouterr().out
+    assert "Its .venv is built again from /usr/bin/python3" in out
+    assert "Its .venv is not the one CI builds" not in out
+    assert FLAG in (worktree / ".venv" / "pyvenv.cfg").read_text(encoding="utf-8")
+    assert gcm.ci_venv_problems(worktree / ".venv") == []
 
 
 def test_the_commands_are_the_ones_ci_runs():
@@ -111,10 +238,220 @@ def test_a_failed_build_keeps_the_worktree_and_says_what_to_run(faked, capsys):
 
     assert exited.value.code == 1
     out = capsys.readouterr().out
-    assert "  uv venv --system-site-packages --python /usr/bin/python3 --clear\n" in out
-    assert "  uv sync --all-extras --dev\n" in out
+    # By hand they need the UV_PYTHON the task gives them, or the sync would replace the .venv.
+    by_hand = "  UV_PYTHON=/usr/bin/python3 "
+    assert by_hand + "uv venv --system-site-packages --python /usr/bin/python3 --clear\n" in out
+    assert by_hand + "uv sync --all-extras --dev\n" in out
     git_commands = [made.args[0][1:3] for made in git_run.call_args_list]
     assert ["worktree", "remove"] not in git_commands
+
+
+@needs_a_posix_venv
+@pytest.mark.parametrize(
+    ("fake", "fragments"),
+    [
+        pytest.param(
+            {"replaces_on_sync": True},
+            [FLAG, NO_GI],
+            id="a .venv uv replaced with one on its own Python",
+        ),
+        pytest.param(
+            {"system_gi": BROKEN_GI},
+            [NO_GI],
+            id="the system's site packages, with no PyGObject in them",
+        ),
+    ],
+)
+def test_a_check_that_fails_fails_the_task_and_says_what_to_run(faked, capsys, fake, fragments):
+    worktree, git_run, uv = faked
+    uv.side_effect = FakeUv(**fake)
+
+    with pytest.raises(SystemExit) as exited:
+        create_worktree()
+
+    assert exited.value.code == 1
+    out = capsys.readouterr().out
+    problems = gcm.ci_venv_problems(worktree / ".venv")
+    assert len(problems) == len(fragments), problems
+    for problem, fragment in zip(problems, fragments, strict=True):
+        assert fragment in problem
+        assert f"  - {problem}\n" in out, "the output must name each problem"
+    assert "Its .venv is not the one CI builds GCM's:\n" in out
+    by_hand = "  UV_PYTHON=/usr/bin/python3 "
+    assert by_hand + "uv venv --system-site-packages --python /usr/bin/python3 --clear\n" in out
+    assert by_hand + "uv sync --all-extras --dev\n" in out
+    assert "unless UV_PYTHON names it" in out
+    assert "sudo apt install python3-gi" in out
+    assert "Its .venv is built again" not in out, "a .venv that fails the check is not built"
+    git_commands = [made.args[0][1:3] for made in git_run.call_args_list]
+    assert ["worktree", "remove"] not in git_commands, "the worktree must be kept"
+
+
+@needs_a_posix_venv
+def test_a_venv_with_the_system_site_packages_and_a_gi_has_no_problem(tmp_path):
+    venv = tmp_path / "venv"
+    make_venv(venv, system=True, gi=BENIGN_GI)
+
+    assert gcm.ci_venv_problems(venv) == []
+
+
+@needs_a_posix_venv
+def test_a_venv_with_neither_has_both_problems_in_the_order_they_are_asked(tmp_path):
+    venv = tmp_path / "venv"
+    make_venv(venv, system=False, gi=None)
+
+    problems = gcm.ci_venv_problems(venv)
+
+    assert len(problems) == 2, problems
+    flag, gi = problems
+    assert str(venv / "pyvenv.cfg") in flag and FLAG in flag
+    assert "`import gi` fails" in gi and str(venv / "bin" / "python") in gi
+    assert gi.endswith(NO_GI), "the problem is the last line of what the import said"
+
+
+@needs_a_posix_venv
+def test_a_gi_that_does_not_import_is_the_only_problem_of_a_venv_with_the_system_packages(tmp_path):
+    venv = tmp_path / "venv"
+    make_venv(venv, system=True, gi=BROKEN_GI)
+
+    problems = gcm.ci_venv_problems(venv)
+
+    assert len(problems) == 1, problems
+    assert "`import gi` fails" in problems[0]
+    assert problems[0].endswith(NO_GI), "the problem is the last line of what the import said"
+
+
+@needs_a_posix_venv
+def test_a_gi_that_imports_does_not_excuse_a_venv_without_the_system_packages(tmp_path):
+    venv = tmp_path / "venv"
+    make_venv(venv, system=False, gi=BENIGN_GI)
+
+    problems = gcm.ci_venv_problems(venv)
+
+    assert len(problems) == 1, problems
+    assert str(venv / "pyvenv.cfg") in problems[0] and FLAG in problems[0]
+
+
+@needs_a_posix_venv
+def test_a_gi_that_fails_without_a_word_is_reported_by_its_exit_status(tmp_path):
+    venv = tmp_path / "venv"
+    make_venv(venv, system=True, gi="import sys\nsys.exit(3)\n")
+
+    problems = gcm.ci_venv_problems(venv)
+
+    assert len(problems) == 1, problems
+    assert problems[0].startswith("`import gi` fails in " + str(venv / "bin" / "python"))
+    assert problems[0].endswith(": exit status 3")
+
+
+@needs_a_posix_venv
+def test_a_venv_whose_python_cannot_run_says_so_and_raises_nothing(tmp_path):
+    venv = tmp_path / "venv"
+    make_venv(venv, system=True, gi=BENIGN_GI)
+    (venv / "bin" / "python").unlink()
+
+    problems = gcm.ci_venv_problems(venv)
+
+    assert len(problems) == 1, problems
+    assert problems[0].startswith(str(venv / "bin" / "python") + " cannot run: ")
+
+
+@needs_a_posix_venv
+@pytest.mark.parametrize("where", ["its pyvenv.cfg", "what `import gi` says"])
+def test_bytes_that_are_not_utf8_are_read_and_raise_nothing(tmp_path, where):
+    """The check says what is wrong with a .venv, so a .venv's own bytes cannot make it raise."""
+    venv = tmp_path / "venv"
+    if where == "its pyvenv.cfg":
+        make_venv(venv, system=True, gi=BENIGN_GI)
+        config = venv / "pyvenv.cfg"
+        config.write_bytes(config.read_bytes() + b"\xff\xfe not text\n")
+    else:
+        make_venv(
+            venv,
+            system=True,
+            gi="import sys\nsys.stderr.buffer.write(b'\\xff\\xfe not text\\n')\nsys.exit(1)\n",
+        )
+
+    problems = gcm.ci_venv_problems(venv)
+
+    assert len(problems) == 1, "the .venv's own python says what is wrong with it"
+    assert problems[0].startswith("`import gi` fails in " + str(venv / "bin" / "python"))
+
+
+@needs_a_posix_venv
+def test_the_reason_is_plain_text_whatever_the_shell_colours(tmp_path, monkeypatch):
+    """Python 3.13 and later colour a traceback under FORCE_COLOR even into a pipe, measured on
+    3.13.18 and 3.14.4, and the reason is its last line. 3.12.3 does not, so there this cannot fail.
+    """
+    monkeypatch.setenv("FORCE_COLOR", "1")
+    monkeypatch.delenv("PYTHON_COLORS", raising=False)
+    venv = tmp_path / "venv"
+    make_venv(venv, system=True, gi=BROKEN_GI)
+
+    problems = gcm.ci_venv_problems(venv)
+
+    assert len(problems) == 1, problems
+    assert problems[0].endswith(NO_GI), "an escape code would end it otherwise"
+    assert "\x1b" not in problems[0]
+
+
+@pytest.mark.parametrize("made", [False, True], ids=["no folder", "an empty folder"])
+def test_a_folder_that_is_not_a_venv_is_one_problem_and_raises_nothing(tmp_path, made):
+    folder = tmp_path / "not-a-venv"
+    if made:
+        folder.mkdir()
+
+    problems = gcm.ci_venv_problems(folder)
+
+    assert len(problems) == 1, "it cannot be read, and nothing more can be asked of it"
+    assert str(folder / "pyvenv.cfg") in problems[0]
+    assert f"{folder} is not a virtual environment" in problems[0]
+
+
+@needs_a_posix_venv
+@pytest.mark.parametrize(
+    ("lines", "holds"),
+    [
+        (["include-system-site-packages = true"], True),
+        (["include-system-site-packages=true"], True),
+        (["  Include-System-Site-Packages =  TRUE  "], True),
+        (["include-system-site-packages = false"], False),
+        (["include-system-site-packages = yes"], False),
+        (["# include-system-site-packages = true"], False),
+        ([], False),
+        (["include-system-site-packages = false", "include-system-site-packages = true"], True),
+        (["include-system-site-packages = true", "include-system-site-packages = false"], False),
+    ],
+    ids=[
+        "as written",
+        "no spaces",
+        "case and spaces",
+        "false",
+        "yes",
+        "a comment",
+        "no line",
+        "the last line counts: true",
+        "the last line counts: false",
+    ],
+)
+def test_the_flag_is_read_as_site_py_reads_it_and_only_true_holds(tmp_path, lines, holds):
+    """A flag that is not there is not true, though site.py takes it as true: the pyvenv.cfg of
+    the venv module (3.14.4) and of uv (0.13.10) has the line, measured, true or false.
+    """
+    venv = tmp_path / "venv"
+    make_venv(venv, system=True, gi=BENIGN_GI)
+    config = venv / "pyvenv.cfg"
+    kept = [
+        row
+        for row in config.read_text(encoding="utf-8").splitlines()
+        if not row.startswith("include-system-site-packages")
+    ]
+    config.write_text("\n".join([*kept, *lines]) + "\n", encoding="utf-8")
+
+    problems = gcm.ci_venv_problems(venv)
+
+    assert len(problems) == (0 if holds else 1), problems
+    assert all(FLAG in problem for problem in problems)
 
 
 def test_dodo_installs_the_override_whichever_task_discovery_finds(monkeypatch):

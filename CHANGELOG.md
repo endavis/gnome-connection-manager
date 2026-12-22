@@ -38,6 +38,14 @@ the git log.
   pins `GDK_BACKEND=x11`, and says once on stderr why the tests that need a display skip,
   whether Xvfb is not installed or did not start. `GCM_TEST_REAL_DISPLAY=1` still runs them
   on your display. CI installs `xvfb` and fails on a skip, as before (#603).
+- `doit worktree_create` now checks the `.venv` it builds. Where `/usr/bin/python3` is not the
+  version `.python-version` pins, as Ubuntu 26.04's 3.14.4 against 3.12.3, and the shell has
+  no `UV_PYTHON`, its `uv sync` replaced the `.venv` it had just built with one on uv's own
+  Python, with no system site packages and no `gi`, and the task said that all was well. It
+  now names `UV_PYTHON=/usr/bin/python3` for both its `uv` commands and checks the result:
+  `include-system-site-packages = true` in `pyvenv.cfg`, and an `import gi` that works. Where
+  the check fails, it prints what is wrong and the commands to run, and exits 1, the worktree
+  kept (#605).
 - The `.deb` and the `.rpm` now declare the Python that GCM requires, `python3 >= 3.12`, the
   floor `pyproject.toml`'s `requires-python` sets. Both declared `python3` with no version,
   which Ubuntu 22.04's Python 3.10 satisfies. The install line now refuses a version that
