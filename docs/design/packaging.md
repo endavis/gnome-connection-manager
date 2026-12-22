@@ -113,6 +113,57 @@ without its arguments. GLib's `get_executable` reads a quoted Exec up to the fir
 space, quote included, measured, so the desktop entry quotes the launcher's path only
 where it must.
 
+A failing `apt-get update` is said and ends nothing (#638). `install_packages` makes the
+command the condition of an `if`, prints `apt-get update failed. Going on with the package
+lists apt has.` and goes on, and the `apt-get install` after it says whether apt can supply
+what GCM needs: where it cannot, that command's failure still ends the run, after apt's own
+message. Why an update fails, and when apt exits non-zero for it, are apt's to say, and the
+exit status is apt's: apt was not run against a source that fails, so neither the message nor
+this note names a cause, and the tests' fake exits 100. The command has no function round it.
+Measured with bash 5.3.9 under `set -euo pipefail`: a function called plainly ends the
+script at its first failing command, while one called in an `if` condition, before `||` or
+after `!` runs with `set -e` off inside it and returns its last command's status, and as the
+last operand of `||` it runs with `set -e` on. So a function called in that `if` would run
+with `set -e` off, and one that grew a second command would go on past its failure.
+`answered_yes`, which both questions use, is called before `&&` or `||`, so `set -e` is off
+inside it too: it holds one `read` and the test, whose status is its own.
+`confirm_unchecked` and `lock_install` are called plainly, so that a `die`, or a lock's file
+that cannot be opened, ends the run.
+
+`--uninstall` takes the lock an install takes, `lock_install`, so that the two never run
+together (#638). The lock's file, `install.lock`, is in the folder the uninstall removes,
+and `lock_install` no longer makes that folder. Measured with bash 5.3.9, `exec 9>` of a
+file in a folder that is not there ended the script, called plainly under `set -e`. So `main`
+makes the folder just before it takes the lock, and `uninstall` takes the lock only where
+the folder is: with nothing installed it makes nothing, as before, and asks nothing. It takes
+the lock before it looks for a running GCM, as an install at work could add a version in
+between.
+
+The lock's file goes last, with the folder. Measured with a stand-in for the two orders, not
+`install.sh`: one process held the lock and removed a folder holding 40,000 files in each of
+`versions` and `repo/objects`, while a second tried the lock as `lock_install` does, again
+and again (GNU `rm` 9.7 on tmpfs under Linux 7.0, five runs of each). With one `rm -rf` of
+the folder, the second got a lock, on a new file, 202 to 290 times a run, all but one or two
+of them while `versions` or `repo` was still there, and `rm` exited 1. With `versions` and
+`repo` removed first, it was refused 221 to 320 times a run, never got a lock, and `rm`
+exited 0. So `uninstall` removes those two, and `repo.new`, which a clone cut short leaves,
+before the folder. That shrinks the window to the last small entries and does not close it,
+as a lock inside the folder it guards cannot be closed. Moving the folder aside first was
+rejected: a removal cut short would leave a folder that no later uninstall looks for.
+
+Without `flock`, `in_use` calls every version in use. `prune` relies on that, since unable
+to tell it keeps them all, and `uninstall` cannot take that answer for a GCM running, or it
+could never go on. So `uninstall` decides by `command -v flock` and not through `in_use`.
+Without `flock`, `confirm_unchecked` says that the script cannot tell whether GCM, or another
+run of `install.sh`, is running, and asks on `/dev/tty` whether to remove GCM now, as
+`want_optional` asks its question, with `answered_yes` reading both answers. Only `y` or
+`yes` goes on. A no ends the run with nothing removed, and so does a run with no terminal to
+ask on, which says why. It asks wherever the folder exists, a clone with no version in it
+too, since nothing else shows an install at work. A GCM running still stops an uninstall
+wherever `flock` is there. Where `flock` is missing, `prune` and `report` still say that a
+GCM is running: what `prune` does there, keeping every version, is the safe course, and
+their wording is not changed here.
+
 `check_python` refuses a version that needs a newer Python than the launcher runs (#564).
 The launcher's first line names `PYTHON`, which is `/usr/bin/python3`, and `check_python`
 asks that same variable for its version, so the Python checked and the Python run cannot
@@ -169,6 +220,19 @@ script is tested through the seam an install uses: `Rig.run_functions` asserts t
 ends with the line that runs `main`, replaces that line with the calls under test and pipes
 the rest to bash, so `set -euo pipefail` holds and nothing is cut out of the script. One
 test holds `python_floor`'s `sed` to `tomllib`'s reading of the real `pyproject.toml`.
+
+A machine with no `flock` is a `PATH` of `programs_without(rig.root, "flock")`, a folder of
+links to every program in `/usr/bin` and `/bin` but that one (#638). `FAKE_APT_UPDATE_FAIL`,
+when it is not empty, has the fake `apt-get` fail an `update` with exit status 100, after
+logging it. `Rig.install_on_terminal` takes `ok=False`, as `Rig.install` does, for a run that
+is to exit 1 after its question. `NOTING_RM` is a fake `rm` that a test puts in front of the
+real one once GCM is installed. Before each removal of `FAKE_RM_FOLDER`, GCM's folder, or of
+anything in it, it notes in `FAKE_LOG` whether `install.lock` is held, as `flock` finds it
+from a process of its own, and what the folder still holds. It matches that path and not the
+name, as the launcher's path ends in the same one, and it asks `flock` only of a lock file
+that is there, since `flock` makes one that is not. The test that uses it reads its notes from
+the log, which holds the fake `apt-get`'s calls as well, so it does not assert that the log
+is empty.
 
 ## Releases
 

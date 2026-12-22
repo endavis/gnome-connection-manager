@@ -89,6 +89,16 @@ the git log.
   redraw of an erase there had not been, half a second at 30 MB, and no longer does. The window is
   still held for about 0.7 s at the end of a replay of 30 MB, all of it VTE: parsing the output,
   then one call that reads the whole scrollback (#613).
+- **The install line no longer ends at an `apt-get update` that fails, and `--uninstall` no longer
+  refuses where `flock` is missing.** `install.sh` ran `apt-get update` under `set -e`, so a failure
+  there ended the install. It now says that the update failed and goes on with the package lists
+  apt has, and `apt-get install` says whether apt can supply what GCM needs: where it cannot, the
+  run still ends there. Without `flock`, `--uninstall` took every version for one that a running GCM
+  was started from, and refused. It now says that it cannot tell whether GCM, or another run of
+  the script, is running, and asks whether to remove GCM, which it does only for `y` or `yes`; with
+  no terminal to ask on it removes nothing. It also takes the lock an install takes, so that it is
+  refused while an install holds it, and removes the clone and the versions before the lock's file
+  (#638).
 
 ## [2.3.0] - 2026-11-09
 

@@ -25,7 +25,12 @@
 #
 # apt installs the packages the version's .deb depends on and recommends, and git. Those
 # it suggests, GCM's optional programs, it installs too if the person running this says
-# so, asked once for all of them.
+# so, asked once for all of them. An apt-get update that fails is said and goes on, as the
+# installs after it say whether apt can supply what GCM needs (#638).
+#
+# --uninstall takes the lock an install takes, so that the two never run together, and
+# refuses while a GCM runs. Where flock is missing it can tell neither, so it asks first, and
+# with no terminal to ask on it removes nothing (#638).
 #
 # A version that needs a newer Python than /usr/bin/python3, which the launcher runs, is
 # refused before it replaces the one in use (#564).
@@ -132,18 +137,27 @@ missing_packages() {
     done
 }
 
+# Whether what the terminal was just asked is answered `y` or `yes`, in either case: Enter
+# alone, anything else and no answer are a no. It is the one place an answer is read, and
+# from the terminal, since piped, the script's input is the script. Its status is its last
+# command's, the test, so it is called before `&&` or `||`, as both callers do: there `set -e`
+# is off inside it, where called plainly a no would end the script.
+answered_yes() {
+    local answer
+    read -r answer </dev/tty || answer=
+    [[ $answer == [Yy] || $answer == [Yy][Ee][Ss] ]]
+}
+
 # Asks whether to install GCM's optional programs, on the terminal: piped, the script's
 # input is the script. With no terminal to ask on, the answer is no.
 want_optional() {
-    local answer
     if ! (: </dev/tty) 2>/dev/null; then
         say "Left out GCM's optional programs, with no terminal to ask on: $*"
         return 1
     fi
     printf '%s\n  %s\n%s' "GCM can also use these optional programs, which are not installed:" \
         "$*" "Have apt install them too? [y/N] " >/dev/tty
-    read -r answer </dev/tty || answer=
-    [[ $answer == [Yy] || $answer == [Yy][Ee][Ss] ]] && return 0
+    answered_yes && return 0
     say "Left out GCM's optional programs."
     return 1
 }
@@ -182,7 +196,13 @@ install_packages() {
     ((${#missing[@]} + ${#wanted[@]})) || return 0
     ((${#missing[@]} == 0)) || say "apt will install what GCM needs: ${missing[*]}"
     ((${#wanted[@]} == 0)) || say "apt will install GCM's optional programs: ${wanted[*]}"
-    "${sudo[@]}" apt-get update
+    # A failing update is said and no more, and the run goes on with the package lists apt has:
+    # the installs below say whether apt can supply what GCM needs, and one that cannot ends
+    # the run there. The command is the `if`'s own condition, with no function round it, since
+    # `set -e` is off inside a function called in a condition, as check_python's comment says.
+    if ! "${sudo[@]}" apt-get update; then
+        say "apt-get update failed. Going on with the package lists apt has."
+    fi
     ((${#missing[@]} == 0)) || "${sudo[@]}" apt-get install -y "${missing[@]}"
     if ((${#wanted[@]})) && ! "${sudo[@]}" apt-get install -y "${wanted[@]}"; then
         say "apt could not install GCM's optional programs, so GCM is installed without them."
@@ -195,12 +215,15 @@ need_git() {
     command -v git >/dev/null || die "git is needed, and was not found"
 }
 
-# Only one run at a time: two would add the same worktree.
+# Only one run at a time: two installs would add the same worktree, and an uninstall would
+# take away what an install is adding, so --uninstall takes this lock too. It is held, on
+# descriptor 9, until the script ends. Its file is in $GCM_HOME, which must be there already:
+# opening a file in a folder that is not is an error, and `set -e` ends the script on it. So
+# main makes the folder before it calls this, and uninstall calls it only where the folder is.
 lock_install() {
-    mkdir -p "$GCM_HOME"
     command -v flock >/dev/null || return 0
     exec 9>"$GCM_HOME/install.lock"
-    flock --nonblock 9 || die "another run of install.sh is installing GCM"
+    flock --nonblock 9 || die "another run of install.sh is installing GCM, or removing it"
 }
 
 fetch_repo() {
@@ -333,7 +356,9 @@ use_version() {
 }
 
 # Whether a GCM started from the version still runs: the launcher holds a shared lock on
-# its version for as long as GCM does. Without flock, every version counts as in use.
+# its version for as long as GCM does. Without flock, every version counts as in use, and
+# prune relies on that: unable to tell, it keeps every version. uninstall does not ask this
+# where flock is missing, since there the answer says only that it could not tell.
 in_use() {
     command -v flock >/dev/null || return 0
     ! flock --nonblock --exclusive "$1" true
@@ -443,22 +468,55 @@ remove_ours() {
     fi
 }
 
+# Where flock was not found, nothing tells whether GCM, or another run of this script, is
+# running. So the person running this is asked, on the terminal, whether to remove GCM
+# anyway. A no, and no terminal to ask on, end the run with nothing removed. Called plainly:
+# its own `die`s end the run, and `answered_yes` is called before `||` as it must be.
+confirm_unchecked() {
+    local cannot="flock was not found, so this cannot tell whether GCM, or another run of install.sh, is running"
+    if ! (: </dev/tty) 2>/dev/null; then
+        die "$cannot, and there is no terminal to ask on. GCM was not removed. Close both, and run this again in a terminal."
+    fi
+    printf '%s.\n%s\n%s' "$cannot" "Close both first: removing GCM takes away the files they use." \
+        "Remove GCM now? [y/N] " >/dev/tty
+    answered_yes || die "GCM was not removed. Close it, and run this again."
+}
+
 uninstall() {
     local dir running=()
     if [[ ! -e $LAUNCHER && ! -e $DESKTOP_ENTRY && ! -e $GCM_HOME ]]; then
         say "GCM is not installed here, so there is nothing to remove."
         return 0
     fi
-    for dir in "$VERSIONS"/*; do
-        [[ -d $dir && ! -L $dir ]] || continue
-        if in_use "$dir"; then
-            running+=("${dir##*/}")
+    # Only where $GCM_HOME is: the lock's file is in it, and an uninstall makes nothing, so
+    # where the folder is missing there is nothing to lock. The lock comes first, since an
+    # install at work could add a version while the versions are looked at.
+    #
+    # Where flock is missing this does not ask in_use, which answers that every version is in
+    # use. That is right for prune, which then keeps them all, and here would pass for a GCM
+    # running, so that the uninstall could never go on. It asks the person instead, wherever
+    # the folder is, with no version in it too: an install at work may not have added one yet.
+    if [[ -d $GCM_HOME ]]; then
+        if command -v flock >/dev/null; then
+            lock_install
+            for dir in "$VERSIONS"/*; do
+                [[ -d $dir && ! -L $dir ]] || continue
+                if in_use "$dir"; then
+                    running+=("${dir##*/}")
+                fi
+            done
+            ((${#running[@]} == 0)) || die "GCM is running, started from ${running[*]}. Close it, and run this again."
+        else
+            confirm_unchecked
         fi
-    done
-    ((${#running[@]} == 0)) || die "GCM is running, started from ${running[*]}. Close it, and run this again."
+    fi
     remove_ours "$LAUNCHER"
     remove_ours "$DESKTOP_ENTRY"
     if [[ -d $GCM_HOME ]]; then
+        # The lock's file is in the folder, so it goes with it, and a run that starts meanwhile
+        # can lock a new file there. versions and repo hold nearly all the files, so they go
+        # first: what is left is a few small entries, and the window is that short, not shut.
+        rm -rf "$VERSIONS" "$REPO" "$REPO.new"
         rm -rf "$GCM_HOME"
         say "Removed $GCM_HOME."
     fi
@@ -490,6 +548,8 @@ main() {
     check_ours "$LAUNCHER"
     check_ours "$DESKTOP_ENTRY"
     need_git
+    # The folder the lock's file is in, which lock_install does not make.
+    mkdir -p "$GCM_HOME"
     lock_install
     fetch_repo
     channel=$spec
