@@ -38,6 +38,12 @@ the git log.
   `install_venv`. `release_tag` and `pr_merge` keep their names.
 
 ### Fixed
+- **A search for text with a non-ASCII character, and Copy Address on such an address, cut the
+  text short.** Both told VTE or GTK the text's length in characters, where they count bytes.
+  A search for `búsqueda` was a search for `búsqued`, which `búsquedo` contains too, one for
+  `ñññ` was for `ññ`, and one for `año?` raised an error and did nothing. Copy Address on a
+  host at `höst.example` put `höst.exampl` on the clipboard, and on one at `ñññ` text that is
+  not valid UTF-8. Both now pass the length in bytes (#614, #615).
 - **The test suite no longer opens its windows on your desktop when Xvfb is missing.** For
   developers only. The suite used to fall back to your own display, and on a Wayland desktop
   its real-GTK tests took the screen over. It now clears `DISPLAY` and `WAYLAND_DISPLAY`,
