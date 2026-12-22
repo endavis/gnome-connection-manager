@@ -13,9 +13,12 @@ the script's `PYTHON=` line for a fake interpreter, which answers with a version
 scenario's choosing. The upstream holds the real pyproject.toml, so every scenario that
 does not swap it checks the real floor against the real Python.
 
-The script asks on the terminal whether to install GCM's optional programs, so it runs in
-a session of its own, with no terminal to ask on, unless a scenario gives it one and
-answers there: run from a developer's terminal, it would ask there.
+The script asks on the terminal whether to install GCM's optional programs and, where flock
+is missing and it cannot tell whether GCM is running, whether to remove GCM anyway (#638), so
+it runs in a session of its own, with no terminal to ask on, unless a scenario gives it one
+and answers there: run from a developer's terminal, it would ask there. A scenario for a
+machine with no flock gives the script a PATH from `programs_without`, which links every
+program but that one.
 """
 
 from __future__ import annotations
@@ -62,8 +65,21 @@ OPTIONAL = ["freerdp3-x11", "xdg-utils", "sshfs", "nautilus", "gvfs-backends"]
 # The rest of each alternative, any of which is enough: FreeRDP 2's client, for FreeRDP 3's.
 ALTERNATIVES = ["freerdp2-x11"]
 
-# How the question ends, on the terminal.
+# How each question ends, on the terminal: the one about the optional programs, and the one
+# --uninstall asks where flock is missing (#638).
 QUESTION_END = b"[y/N] "
+
+# What --uninstall says it cannot tell where flock is missing, and the question it asks of the
+# person, on the terminal, with its three lines. Where there is no terminal to ask on it says the
+# first, and why it asked nothing, on stderr.
+CANNOT_TELL = (
+    "flock was not found, so this cannot tell whether GCM, or another run of install.sh, is running"
+)
+UNINSTALL_QUESTION = (
+    f"{CANNOT_TELL}.\n"
+    "Close both first: removing GCM takes away the files they use.\n"
+    "Remove GCM now? [y/N] "
+)
 
 # The line of install.sh that names the Python the launcher runs and the check asks (#564),
 # and the line that runs `main`, which a test of one function runs its calls in place of.
@@ -129,8 +145,9 @@ exec "$@"
 # Installs nothing, except git when asked to and FAKE_GIT_TO names where it goes, and
 # python3 when asked to: FAKE_PYTHON_TO names where it goes, and FAKE_PYTHON_FROM the
 # interpreter that appears there. python3 is matched as a word of its own, not as the start
-# of python3-gi. It fails to install what FAKE_APT_FAIL names. It reads all of its input
-# first: piped, the script must not be there to read.
+# of python3-gi. It fails to install what FAKE_APT_FAIL names, and fails to update, after the
+# call is logged, when FAKE_APT_UPDATE_FAIL is not empty, with exit status 100 as the
+# install does. It reads all of its input first: piped, the script must not be there to read.
 FAKE_APT_GET = """\
 #!/bin/sh
 cat > /dev/null
@@ -148,8 +165,19 @@ if [ -n "$FAKE_APT_FAIL" ]; then
             exit 100 ;;
     esac
 fi
+if [ -n "$FAKE_APT_UPDATE_FAIL" ]; then
+    case " $* " in
+        *" update "*)
+            echo "E: the update was made to fail by FAKE_APT_UPDATE_FAIL" >&2
+            exit 100 ;;
+    esac
+fi
 exit 0
 """
+
+# What that fake prints on stderr when it fails an update: apt's own message, which the script
+# must not hide, as its own notice names no reason for the failure.
+UPDATE_FAILURE = "E: the update was made to fail by FAKE_APT_UPDATE_FAIL"
 
 # Every package is installed, but those FAKE_MISSING names.
 FAKE_DPKG_QUERY = """\
@@ -161,6 +189,33 @@ case " $FAKE_MISSING " in
         exit 1 ;;
 esac
 printf 'install ok installed'
+"""
+
+# A fake rm for one folder, GCM's own, which FAKE_RM_FOLDER names. Before it removes that
+# folder or anything in it, it notes in FAKE_LOG whether install.lock is held, as flock finds
+# it from a process of its own, and what the folder still holds. It matches the path, never the
+# name: the launcher's path ends in the same one. It asks flock only of a lock file that is
+# there, as flock makes one that is not. Then it removes, as rm does, so the note is of what
+# the script was about to take away. A test that puts it in the PATH reads the notes from the
+# log, which holds the fake apt-get's calls too.
+NOTING_RM = """\
+#!/bin/sh
+for argument; do
+    case "$argument" in
+        "$FAKE_RM_FOLDER" | "$FAKE_RM_FOLDER"/*)
+            lock="$FAKE_RM_FOLDER/install.lock"
+            if [ ! -e "$lock" ]; then
+                state=gone
+            elif flock --nonblock "$lock" true; then
+                state=free
+            else
+                state=held
+            fi
+            echo "lock $state; folder holds:" $(ls -A "$FAKE_RM_FOLDER" 2>/dev/null) >> "$FAKE_LOG"
+            break ;;
+    esac
+done
+exec /usr/bin/rm "$@"
 """
 
 
@@ -184,6 +239,15 @@ def tree_digest(folder: Path) -> dict[str, str]:
         for path in sorted(folder.rglob("*"))
         if path.is_file()
     }
+
+
+def paths_under(folder: Path) -> list[str]:
+    """Every path in the folder, links not followed: what a run left, to hold to what was there."""
+    return sorted(
+        str((root / name).relative_to(folder))
+        for root, dirs, files in folder.walk()
+        for name in dirs + files
+    )
 
 
 def script_text(python: Path | None = None) -> str:
@@ -249,6 +313,7 @@ class Rig:
             "FAKE_PYTHON_FROM": "",
             "FAKE_PYTHON_TO": "",
             "FAKE_APT_FAIL": "",
+            "FAKE_APT_UPDATE_FAIL": "",
             **extra,
         }
 
@@ -297,12 +362,13 @@ class Rig:
         )
 
     def install_on_terminal(
-        self, answer: str | None, *args: str, **env: str
+        self, answer: str | None, *args: str, ok: bool = True, **env: str
     ) -> tuple[subprocess.CompletedProcess[str], str]:
         """Runs the script as `install` does, but with a terminal of its own to ask on.
 
         `answer` is typed at the question, and the scenario fails if the question is asked
-        while it is None. Returns the run, and what the terminal showed.
+        while it is None. Returns the run, and what the terminal showed. Unless `ok` is False,
+        the run must have exited 0.
         """
         master, slave = pty.openpty()
         try:
@@ -342,7 +408,8 @@ class Rig:
         done = subprocess.CompletedProcess(
             process.args, process.returncode, process.stdout.read(), process.stderr.read()
         )
-        assert done.returncode == 0, done.stdout + done.stderr
+        if ok:
+            assert done.returncode == 0, done.stdout + done.stderr
         return done, shown.decode().replace("\r\n", "\n")
 
     def release(self, tag: str, makefile: str | None = None, pyproject: str | None = KEEP) -> str:
@@ -749,6 +816,48 @@ def test_without_git_installs_it_first(rig: Rig) -> None:
         "apt-get install -y git",
     ]
     assert rig.link("current") == "versions/v1.0.0"
+
+
+@pytest.mark.parametrize("fails", [True, False], ids=["fails", "works"])
+def test_a_failing_apt_get_update_does_not_end_the_run(rig: Rig, fails: bool) -> None:
+    """It is said, and the install goes on with the package lists apt has, as the next test
+    holds to: apt-get install says whether it can supply what GCM needs. apt's own message is
+    shown too, as the notice names no reason (#638)."""
+    rig.release("v1.0.0")
+
+    done = rig.install(FAKE_MISSING="python3-pyaes", FAKE_APT_UPDATE_FAIL="1" if fails else "")
+
+    assert rig.log.read_text().splitlines() == [
+        "sudo apt-get update",
+        "apt-get update",
+        "sudo apt-get install -y python3-pyaes",
+        "apt-get install -y python3-pyaes",
+    ]
+    notice = "apt-get update failed. Going on with the package lists apt has.\n"
+    assert (notice in done.stdout) == fails
+    assert (UPDATE_FAILURE in done.stderr) == fails
+    assert rig.link("current") == "versions/v1.0.0"
+
+
+def test_a_failing_apt_get_install_still_ends_the_run(rig: Rig) -> None:
+    """The update is let go and the install is not: where apt cannot supply what GCM needs,
+    the run ends after apt's own message, and nothing of GCM is made current (#638)."""
+    rig.release("v1.0.0")
+
+    done = rig.install(
+        FAKE_MISSING="python3-pyaes",
+        FAKE_APT_FAIL="python3-pyaes",
+        FAKE_APT_UPDATE_FAIL="1",
+        ok=False,
+    )
+
+    assert done.returncode == 100
+    assert "apt-get update failed. Going on with the package lists apt has.\n" in done.stdout
+    assert "E: Unable to locate package python3-pyaes" in done.stderr
+    assert "apt-get install -y python3-pyaes" in rig.log.read_text().splitlines()
+    assert rig.link("current") is None
+    assert not rig.launcher.exists()
+    assert not rig.desktop_entry.exists()
 
 
 # -- the Python a version needs (#564) ---------------------------------------------------
@@ -1187,6 +1296,19 @@ def test_a_running_gcm_keeps_its_version(rig: Rig) -> None:
     assert "Removed v1.1.0." in third.stdout
 
 
+def test_an_update_without_flock_keeps_every_version(rig: Rig) -> None:
+    """Nothing tells where flock is missing whether a GCM runs, so `in_use` says that every
+    version is in use and prune keeps them all. --uninstall does not take that answer for a
+    GCM running, and asks the person instead, as the tests of it hold to (#638)."""
+    programs = programs_without(rig.root, "flock")
+    for tag in ("v1.0.0", "v1.1.0", "v1.2.0"):
+        rig.release(tag)
+        rig.install(PATH=f"{rig.fakebin}:{programs}")
+
+    assert rig.installed() == ["v1.0.0", "v1.1.0", "v1.2.0"]
+    assert rig.link("current") == "versions/v1.2.0"
+
+
 def test_runs_from_inside_a_version_it_removes(rig: Rig) -> None:
     """git refuses to start in a folder that is gone, and two versions go here."""
     rig.release("v1.0.0")
@@ -1339,3 +1461,123 @@ def test_uninstall_with_nothing_installed(rig: Rig) -> None:
 
     assert "nothing to remove" in done.stdout
     assert not rig.home.joinpath(".local").exists()
+
+
+# -- uninstalling beside an install, and where flock is missing (#638) -----------------------
+
+
+def test_uninstall_never_runs_beside_an_install(rig: Rig) -> None:
+    """It takes the lock an install takes, so it is refused while another run holds it, and
+    removes none of what that run is adding to."""
+    rig.release("v1.0.0")
+    rig.install()
+    before = paths_under(rig.home)
+
+    with (rig.gcm_home / "install.lock").open("w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        done = rig.install("--uninstall", ok=False)
+
+    assert done.returncode == 1
+    assert done.stderr == (
+        "install.sh: another run of install.sh is installing GCM, or removing it\n"
+    )
+    assert done.stdout == ""
+    assert paths_under(rig.home) == before
+
+
+def test_uninstall_holds_the_lock_until_the_rest_is_gone(rig: Rig) -> None:
+    """The lock's file is in the folder removed, so it goes last, with the folder: at each
+    removal in it the lock is held, and by the last, the folder's own, the clone and the
+    versions, nearly all of it, are gone. Read from a fake rm that notes it before each."""
+    rig.release("v1.0.0")
+    rig.install()
+    rm = rig.fakebin / "rm"
+    rm.write_text(NOTING_RM, encoding="utf-8")
+    rm.chmod(0o755)
+
+    rig.install("--uninstall", FAKE_RM_FOLDER=str(rig.gcm_home))
+
+    notes = [line for line in rig.log.read_text().splitlines() if line.startswith("lock ")]
+    assert notes, "no removal in GCM's folder was noted"
+    assert [note for note in notes if not note.startswith("lock held; ")] == [], notes
+    assert {"repo", "versions"}.isdisjoint(notes[-1].split()), notes
+    assert not rig.gcm_home.exists()
+
+
+@pytest.mark.parametrize("has_flock", [True, False], ids=["flock", "no flock"])
+def test_uninstall_without_gcms_folder_makes_none_and_asks_nothing(
+    rig: Rig, has_flock: bool
+) -> None:
+    """The lock's file is in that folder, so with none there is nothing to lock, nor anything
+    to ask about: the launcher and the entry go, first as they are left when the folder is
+    removed by hand, then with nothing at all, and no folder is made."""
+    rig.release("v1.0.0")
+    rig.install()
+    shutil.rmtree(rig.gcm_home)
+    env = {} if has_flock else {"PATH": f"{rig.fakebin}:{programs_without(rig.root, 'flock')}"}
+
+    alone, shown = rig.install_on_terminal(None, "--uninstall", **env)
+
+    assert shown == ""
+    assert f"Removed {rig.launcher}." in alone.stdout
+    assert f"Removed {rig.desktop_entry}." in alone.stdout
+    assert f"Removed {rig.gcm_home}." not in alone.stdout
+    assert not rig.launcher.exists()
+    assert not rig.desktop_entry.exists()
+    assert not rig.gcm_home.exists()
+
+    nothing, shown = rig.install_on_terminal(None, "--uninstall", **env)
+
+    assert shown == ""
+    assert "nothing to remove" in nothing.stdout
+    assert not rig.gcm_home.exists()
+
+
+@pytest.mark.parametrize(
+    ("answer", "removes"),
+    [("y", True), ("", False), ("n", False)],
+    ids=["y", "enter alone", "n"],
+)
+def test_uninstall_without_flock_asks_first(rig: Rig, answer: str, removes: bool) -> None:
+    """Nothing tells it whether GCM runs, so it says so and asks, and goes on only for a yes,
+    which the optional programs' question is held to as well, in the same function."""
+    rig.release("v1.0.0")
+    rig.install()
+    before = paths_under(rig.home)
+    path = f"{rig.fakebin}:{programs_without(rig.root, 'flock')}"
+
+    done, shown = rig.install_on_terminal(answer, "--uninstall", PATH=path, ok=removes)
+
+    assert shown == f"{UNINSTALL_QUESTION}{answer}\n"
+    if removes:
+        assert done.stderr == ""
+        assert not rig.gcm_home.exists()
+        assert not rig.launcher.exists()
+        assert not rig.desktop_entry.exists()
+    else:
+        assert done.returncode == 1
+        assert done.stderr == "install.sh: GCM was not removed. Close it, and run this again.\n"
+        assert paths_under(rig.home) == before
+
+
+@pytest.mark.parametrize("installed", [True, False], ids=["a version", "a clone alone"])
+def test_uninstall_without_flock_or_a_terminal_removes_nothing(rig: Rig, installed: bool) -> None:
+    """Nobody can answer, so it does not guess, and says what it did not do. It asks of a
+    folder with no version in it too, as an install at work may not have added its first."""
+    rig.release("v1.0.0")
+    if installed:
+        rig.install()
+    else:
+        (rig.gcm_home / "repo").mkdir(parents=True)
+    before = paths_under(rig.home)
+    path = f"{rig.fakebin}:{programs_without(rig.root, 'flock')}"
+
+    done = rig.install("--uninstall", PATH=path, ok=False)
+
+    assert done.returncode == 1
+    assert done.stderr == (
+        f"install.sh: {CANNOT_TELL}, and there is no terminal to ask on. GCM was not removed. "
+        "Close both, and run this again in a terminal.\n"
+    )
+    assert done.stdout == ""
+    assert paths_under(rig.home) == before

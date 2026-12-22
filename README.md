@@ -159,6 +159,11 @@ This removes the clone, the command and the menu entry, and refuses while GCM is
 It keeps GCM's configuration, with your hosts, in `~/.config/gcm` or `~/.gcm`, and the
 packages apt installed.
 
+It also refuses while another run of the script is installing GCM. Where `flock` is not
+installed, it cannot tell whether GCM is running, or whether another run is installing it, so
+it says so and asks whether to remove GCM now, and goes on only if you answer `y` or `yes`.
+With no terminal to ask on, it removes nothing.
+
 ### Building a .deb instead
 
 A `.deb` installs GCM for every user of the computer, and does not update itself.
