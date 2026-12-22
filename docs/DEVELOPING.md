@@ -263,9 +263,10 @@ keyboard and pointer focus mid-run:
 sudo apt install xvfb
 ```
 
-Without it the suite still passes, but those windows appear on your real display. To
-force the real display -- which is what you want when measuring against the compositor
-GCM actually ships on -- set:
+Without it the suite still passes, but the real-GTK tests skip: the run clears `DISPLAY` and
+`WAYLAND_DISPLAY` rather than letting their windows reach your real display (#603), and says so
+on stderr. CI installs `xvfb`, so a skip there fails the run. To force the real display -- which
+is what you want when measuring against the compositor GCM actually ships on -- set:
 
 ```bash
 GCM_TEST_REAL_DISPLAY=1 doit code_test

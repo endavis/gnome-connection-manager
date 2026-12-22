@@ -16,6 +16,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
+from tests import conftest
+
 REPO = Path(__file__).resolve().parents[1]
 
 # What `main()` sets, with `setdefault`, and a shell in a GCM tab therefore inherits.
@@ -66,3 +70,28 @@ def test_a_pytest_started_with_the_data_paths_set_runs_without_them(tmp_path: Pa
     output = result.stdout + result.stderr
     assert result.returncode == 0, output
     assert "1 passed" in result.stdout, output
+
+
+def test_without_xvfb_the_hook_takes_the_desktop_display_away(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """With no Xvfb the hook clears DISPLAY and WAYLAND_DISPLAY, so no window reaches the desktop.
+
+    The hook used to return early and keep the developer's display (#603). The run is made in
+    a dict standing in for `os.environ`, so nothing of the real environment changes, and
+    `xdisplay.start` is stubbed to find no Xvfb.
+    """
+    environment = {
+        "DISPLAY": ":0",
+        "WAYLAND_DISPLAY": "wayland-0",
+        "GDK_BACKEND": "wayland",
+        "PATH": os.environ.get("PATH", ""),
+    }
+    monkeypatch.setattr(os, "environ", environment)
+    monkeypatch.setattr(conftest.xdisplay, "start", lambda: None)
+
+    conftest.pytest_configure(None)
+
+    assert "DISPLAY" not in environment
+    assert "WAYLAND_DISPLAY" not in environment
+    assert "xvfb" in capsys.readouterr().err

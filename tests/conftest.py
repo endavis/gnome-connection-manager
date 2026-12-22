@@ -89,8 +89,17 @@ def pytest_configure(config):
         return
     started = xdisplay.start()
     if started is None:
-        # No Xvfb, or it failed to come up. Fall back to whatever display is already
-        # there rather than turning a focus annoyance into a broken test run.
+        # No Xvfb, or it failed to come up. Keeping the developer's display would let the
+        # real-GTK scenarios map their windows on it, and on Wayland GTK takes the session
+        # itself whenever WAYLAND_DISPLAY is set (#603). So clear both: the display-gated
+        # tests then skip, and CI, which installs xvfb, still fails on a skip.
+        os.environ.pop("DISPLAY", None)
+        os.environ.pop("WAYLAND_DISPLAY", None)
+        print(
+            "GCM tests: Xvfb not found, so the real-GTK tests are skipped. Install the "
+            "xvfb package, or set GCM_TEST_REAL_DISPLAY=1 to use your display.",
+            file=sys.stderr,
+        )
         return
     _xvfb_process, display = started
     os.environ["DISPLAY"] = display
