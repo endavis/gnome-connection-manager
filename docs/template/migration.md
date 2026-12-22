@@ -147,6 +147,7 @@ See [Template Management](manage.md) for full documentation on the management sc
 - **Update `[tool.mutmut]`.** Point `pytest_add_cli_args_test_selection` in `pyproject.toml` at your own package tests; it lists the skeleton tests.
 - **Merge `tests/conftest.py` by hand.** If you have your own, `--ignore-existing` kept it. The shipped tests need the template's fixtures: `mock_subprocess` and the autouse `_no_unmocked_subprocess` and `_hermetic_path`. Copy them in from the template clone's `conftest.py`.
 - `tests/test_documented_paths.py` flags the `deprecate-api` and `property-tests` skills, which name `tests/test_core.py` and `tests/template/test_properties.py` as examples. Repoint those references at your own files.
+- **If your `tests/` directory holds an `__init__.py`,** keep `pythonpath = [".", "tests"]` in `[tool.pytest.ini_options]`: the shipped tests import their helpers by bare name (#1448). Add your own mypy options to `[tool.mypy]`, for example `mypy_path = ["src", "tests"]` with `explicit_package_bases = true`; the template does not set them. See [Consumer Notes](consumer-notes.md).
 - If moving from a flat layout to `src/`, you may need to adjust imports in your tests.
 - Ensure `dodo.py` and workflows point coverage to the correct package (handled by `configure.py`, but worth double-checking).
 
@@ -155,7 +156,7 @@ See [Template Management](manage.md) for full documentation on the management sc
 
 ### 8) Tasks and CI
 - Local tasks: `doit code_check` runs format (ruff), lint, mypy, tests.
-- Workflows: `ci.yml` runs checks; `release.yml` triggers on stable `v*` tags; `testpypi.yml` triggers on prerelease `v*-<pre>` tags.
+- Workflows: `ci.yml` runs checks; `release.yml` triggers on stable `vX.Y.Z` tags; `testpypi.yml` triggers on PEP 440 prerelease tags such as `v0.1.0a0`, `v0.1.0b1`, `v0.1.0rc0` and `v0.1.0.dev2`.
 
 ### 9) Docs & Badges
 - Check `README.md`: Restore your project description, but keep the new badges (links were updated by `configure.py`).
@@ -175,8 +176,8 @@ See [Template Management](manage.md) for full documentation on the management sc
 ### 11) Commit the Migration
 
 Commit and push before configuring GitHub. The next step reads the workflows and labels
-you just brought in, and branch protection will require status checks that must exist on
-the remote first.
+you just brought in, and branch protection will require the `require-label` and `ci-complete` status checks, which
+must exist on the remote first.
 
 ### 12) Configure the GitHub Repository
 
@@ -194,11 +195,11 @@ This applies:
 
 | Applied | Covers |
 | :--- | :--- |
-| Repository settings | Description, features (issues, discussions, wiki), merge options |
-| Security settings | Secret scanning, push protection, Dependabot security updates |
-| Branch protection | Rulesets on `main` — required reviews, required status checks, no force pushes |
-| Labels | Replicated from the template repository |
-| GitHub Pages | Enabled for the documentation site |
+| Repository settings | Features (issues, discussions, wiki), merge options, from `.github/repo-settings.toml`; the description is left alone |
+| Security settings | Secret scanning, push protection, Dependabot security updates, from the same file |
+| Branch protection | Ruleset on `main` from the same file — pull requests, the `require-label` and `ci-complete` status checks, no force pushes |
+| Labels | Reconciled from the project's own `.github/labels.yml`; `manage.py repo` fails when `uv` or that file is missing |
+| GitHub Pages | Created from the `[pages]` table when no site exists and its branch does |
 
 It reads your GitHub user and repository from `.config/pyproject_template/settings.toml`,
 which step 3 wrote. Some settings are unavailable on private repositories without GitHub

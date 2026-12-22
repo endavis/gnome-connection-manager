@@ -57,6 +57,10 @@ A coupling guard (`_emit_coupling_warnings`) warns when a drifted non-owned test
 tooling that has also drifted, so users know to run `bootstrap --sync` before adopting
 that test.
 
+The generated-project checks test in `tests/template/` verifies the list of removed files: it generates a
+project with `run_configure` and `cleanup`, then runs the project's own lint, type check, test
+collection and doc tests in it (#1466).
+
 ## Consequences
 - **Downstream projects carry no tests for the *management suite*.** The suite
   (`manage.py`, `check_template_updates.py`, `cleanup.py`, …) still ships via
@@ -93,6 +97,9 @@ that test.
 - Issue #731: `configure.py`/`setup_repo.py` shed tests the spawned project's coverage gate
   depends on (PR #732) — established the membership test recorded above
 - Issue #691: `configure.py` and `cleanup.py` disagree on what is template-owned
+- Issue #1406: `cleanup --all` keeps `.config/pyproject_template/` and records the removed suite paths in `sync-exclude.toml`, so the shipped doc tests pass in a cleaned project ([ADR-9026](9026-doc-scanning-tests-honor-sync-excludetoml-and-discover-markdown-via-git.md))
+- Issue #1415: `cleanup --setup` records its four removed paths in `sync-exclude.toml`, fixes the nav and the TOC, so the shipped doc tests pass in a project that ran it ([ADR-9026](9026-doc-scanning-tests-honor-sync-excludetoml-and-discover-markdown-via-git.md))
+- Issue #1405: the wizard configures through `run_configure`, so `configure.py` is the one implementation of placeholder replacement and shedding
 - Issue #1090: `tools/doit/upstream.py` is a second shipped copy of `TEMPLATE_REPO` (the first is the update-check hook, #1086); the template-owned `tests/template/test_utils.py` keeps both equal to `tools/pyproject_template/utils.py`
 
 ## Related Documentation

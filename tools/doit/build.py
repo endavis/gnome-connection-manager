@@ -2,6 +2,7 @@
 
 import os
 import platform
+import re
 import shutil
 import subprocess  # nosec B404  # subprocess is required to build/install/run the wheel
 import sys
@@ -51,10 +52,97 @@ def _run_uv_publish() -> bool:
     return result.returncode == 0
 
 
+_TAG_VERSION_PATTERN = r"\d+\.\d+\.\d+(?:[ab]\d+|rc\d+|\.dev\d+|-(?:alpha|beta|rc)\.\d+)?"
+_TAG_PLACEHOLDERS = {
+    "version": _TAG_VERSION_PATTERN,
+    "major": r"\d+",
+    "minor": r"\d+",
+    "patch": r"\d+",
+}
+
+
+def _tag_format(pyproject_path: Path = Path("pyproject.toml")) -> str:
+    """Return ``[tool.commitizen] tag_format`` from ``pyproject_path``, default ``$version``."""
+    try:
+        data = _load_pyproject(pyproject_path)
+    except ValueError:
+        return "$version"
+    value = data.get("tool", {}).get("commitizen", {}).get("tag_format")
+    return value if isinstance(value, str) and value else "$version"
+
+
+def _tag_regex(tag_format: str) -> re.Pattern[str]:
+    """Build a full-match regex for tags made by commitizen's ``tag_format``.
+
+    ``$version`` and ``${version}`` (also major, minor, patch) become a version
+    pattern; every other character is matched literally.
+    """
+    parts = re.split(r"\$\{(\w+)\}|\$(\w+)", tag_format)
+    out = ""
+    # re.split with two groups yields: literal, g1, g2, literal, g1, g2, ...
+    for i in range(0, len(parts), 3):
+        out += re.escape(parts[i])
+        if i + 2 < len(parts):
+            name = parts[i + 1] or parts[i + 2]
+            out += _TAG_PLACEHOLDERS.get(name, re.escape(f"${name}"))
+    return re.compile(out)
+
+
+def _prepare_publish_build() -> bool:
+    """Check the tree is a clean tagged release, empty ``dist/``, then ``uv build``.
+
+    Returns ``False`` (so doit stops before ``uv publish``) with a printed message
+    when the tree is dirty, HEAD carries no release tag in the project's own
+    ``tag_format``, ``dist`` is a symlink, or the build fails. Only the content
+    of the project's own ``dist/`` is removed (#1457).
+    """
+    console = Console()
+
+    status = subprocess.run(
+        ["git", "status", "--porcelain"], capture_output=True, text=True, check=False
+    )
+    if status.returncode != 0 or status.stdout.strip():
+        console.print("[bold red]❌ Refusing to publish: working tree is not clean.[/bold red]")
+        console.print(verbatim(status.stdout + status.stderr))
+        return False
+
+    tags = subprocess.run(
+        ["git", "tag", "--points-at", "HEAD"], capture_output=True, text=True, check=False
+    )
+    tag_format = _tag_format()
+    pattern = _tag_regex(tag_format)
+    if tags.returncode != 0 or not any(pattern.fullmatch(t) for t in tags.stdout.split()):
+        console.print(
+            verbatim(
+                f"❌ Refusing to publish: HEAD has no release tag matching tag_format "
+                f"'{tag_format}'. Check out the release tag first.",
+                "bold red",
+            )
+        )
+        return False
+
+    dist = Path("dist")
+    if dist.is_symlink():
+        console.print("[bold red]❌ Refusing to publish: dist is a symlink.[/bold red]")
+        return False
+    dist.mkdir(exist_ok=True)
+    for entry in dist.iterdir():
+        if entry.is_dir() and not entry.is_symlink():
+            shutil.rmtree(entry)
+        else:
+            entry.unlink()
+
+    build = subprocess.run(["uv", "build"], check=False)
+    if build.returncode != 0:
+        console.print("[bold red]❌ uv build failed; not publishing.[/bold red]")
+        return False
+    return True
+
+
 def task_package_publish() -> dict[str, Any]:
     """Build and publish package to PyPI."""
     return {
-        "actions": ["uv build", _run_uv_publish],
+        "actions": [_prepare_publish_build, _run_uv_publish],
         "title": title_with_actions,
     }
 

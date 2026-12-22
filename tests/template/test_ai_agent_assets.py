@@ -1,31 +1,34 @@
-"""Tests for AI agent workflow assets checked into the template."""
+"""Tests for AI agent workflow assets checked into the template.
+
+The shared skills are not listed here: `test_skills_sync.py` and `test_skill_structure.py` go
+through `SHARED_SKILLS`, so a new skill is checked without a new test. Docs are checked for the
+files, tools and skills they name, not for how a sentence is worded (#1486).
+"""
 
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import tomllib
 from pathlib import Path
+from typing import Any
 
 import pytest
-from agent_roster import agent_is_present, present_agents, skip_if_absent
+from agent_roster import ALL_AGENTS, agent_is_present, present_agents, skip_if_absent
+from skill_doc import code_spans
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+AI_DOCS = REPO_ROOT / "docs" / "development" / "ai"
 
-
-def test_codex_workflow_skills_exist() -> None:
-    """Codex workflow skills should be present in the repo skills directory."""
-    skip_if_absent("codex")
-
-    skill_paths = [
-        REPO_ROOT / ".agents" / "skills" / "codex-review" / "SKILL.md",
-        REPO_ROOT / ".agents" / "skills" / "codex-adversarial-review" / "SKILL.md",
-        REPO_ROOT / ".agents" / "skills" / "implement-issue" / "SKILL.md",
-    ]
-
-    for skill_path in skill_paths:
-        assert skill_path.exists(), f"Missing Codex skill: {skill_path}"
+# The file that wires the dangerous-command hook for each agent.
+HOOK_WIRING = {
+    "claude": ".claude/settings.json",
+    "codex": ".codex/config.toml",
+    "copilot": ".github/hooks/copilot-hooks.json",
+    "antigravity": ".agents/hooks.json",
+}
 
 
 GH_RULES = REPO_ROOT / ".codex" / "rules" / "gh.rules"
@@ -85,25 +88,6 @@ def test_codex_gh_rules_parse_and_match(command: str, allowed: bool) -> None:
     assert (decision == "allow") is allowed, result.stdout
 
 
-def test_multi_orchestrator_files_exist() -> None:
-    """multi-* orchestrators exist for every host this project wires.
-
-    Each orchestrator is a single shared skill, written once in `.agents/skills/`
-    (read directly by Codex, Antigravity, and Copilot) and generated for Claude at
-    `.claude/skills/` by `doit agent_skills_sync` (#975). A project that keeps fewer
-    hosts is checked against the hosts it kept (#690).
-    """
-    actions = ("plan", "review", "adversarial-review")
-    paths: list[Path] = []
-    if agent_is_present("claude"):
-        paths += [REPO_ROOT / ".claude" / "skills" / f"multi-{a}" / "SKILL.md" for a in actions]
-    if agent_is_present("codex") or agent_is_present("antigravity") or agent_is_present("copilot"):
-        paths += [REPO_ROOT / ".agents" / "skills" / f"multi-{a}" / "SKILL.md" for a in actions]
-
-    for path in paths:
-        assert path.exists(), f"Missing multi-orchestrator file: {path}"
-
-
 def test_self_action_grid_exists() -> None:
     """Every wired agent has its self-action files.
 
@@ -127,233 +111,6 @@ def test_self_action_grid_exists() -> None:
         for action in actions:
             path = layouts[agent](action)
             assert path.exists(), f"Missing self-action file: {path}"
-
-
-def test_template_sync_exists_on_every_wired_surface() -> None:
-    """`template-sync` is the entry point to the template upgrade, on every host.
-
-    `.agents/skills/` is the source Codex, Antigravity and Copilot read; Claude
-    reads `.claude/skills/`, generated from it byte for byte by `doit
-    agent_skills_sync` (#972). There is no `.copilot/commands/` copy because that
-    path is never loaded — see `.copilot/README.md`.
-    """
-    paths: list[Path] = []
-    if agent_is_present("claude"):
-        paths.append(REPO_ROOT / ".claude" / "skills" / "template-sync" / "SKILL.md")
-    if any(agent_is_present(a) for a in ("codex", "antigravity", "copilot")):
-        paths.append(REPO_ROOT / ".agents" / "skills" / "template-sync" / "SKILL.md")
-
-    for path in paths:
-        assert path.exists(), f"Missing template-sync file: {path}"
-
-
-def test_template_migrate_exists_on_every_wired_surface() -> None:
-    """`template-migrate` plans an existing project's move onto the template.
-
-    Same two-surface layout as `template-sync`, but this one is meant to be
-    copied into a project that does not use the template yet — so the template
-    is only its distribution point.
-    """
-    paths: list[Path] = []
-    if agent_is_present("claude"):
-        paths.append(REPO_ROOT / ".claude" / "skills" / "template-migrate" / "SKILL.md")
-    if any(agent_is_present(a) for a in ("codex", "antigravity", "copilot")):
-        paths.append(REPO_ROOT / ".agents" / "skills" / "template-migrate" / "SKILL.md")
-
-    for path in paths:
-        assert path.exists(), f"Missing template-migrate file: {path}"
-
-
-def test_add_dependency_exists_on_every_wired_surface() -> None:
-    """`add-dependency` walks an agent through a new dependency it cannot add itself.
-
-    Same two-surface layout as `template-sync`. It ships to downstream projects,
-    which is who adds dependencies, so it is not in `cleanup.SETUP_FILES` (#829).
-    """
-    paths: list[Path] = []
-    if agent_is_present("claude"):
-        paths.append(REPO_ROOT / ".claude" / "skills" / "add-dependency" / "SKILL.md")
-    if any(agent_is_present(a) for a in ("codex", "antigravity", "copilot")):
-        paths.append(REPO_ROOT / ".agents" / "skills" / "add-dependency" / "SKILL.md")
-
-    for path in paths:
-        assert path.exists(), f"Missing add-dependency file: {path}"
-
-
-def test_mutation_triage_exists_on_every_wired_surface() -> None:
-    """`mutation-triage` turns a mutmut survivor or an uncovered line into a behavior test.
-
-    Same two-surface layout as `add-dependency` (#830): `doit code_mutate` and `doit
-    code_coverage` are both informational, so nothing stops a survivor being declared
-    equivalent with no reason, or a line staying uncovered forever. It ships to
-    downstream projects, which is who runs `doit code_mutate`, so it is not in
-    `cleanup.SETUP_FILES`.
-    """
-    paths: list[Path] = []
-    if agent_is_present("claude"):
-        paths.append(REPO_ROOT / ".claude" / "skills" / "mutation-triage" / "SKILL.md")
-    if any(agent_is_present(a) for a in ("codex", "antigravity", "copilot")):
-        paths.append(REPO_ROOT / ".agents" / "skills" / "mutation-triage" / "SKILL.md")
-
-    for path in paths:
-        assert path.exists(), f"Missing mutation-triage file: {path}"
-
-
-def test_property_tests_exists_on_every_wired_surface() -> None:
-    """`property-tests` walks an agent through picking and pinning a Hypothesis property.
-
-    Same two-surface layout as `add-dependency`. It ships to downstream projects,
-    which is who writes property tests, so it is not in `cleanup.SETUP_FILES` (#831).
-    """
-    paths: list[Path] = []
-    if agent_is_present("claude"):
-        paths.append(REPO_ROOT / ".claude" / "skills" / "property-tests" / "SKILL.md")
-    if any(agent_is_present(a) for a in ("codex", "antigravity", "copilot")):
-        paths.append(REPO_ROOT / ".agents" / "skills" / "property-tests" / "SKILL.md")
-
-    for path in paths:
-        assert path.exists(), f"Missing property-tests file: {path}"
-
-
-def test_deprecate_api_exists_on_every_wired_surface() -> None:
-    """`deprecate-api` warns callers off a public name before a later release removes it.
-
-    Same two-surface layout as `template-sync`. It ships to downstream projects, which is who
-    retires their own public API, so it is not in `cleanup.SETUP_FILES` (#832).
-    """
-    paths: list[Path] = []
-    if agent_is_present("claude"):
-        paths.append(REPO_ROOT / ".claude" / "skills" / "deprecate-api" / "SKILL.md")
-    if any(agent_is_present(a) for a in ("codex", "antigravity", "copilot")):
-        paths.append(REPO_ROOT / ".agents" / "skills" / "deprecate-api" / "SKILL.md")
-
-    for path in paths:
-        assert path.exists(), f"Missing deprecate-api file: {path}"
-
-
-def test_python_version_bump_exists_on_every_wired_surface() -> None:
-    """`python-version-bump` keeps the seven Python-version settings from drifting apart.
-
-    Same two-surface layout as `add-dependency`. It ships to downstream projects, which are who
-    bump Python versions, so it is not in `cleanup.SETUP_FILES` (#833).
-    """
-    paths: list[Path] = []
-    if agent_is_present("claude"):
-        paths.append(REPO_ROOT / ".claude" / "skills" / "python-version-bump" / "SKILL.md")
-    if any(agent_is_present(a) for a in ("codex", "antigravity", "copilot")):
-        paths.append(REPO_ROOT / ".agents" / "skills" / "python-version-bump" / "SKILL.md")
-
-    for path in paths:
-        assert path.exists(), f"Missing python-version-bump file: {path}"
-
-
-def test_security_triage_exists_on_every_wired_surface() -> None:
-    """`security-triage` triages bandit and pip-audit findings instead of silencing them.
-
-    Same two-surface layout as `template-sync`. It ships to downstream projects, which is who
-    triages their own scanner findings, so it is not in `cleanup.SETUP_FILES` (#834).
-    """
-    paths: list[Path] = []
-    if agent_is_present("claude"):
-        paths.append(REPO_ROOT / ".claude" / "skills" / "security-triage" / "SKILL.md")
-    if any(agent_is_present(a) for a in ("codex", "antigravity", "copilot")):
-        paths.append(REPO_ROOT / ".agents" / "skills" / "security-triage" / "SKILL.md")
-
-    for path in paths:
-        assert path.exists(), f"Missing security-triage file: {path}"
-
-
-def test_dead_code_triage_exists_on_every_wired_surface() -> None:
-    """`dead-code-triage` walks an agent through a vulture finding before it deletes anything.
-
-    Same two-surface layout as `add-dependency`. It ships to downstream projects,
-    which is who runs `doit code_check` against their own vulture findings, so it is
-    not in `cleanup.SETUP_FILES` (#835).
-    """
-    paths: list[Path] = []
-    if agent_is_present("claude"):
-        paths.append(REPO_ROOT / ".claude" / "skills" / "dead-code-triage" / "SKILL.md")
-    if any(agent_is_present(a) for a in ("codex", "antigravity", "copilot")):
-        paths.append(REPO_ROOT / ".agents" / "skills" / "dead-code-triage" / "SKILL.md")
-
-    for path in paths:
-        assert path.exists(), f"Missing dead-code-triage file: {path}"
-
-
-def test_perf_change_exists_on_every_wired_surface() -> None:
-    """`perf-change` walks an agent through a measured baseline, profile and comparison.
-
-    Same two-surface layout as `add-dependency`. It ships to downstream projects, which is who
-    makes performance changes, so it is not in `cleanup.SETUP_FILES` (#836).
-    """
-    paths: list[Path] = []
-    if agent_is_present("claude"):
-        paths.append(REPO_ROOT / ".claude" / "skills" / "perf-change" / "SKILL.md")
-    if any(agent_is_present(a) for a in ("codex", "antigravity", "copilot")):
-        paths.append(REPO_ROOT / ".agents" / "skills" / "perf-change" / "SKILL.md")
-
-    for path in paths:
-        assert path.exists(), f"Missing perf-change file: {path}"
-
-
-def test_ci_triage_exists_on_every_wired_surface() -> None:
-    """`ci-triage` walks an agent through a CI failure or slowdown (#1330).
-
-    Same two-surface layout as `perf-change`.
-    """
-    paths: list[Path] = []
-    if agent_is_present("claude"):
-        paths.append(REPO_ROOT / ".claude" / "skills" / "ci-triage" / "SKILL.md")
-    if any(agent_is_present(a) for a in ("codex", "antigravity", "copilot")):
-        paths.append(REPO_ROOT / ".agents" / "skills" / "ci-triage" / "SKILL.md")
-
-    for path in paths:
-        assert path.exists(), f"Missing ci-triage file: {path}"
-
-
-def test_merge_pr_exists_on_every_wired_surface() -> None:
-    """`merge-pr` merges a green, labelled PR and closes the issues it fully addresses (#1062).
-
-    Same two-surface layout as `perf-change`.
-    """
-    paths: list[Path] = []
-    if agent_is_present("claude"):
-        paths.append(REPO_ROOT / ".claude" / "skills" / "merge-pr" / "SKILL.md")
-    if any(agent_is_present(a) for a in ("codex", "antigravity", "copilot")):
-        paths.append(REPO_ROOT / ".agents" / "skills" / "merge-pr" / "SKILL.md")
-
-    for path in paths:
-        assert path.exists(), f"Missing merge-pr file: {path}"
-
-
-def test_create_pr_exists_on_every_wired_surface() -> None:
-    """`create-pr` opens a branch's PR from the template with `Addresses #N` (#1386).
-
-    Same two-surface layout as `merge-pr`.
-    """
-    paths: list[Path] = []
-    if agent_is_present("claude"):
-        paths.append(REPO_ROOT / ".claude" / "skills" / "create-pr" / "SKILL.md")
-    if any(agent_is_present(a) for a in ("codex", "antigravity", "copilot")):
-        paths.append(REPO_ROOT / ".agents" / "skills" / "create-pr" / "SKILL.md")
-
-    for path in paths:
-        assert path.exists(), f"Missing create-pr file: {path}"
-
-
-def test_implement_issues_exists_on_every_wired_surface() -> None:
-    """`implement-issues` runs several issues in parallel worktrees (#1097).
-
-    Same two-surface layout as `merge-pr`.
-    """
-    paths: list[Path] = []
-    if agent_is_present("claude"):
-        paths.append(REPO_ROOT / ".claude" / "skills" / "implement-issues" / "SKILL.md")
-    if any(agent_is_present(a) for a in ("codex", "antigravity", "copilot")):
-        paths.append(REPO_ROOT / ".agents" / "skills" / "implement-issues" / "SKILL.md")
-
-    for path in paths:
-        assert path.exists(), f"Missing implement-issues file: {path}"
 
 
 def test_retired_self_action_aliases_are_removed() -> None:
@@ -423,71 +180,74 @@ def test_retired_workflow_step_aliases_are_removed() -> None:
         assert not path.exists(), f"Retired workflow step file should not exist: {path}"
 
 
-def test_codex_config_keeps_shared_dangerous_command_hook() -> None:
-    """Codex config should keep the shared dangerous-command hook wired."""
-    skip_if_absent("codex")
+def _codex_config() -> dict[str, Any]:
+    config: dict[str, Any] = tomllib.loads(
+        (REPO_ROOT / ".codex" / "config.toml").read_text(encoding="utf-8")
+    )
+    return config
 
-    config = (REPO_ROOT / ".codex" / "config.toml").read_text(encoding="utf-8")
+
+def test_codex_config_keeps_shared_dangerous_command_hook() -> None:
+    """Codex config should keep the shared dangerous-command hook wired for commands and edits."""
+    skip_if_absent("codex")
+    config = _codex_config()
 
     # `codex_hooks` is the deprecated spelling; Codex warns on it and would
     # silently stop running the hook if it were removed (#681).
-    assert "hooks = true" in config
-    # Match the assignment, not the bare word: the config explains the rename
-    # in a comment, which a substring check would trip over.
-    assert "codex_hooks = true" not in config
-    assert "[[hooks.PreToolUse]]" in config
-    assert "block-dangerous-commands.py" in config
+    assert config["features"]["hooks"] is True
+    assert "codex_hooks" not in config["features"]
+
+    wired = [
+        group["matcher"]
+        for group in config["hooks"]["PreToolUse"]
+        if any("block-dangerous-commands.sh" in hook["command"] for hook in group["hooks"])
+    ]
+    for tool in ("Bash", "apply_patch"):
+        assert any(re.search(matcher, tool) for matcher in wired), f"no hook on {tool}"
 
 
 def test_codex_config_uses_current_schema() -> None:
     """Codex config should avoid obsolete keys from older Codex releases."""
     skip_if_absent("codex")
+    config = _codex_config()
 
-    config = (REPO_ROOT / ".codex" / "config.toml").read_text(encoding="utf-8")
-
-    assert 'approval_policy = "on-request"' in config
+    # A string: the old schema had an `[[approval_policy]]` table here.
+    assert config["approval_policy"] == "on-request"
     assert "default_policy" not in config
-    assert "[[approval_policy]]" not in config
-    assert "[shell_env_policy]" not in config
+    assert "shell_env_policy" not in config
 
 
-def test_ai_setup_documents_codex_skills_workflow() -> None:
-    """AI setup docs should describe the Codex skills-based workflow."""
-    content = (REPO_ROOT / "docs" / "development" / "AI_SETUP.md").read_text(encoding="utf-8")
-
-    assert ".agents/skills" in content
-    assert "$codex-review" in content
-    assert "shared dangerous-command hook" in content
-
-
-def test_slash_commands_doc_mentions_codex_skills_instead_of_custom_commands() -> None:
-    """Workflow docs should describe Codex via skills rather than custom slash commands."""
-    content = (REPO_ROOT / "docs" / "development" / "ai" / "slash-commands.md").read_text(
-        encoding="utf-8"
-    )
-
-    assert "repo-scoped skills" in content
-    assert "/skills" in content
-    assert "$codex-review" in content
+@pytest.mark.parametrize("agent", ALL_AGENTS)
+@pytest.mark.parametrize(
+    "doc",
+    [
+        REPO_ROOT / "docs" / "development" / "AI_SETUP.md",
+        AI_DOCS / "command-blocking.md",
+        AI_DOCS / "enforcement-principles.md",
+    ],
+    ids=lambda p: p.name,
+)
+def test_docs_name_the_file_that_wires_the_hook(doc: Path, agent: str) -> None:
+    """A reader must be able to find where the hook is wired for each agent."""
+    skip_if_absent(agent)
+    assert (REPO_ROOT / HOOK_WIRING[agent]).is_file()
+    spans = code_spans(doc.read_text(encoding="utf-8"))
+    assert any(HOOK_WIRING[agent] in span for span in spans)
 
 
-def test_enforcement_principles_document_codex_hook_support() -> None:
-    """Enforcement docs should reflect current Codex hook support."""
-    content = (REPO_ROOT / "docs" / "development" / "ai" / "enforcement-principles.md").read_text(
-        encoding="utf-8"
-    )
-
-    assert "Codex uses the shared hook" in content
-    assert "no hook support" not in content
-
-
-def test_antigravity_workflow_skills_exist() -> None:
-    """Antigravity self-action skills should be present in the shared .agents/skills directory."""
+def test_command_blocking_doc_names_every_tool_antigravity_hooks() -> None:
+    """The matcher decides which tool calls are checked, so the doc lists the same tools."""
     skip_if_absent("antigravity")
-
-    for action in ("review", "adversarial-review"):
-        skill_path = REPO_ROOT / ".agents" / "skills" / f"antigravity-{action}" / "SKILL.md"
-        assert skill_path.exists(), f"Missing Antigravity skill: {skill_path}"
+    config = json.loads((REPO_ROOT / ".agents" / "hooks.json").read_text(encoding="utf-8"))
+    tools = {
+        tool
+        for group in config.values()
+        for entry in group.get("PreToolUse", [])
+        for tool in entry["matcher"].split("|")
+    }
+    assert tools
+    spans = " ".join(code_spans((AI_DOCS / "command-blocking.md").read_text(encoding="utf-8")))
+    assert {tool for tool in tools if not re.search(rf"\b{tool}\b", spans)} == set()
 
 
 def test_antigravity_hooks_json_wires_shared_hook() -> None:
@@ -589,41 +349,6 @@ def test_stdout_contract_wirings_route_through_the_launcher() -> None:
 
     launcher = REPO_ROOT / "tools" / "hooks" / "ai" / "block-dangerous-commands.sh"
     assert launcher.exists(), f"Missing launcher: {launcher}"
-
-
-def test_docs_document_antigravity_agent() -> None:
-    """AI setup and command-blocking docs should register Antigravity as a supported agent."""
-    ai_setup = (REPO_ROOT / "docs" / "development" / "AI_SETUP.md").read_text(encoding="utf-8")
-    assert "Antigravity" in ai_setup
-    assert ".agents/hooks.json" in ai_setup
-
-    blocking = (REPO_ROOT / "docs" / "development" / "ai" / "command-blocking.md").read_text(
-        encoding="utf-8"
-    )
-    assert ".agents/hooks.json" in blocking
-    assert "write_to_file" in blocking
-
-
-def test_multi_orchestrators_recognize_antigravity() -> None:
-    """Every wired host's multi-* orchestrators offer antigravity as an agent.
-
-    Skipped when the project does not wire Antigravity — there is nothing for the
-    orchestrators to offer (#690).
-    """
-    skip_if_absent("antigravity")
-
-    actions = ("plan", "review", "adversarial-review")
-    multi_files: list[Path] = []
-    if agent_is_present("claude"):
-        multi_files += [
-            REPO_ROOT / ".claude" / "skills" / f"multi-{a}" / "SKILL.md" for a in actions
-        ]
-    multi_files += [REPO_ROOT / ".agents" / "skills" / f"multi-{a}" / "SKILL.md" for a in actions]
-
-    for f in multi_files:
-        content = f.read_text(encoding="utf-8")
-        assert "`antigravity`" in content, f"{f} does not list antigravity as an allowed agent"
-        assert "agy -p" in content, f"{f} has no agy invocation block"
 
 
 def test_template_update_check_is_wired_for_session_start() -> None:

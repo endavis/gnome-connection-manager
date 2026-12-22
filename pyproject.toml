@@ -134,7 +134,7 @@ ignore = [
 # config, which does not select PTH (flake8-use-pathlib) -- hence the 40-odd os.path
 # calls. Our own tools/doit/gcm.py sits in this tree but passes these rules anyway.
 "tools/doit/*" = ["E741", "F401", "PTH"]
-"tools/pyproject_template/*" = ["E741", "F401", "PTH"]
+"tools/pyproject_template/*" = ["E741", "F401", "PTH", "TC"]
 # The agent hooks, vendored as tools/doit/ is. Upstream's config does not select TC
 # (flake8-type-checking) either, which template-update-check.py does not pass (#420),
 # nor PTH, which block-dangerous-commands.py does not pass since #580.
@@ -145,6 +145,7 @@ ignore = [
 # PTH, which test_hook_template_update_check.py does not pass (#420).
 "tests/test_hook_*.py" = ["TC", "PTH"]
 "tests/test_doc_scan.py" = ["TC"]
+"tests/test_doc_doit_commands.py" = ["TC"]
 "tests/test_junit_summary.py" = ["TC"]
 "tests/test_ci_workflow.py" = ["TC"]
 "tests/test_codeql_workflow.py" = ["TC"]
@@ -152,7 +153,8 @@ ignore = [
 "tests/test_dependabot_*.py" = ["TC"]
 "tests/test_mutation_issue.py" = ["TC"]
 # The template's own tests, taken whole into a folder of their own (#324).
-"tests/template/*" = ["TC"]
+"tests/template/*" = ["TC", "PTH"]
+"tests/test_*_skill*.py" = ["TC"]
 
 [tool.ruff.lint.isort]
 # Sorted as the template sorts them, whose `src` is ruff's default, the root and src/ (#324).
@@ -160,8 +162,8 @@ ignore = [
 # helpers the tests taken from it import as modules of their own (#385), are not. Naming
 # tests/ in `src` turned both round, so each file taken had its imports out of order here
 # and in order upstream.
-known-first-party = ["tools"]
-known-third-party = ["agent_roster", "doc_scan"]
+known-first-party = ["dodo", "tools"]
+known-third-party = ["agent_roster", "doc_scan", "hook_loader", "skill_doc"]
 
 [tool.ruff.format]
 quote-style = "double"
@@ -280,7 +282,9 @@ ignore-words-list = "comando,comandos,controles,direccion,erro,historial,mot,req
 testpaths = ["tests"]
 # Put the repo root on sys.path so tests can import tools.doit.* -- the doit tasks are
 # project code and are tested like any other. Matches the template's own setting.
-pythonpath = ["."]
+# "tests" lets the test files import the shared helpers (tests/agent_roster.py) by bare
+# name; with a tests/__init__.py, pytest's rootdir insertion no longer provides that (#1448).
+pythonpath = [".", "tests"]
 python_files = ["test_*.py"]
 python_classes = ["Test*"]
 python_functions = ["test_*"]
@@ -294,6 +298,10 @@ addopts = [
     # registers one, and a system copy that new beside the venv's older platformdirs,
     # which is the one imported, stopped pytest before it collected anything (#252).
     "-p", "no:platformdirs",
+    # Template tests that check what GCM does differently on purpose: its ADRs carry the
+    # gcm tags its documents need, and it does not release through release.yml (#602).
+    "--deselect=tests/template/test_doit_adr.py::TestCreatedAdrFrontmatter::test_body_gets_the_template_frontmatter",
+    "--deselect=tests/test_workflow_gates.py::TestReleaseGates",
 ]
 
 # Coverage
@@ -410,3 +418,16 @@ version_files = [
     "src/gnome_connection_manager/app.py:^app_version",
     "Makefile:^PKG_VERSION",
 ]
+
+[tool.pyproject-fmt]
+# Keep the classifiers declared above. Without this, pyproject-fmt adds a
+# classifier for the newest Python it knows, which can be one the project
+# does not support yet (#1418).
+generate_python_version_classifiers = false
+
+[tool.pyright]
+# Only the floor, which the python-version-bump skill moves with requires-python.
+pythonVersion = "3.12"
+
+[tool.pyproject-template.doit-naming]
+extra-targets = ["app", "lang", "wslg"]

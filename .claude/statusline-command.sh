@@ -33,10 +33,17 @@ input=$(cat)
 model=$(echo "$input" | jq -r '.model.display_name // .model.id // "?"')
 cwd=$(echo "$input" | jq -r '.cwd // empty')
 dir=$(basename "$cwd" 2>/dev/null || echo "?")
-# `gh api` writes the HTTP error body to stdout on failure (only the summary
-# line goes to stderr), so clear the capture on non-zero exit — `|| echo ""`
-# would append to the error body instead of replacing it.
-gh_user=$(gh api user --jq ".login" 2>/dev/null) || gh_user=""
+# GitHub login, cached in the project's tmp/ by a helper found next to this
+# script (docs/development/ai/statusline.md#github-login-cache). Without the
+# helper (a partly synced project) the login is left out. The helper validates
+# the login before it is printed through `printf '%b'` below.
+gh_user=""
+gh_self="${BASH_SOURCE[0]}"; [[ "$gh_self" == */* ]] && gh_dir="${gh_self%/*}" || gh_dir="."
+gh_helper="$gh_dir/../tools/statusline/gh-login.sh"
+if [[ -f "$gh_helper" ]]; then
+    # shellcheck source=/dev/null
+    source "$gh_helper" 2>/dev/null && gh_user=$(statusline_gh_login "$cwd" 2>/dev/null)
+fi
 python_version=$(python -c "import sys; print('.'.join(map(str, sys.version_info[:3])))" 2>/dev/null || echo "")
 
 # Extract Python .venv

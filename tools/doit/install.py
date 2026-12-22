@@ -57,7 +57,12 @@ def task_install_gh() -> dict[str, Any]:
         name="gh",
         repo="cli/cli",
         asset_patterns={},
-        url_template="https://github.com/cli/cli/releases/download/v{version}/gh_{version}_{os}_{arch}.tar.gz",
+        # Asset names as published: gh_<version>_linux_{amd64,arm64}.tar.gz and
+        # gh_<version>_macOS_{amd64,arm64}.zip (note the capital "macOS").
+        url_template={
+            "linux": "https://github.com/cli/cli/releases/download/v{version}/gh_{version}_linux_{arch}.tar.gz",
+            "darwin": "https://github.com/cli/cli/releases/download/v{version}/gh_{version}_macOS_{arch}.zip",
+        },
         extract_binaries=["gh"],
         version_cmd=["gh", "--version"],
         prefer_brew=False,
@@ -69,8 +74,14 @@ def task_install_direnv() -> dict[str, Any]:
     return create_install_task(
         name="direnv",
         repo="direnv/direnv",
-        asset_patterns={"linux": "direnv.linux-amd64"},
+        asset_patterns={},
+        # Asset names as published: direnv.linux-{amd64,arm64}, direnv.darwin-{amd64,arm64}.
+        url_template={
+            "linux": "https://github.com/direnv/direnv/releases/download/v{version}/direnv.linux-{arch}",
+            "darwin": "https://github.com/direnv/direnv/releases/download/v{version}/direnv.darwin-{arch}",
+        },
         version_cmd=["direnv", "--version"],
+        prefer_brew=False,
         post_install_message=_DIRENV_POST_INSTALL_MESSAGE,
     )
 

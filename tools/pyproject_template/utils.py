@@ -91,10 +91,12 @@ def extracted_template_commit(template_dir: Path) -> str | None:
 TEMPLATE_OWNED_TEST_FILES: list[str] = [
     "tests/template/test_pyproject_template_main.py",
     "tests/template/test_check_template_updates.py",
+    "tests/template/test_three_way.py",
     "tests/template/test_cleanup.py",
     "tests/template/test_repo_settings.py",
     "tests/template/test_setup_repo.py",
     "tests/template/test_bootstrap.py",
+    "tests/template/test_bootstrap_terminal.py",
     "tests/template/test_utils.py",
     "tests/template/test_utils_properties.py",
     # Targets consumed by configuration: configure.py is shed by cleanup (it
@@ -121,7 +123,49 @@ TEMPLATE_OWNED_TEST_FILES: list[str] = [
     "tests/template/test_changelog_placeholder.py",
     # Targets reset_changelog, called only by the shed wizards (#1315).
     "tests/template/test_changelog_reset.py",
+    # Imports cleanup's deletion lists to check hook entries against them (#1407).
+    "tests/template/test_precommit_entries_survive_cleanup.py",
+    # Compares configure_placeholders with run_configure (#1405).
+    "tests/template/test_configuration_routes_agree.py",
+    # Cleans a scratch project with cleanup --all and runs the shipped doc tests (#1406).
+    "tests/template/test_shipped_doc_tests_after_cleanup.py",
+    # Configures a scratch project with run_configure and runs its CLI (#1419).
+    "tests/template/test_cli_version_distinct_names.py",
+    # Targets is_template_changelog_state, called only by configure.py (#1447).
+    "tests/template/test_changelog_kept_on_reconfigure.py",
+    # Simulates CRLF text mode against the configuration writers (#1288, #1447).
+    "tests/template/test_configuration_writes_lf.py",
+    # The hook ships, but its line limit is the template maintainers' budget; a
+    # project that extends the hook must not fail CI on it (#1467, ADR-9019).
+    "tests/template/test_hook_size_limit.py",
+    # Generates projects with run_configure and cleanup, then runs their own checks (#1466).
+    "tests/template/test_generated_project_checks.py",
 ]
+
+# Project-managed exclude file: paths or globs of upstream files the downstream
+# project intentionally does not adopt. `cleanup --all` records the paths it
+# deletes here, so the sync check and the shipped doc tests agree on them (#1406).
+SYNC_EXCLUDE_FILE = Path(".config/pyproject_template/sync-exclude.toml")
+
+# The four non-test paths `cleanup --setup` deletes. Exact paths, never globs: the
+# project keeps the rest of `docs/template/` and `tools/pyproject_template/` (#1415).
+SETUP_REMOVED_PATHS = [
+    "bootstrap.py",
+    "tools/pyproject_template/setup_repo.py",
+    "docs/template/new-project.md",
+    "docs/template/migration.md",
+]
+
+# The glob `cleanup --all` records for the template suite. `compare_files` ignores
+# exactly this exclusion for suite files that still exist in the project, so a stale
+# suite installed by `bootstrap.py --sync` is still reported as drift.
+SUITE_EXCLUDE_PATTERN = "tools/pyproject_template/*"
+
+# The exact entry `cleanup --setup` records for `setup_repo.py`. Like the suite glob,
+# `compare_files` ignores it for a copy that is present (`bootstrap.py --sync`
+# reinstalls it). The other `--setup` entries keep their meaning, skip this file, even
+# when the file is present.
+SUITE_ONLY_EXCLUDES = frozenset({SUITE_EXCLUDE_PATTERN, "tools/pyproject_template/setup_repo.py"})
 
 
 CHANGELOG_RESET_CONTENT = """# Changelog
@@ -140,19 +184,41 @@ def reset_changelog(root: Path) -> None:
 
     A spawned project starts its own release history. Release sections copied
     from the template would survive ``cz changelog --incremental`` into the
-    project's first generated release (#1315). ``configure.py`` and
-    ``setup_repo.py`` both call this so the two paths cannot disagree. A missing
-    CHANGELOG.md is created: the project wants one.
+    project's first generated release (#1315). ``configure.py`` calls this
+    only while ``is_template_changelog_state`` says the changelog is still the
+    template's (#1447); re-running configuration on a configured project keeps
+    the project's own text. ``setup_repo.py`` reaches it through
+    ``run_configure``, so the two paths cannot disagree. A missing CHANGELOG.md
+    is created: the project wants one.
     """
-    (root / "CHANGELOG.md").write_text(CHANGELOG_RESET_CONTENT, encoding="utf-8")
+    (root / "CHANGELOG.md").write_text(CHANGELOG_RESET_CONTENT, encoding="utf-8", newline="\n")
+
+
+def is_template_changelog_state(root: Path) -> bool:
+    """Return True when *root* is not configured yet, so its changelog is the template's.
+
+    The signal is ``[project].name`` in ``pyproject.toml``: it is the literal
+    placeholder ``package_name`` in the template and ``run_configure`` rewrites
+    it to the PyPI name on the first run, so it survives no later run. It holds
+    for the wizard, ``manage.py configure`` and a GitHub "use this template"
+    copy alike. Call it before any replacement runs.
+
+    Limit: a project whose PyPI name is literally ``package_name`` looks
+    unconfigured forever. When in doubt, a missing or unparsable file or name
+    returns False, keeping the project's text.
+    """
+    project = load_toml_file(root / "pyproject.toml").get("project")
+    if not isinstance(project, dict):
+        return False
+    return project.get("name") == "package_name"
 
 
 def remove_template_owned_tests(root: Path) -> list[Path]:
     """Delete the template-owned test files under *root*, returning what was removed.
 
     The single shedding implementation for every path that turns the template
-    into a real project: ``configure.py`` and ``setup_repo.py`` both call this,
-    and ``cleanup --setup`` sheds the same list through ``SETUP_FILES``. That
+    into a real project: ``configure.py`` calls this (``setup_repo.py`` through
+    ``run_configure``), and ``cleanup --setup`` sheds the same list through ``SETUP_FILES``. That
     keeps ADR-9017's "single authoritative list" claim true in practice rather
     than only in the constant.
 
@@ -185,7 +251,7 @@ def remove_template_owned_tests(root: Path) -> list[Path]:
 
 
 # Files to update during placeholder replacement (single source of truth)
-# Used by both configure.py and setup_repo.py
+# Used by configure.py (setup_repo.py configures through it)
 FILES_TO_UPDATE: tuple[str, ...] = (
     "pyproject.toml",
     "README.md",
@@ -314,14 +380,8 @@ def command_exists(command: str) -> bool:
     Returns:
         True if the command exists and is executable, False otherwise.
     """
-    try:
-        result = subprocess.run(
-            ["which", command],
-            capture_output=True,
-        )
-        return result.returncode == 0
-    except (subprocess.SubprocessError, FileNotFoundError):
-        return False
+    # shutil.which honours PATHEXT, so it finds `gh.exe` where `which` does not exist.
+    return shutil.which(command) is not None
 
 
 def github_token() -> str | None:
@@ -595,7 +655,7 @@ def update_file(filepath: Path, replacements: dict[str, str]) -> None:
                 content = re.sub(pattern, new, content)
             else:
                 content = content.replace(old, new)
-        filepath.write_text(content, encoding="utf-8")
+        filepath.write_text(content, encoding="utf-8", newline="\n")
     except UnicodeDecodeError:
         pass  # Skip binary files
 

@@ -46,7 +46,7 @@ uv run doit issue_create --type=<type> --print-template
 ```
 
 Fill in every required section. State only what you have verified; a claim needs its command and
-output (the `verified-claims` rule).
+output (the `verified-claims` rule). Before posting pasted output or a log excerpt in an issue, pull request or comment, remove tokens, private paths, host names, e-mail addresses and private project names.
 
 ### Step 4: Write the title
 

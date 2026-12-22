@@ -25,6 +25,7 @@ from __future__ import annotations
 import re
 import shutil
 import sys
+from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 from typing import NamedTuple
@@ -34,7 +35,17 @@ _script_dir = Path(__file__).parent
 if str(_script_dir) not in sys.path:
     sys.path.insert(0, str(_script_dir))
 
-from utils import TEMPLATE_OWNED_TEST_FILES, Logger  # noqa: E402  # sys.path is set up above
+from utils import (  # noqa: E402  # sys.path is set up above
+    SETUP_REMOVED_PATHS,
+    SYNC_EXCLUDE_FILE,
+    TEMPLATE_OWNED_TEST_FILES,
+    Logger,
+)
+
+try:
+    import tomllib  # py311+
+except ModuleNotFoundError:  # pragma: no cover
+    import tomli as tomllib  # type: ignore[no-redef]
 
 
 class CleanupMode(Enum):
@@ -58,10 +69,7 @@ class CleanupResult(NamedTuple):
 # TEMPLATE_OWNED_TEST_FILES are included so that SETUP_ONLY sheds tooling
 # tests from downstream projects (they only run in the template's own CI).
 SETUP_FILES = [
-    "bootstrap.py",
-    "tools/pyproject_template/setup_repo.py",
-    "docs/template/new-project.md",
-    "docs/template/migration.md",
+    *SETUP_REMOVED_PATHS,
     *TEMPLATE_OWNED_TEST_FILES,
 ]
 
@@ -70,6 +78,7 @@ SETUP_FILES = [
 ALL_TEMPLATE_FILES = [
     "tools/pyproject_template/manage.py",
     "tools/pyproject_template/check_template_updates.py",
+    "tools/pyproject_template/three_way.py",
     "tools/pyproject_template/configure.py",
     "tools/pyproject_template/settings.py",
     "tools/pyproject_template/repo_settings.py",
@@ -87,11 +96,150 @@ ALL_TEMPLATE_FILES = [
 ]
 
 # Directories to delete when removing all template files
+#
+# ``.config/pyproject_template`` is deliberately absent: it holds the project's
+# own ``settings.toml`` (the template sync record), ``agents.local.toml`` and
+# ``sync-exclude.toml``, which must survive a cleanup (#1406).
 ALL_TEMPLATE_DIRS = [
     "tools/pyproject_template",
     "docs/template",
-    ".config/pyproject_template",
 ]
+
+# Upstream paths ``cleanup --all`` deletes, recorded in ``sync-exclude.toml`` so the
+# drift check and the shipped doc tests agree the project does not carry them (#1406).
+CLEANUP_SYNC_EXCLUDES = [
+    "docs/template/*",
+    "tools/pyproject_template/*",
+    "tools/doit/template_clean.py",
+    "bootstrap.py",
+    "README.template.md",
+]
+
+# Upstream paths ``cleanup --setup`` deletes (the non-test files; the template-owned
+# tests are never adoptable drift). Exact entries, never globs: the project keeps the
+# rest of ``docs/template/`` and ``tools/pyproject_template/`` (#1415).
+SETUP_SYNC_EXCLUDES = list(SETUP_REMOVED_PATHS)
+
+_SYNC_EXCLUDE_HEADER = (
+    "# Upstream paths this project does not adopt (recorded by cleanup --setup and --all).\n"
+)
+
+# A ``mkdocs.yml`` nav list line whose target is a page ``cleanup --setup`` deletes:
+# ``- Label: template/new-project.md``, a quoted or bare target, any indent.
+_SETUP_NAV_LINE_RE = re.compile(
+    rb"^[ \t]*-[ \t]+(?:[^\r\n]*?:[ \t]+)?[\"']?"
+    rb"template/(?:new-project|migration)\.md[\"']?[ \t]*\r?$"
+)
+
+# The opening ``[`` of the top-level ``exclude`` array, at the start of a line.
+_EXCLUDE_ARRAY_OPEN_RE = re.compile(r"^[ \t]*exclude[ \t]*=[ \t]*\[", re.MULTILINE)
+
+
+def _entries_literal(entries: list[str]) -> str:
+    """Return *entries* as TOML basic strings joined by ``", "``."""
+    return ", ".join(
+        '"' + entry.replace("\\", "\\\\").replace('"', '\\"') + '"' for entry in entries
+    )
+
+
+def _plan_sync_excludes(path: Path, entries: list[str]) -> tuple[str | None, list[str], str | None]:
+    """Work out the new text of the sync-exclude file without writing it.
+
+    Returns:
+        ``(new_text, missing, problem)``. ``missing`` is every entry the file lacks.
+        ``new_text`` is the text to write, or ``None`` when nothing is to be written
+        (nothing missing, or *problem* says why the file is left alone).
+    """
+    if not path.exists():
+        body = "".join(f'    "{entry}",\n' for entry in entries)
+        return f"{_SYNC_EXCLUDE_HEADER}exclude = [\n{body}]\n", list(entries), None
+
+    text = path.read_bytes().decode("utf-8")
+    try:
+        old = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
+        return None, list(entries), f"is not valid TOML ({exc})"
+
+    existing = old.get("exclude")
+    if existing is not None and not isinstance(existing, list):
+        return None, list(entries), "has an 'exclude' that is not a list"
+    current: list[object] = list(existing) if existing is not None else []
+    missing = [entry for entry in entries if entry not in current]
+    if not missing:
+        return None, [], None
+
+    newline = "\r\n" if "\r\n" in text else "\n"
+    if existing is None:
+        literal = _entries_literal(missing)
+        new_text = f"exclude = [{literal}]{newline}{text}"
+    else:
+        match = _EXCLUDE_ARRAY_OPEN_RE.search(text)
+        if match is None:
+            return None, missing, "writes 'exclude' in a form this edit cannot extend"
+        tail = text[match.end() :]
+        separator = "" if re.match(r"\s*\]", tail) else ", "
+        new_text = f"{text[: match.end()]}{_entries_literal(missing)}{separator}{tail}"
+
+    # Never write a file that does not parse to exactly the old data plus the new entries.
+    expected = dict(old)
+    expected["exclude"] = [*missing, *current]
+    try:
+        if tomllib.loads(new_text) != expected:
+            return None, missing, "could not be extended safely"
+    except tomllib.TOMLDecodeError:
+        return None, missing, "could not be extended safely"
+    return new_text, missing, None
+
+
+def record_sync_excludes(
+    root: Path | None = None,
+    dry_run: bool = False,
+    entries: list[str] | None = None,
+) -> list[str]:
+    """Record the paths a cleanup deletes in ``sync-exclude.toml``.
+
+    Creates the file when absent. When present, inserts only the missing entries at
+    the start of its ``exclude`` array, so comments and line endings survive. The
+    result is re-parsed and must equal the old data plus the new entries; on
+    malformed TOML, a non-list ``exclude`` or a mismatch the file is left untouched
+    and the entries to add by hand are printed. Running it again changes nothing.
+
+    Args:
+        root: Project root directory (defaults to cwd).
+        dry_run: If True, report what would be added but write nothing.
+        entries: The entries to record (defaults to :data:`CLEANUP_SYNC_EXCLUDES`).
+            ``cleanup --setup`` passes :data:`SETUP_SYNC_EXCLUDES`.
+
+    Returns:
+        The entries added (or that would be added). Empty when nothing was needed or
+        the file was left untouched.
+
+    Raises:
+        OSError: The file could not be read or written.
+    """
+    if root is None:
+        root = Path.cwd()
+    path = root / SYNC_EXCLUDE_FILE
+
+    new_text, missing, problem = _plan_sync_excludes(
+        path, CLEANUP_SYNC_EXCLUDES if entries is None else entries
+    )
+    if problem is not None:
+        Logger.warning(
+            f"{SYNC_EXCLUDE_FILE.as_posix()} {problem}; left untouched. "
+            f"Add these to its exclude list by hand: {_entries_literal(missing)}"
+        )
+        return []
+    if new_text is None:
+        return []
+    if dry_run:
+        Logger.info(f"Would add {len(missing)} entries to {SYNC_EXCLUDE_FILE.as_posix()}")
+        return missing
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(new_text.encode("utf-8"))
+    Logger.success(f"Recorded {len(missing)} removed paths in {SYNC_EXCLUDE_FILE.as_posix()}")
+    return missing
 
 
 def get_files_to_delete(mode: CleanupMode, root: Path | None = None) -> list[Path]:
@@ -145,6 +293,40 @@ def get_dirs_to_delete(mode: CleanupMode, root: Path | None = None) -> list[Path
     return existing_dirs
 
 
+def remove_setup_nav_lines(root: Path | None = None, dry_run: bool = False) -> bool:
+    """Remove only the nav lines for the pages ``cleanup --setup`` deletes.
+
+    The rest of the Template section stays: the project keeps those pages. The file
+    is read and written as bytes so line endings survive.
+
+    Args:
+        root: Project root directory (defaults to cwd)
+        dry_run: If True, only report what would be changed
+
+    Returns:
+        True if mkdocs.yml was updated (or would be), False otherwise
+    """
+    if root is None:
+        root = Path.cwd()
+
+    mkdocs_file = root / "mkdocs.yml"
+    if not mkdocs_file.is_file():
+        return False
+
+    lines = mkdocs_file.read_bytes().splitlines(keepends=True)
+    kept = [line for line in lines if not _SETUP_NAV_LINE_RE.match(line.rstrip(b"\n"))]
+    if len(kept) == len(lines):
+        return False
+
+    if dry_run:
+        Logger.info("Would remove the New Project Setup and Migration nav lines from mkdocs.yml")
+        return True
+
+    mkdocs_file.write_bytes(b"".join(kept))
+    Logger.success("Removed the New Project Setup and Migration nav lines from mkdocs.yml")
+    return True
+
+
 def update_mkdocs_nav(root: Path | None = None, dry_run: bool = False) -> bool:
     """Remove Template section from mkdocs.yml navigation.
 
@@ -176,121 +358,164 @@ def update_mkdocs_nav(root: Path | None = None, dry_run: bool = False) -> bool:
         return True
 
     new_content = re.sub(pattern, "", content)
-    mkdocs_file.write_text(new_content, encoding="utf-8")
+    mkdocs_file.write_text(new_content, encoding="utf-8", newline="\n")
     Logger.success("Removed Template section from mkdocs.yml")
     return True
 
 
-# Regex patterns used by scrub_template_references. Defined at module scope so
-# tests can import/inspect them if needed. The patterns are applied blindly
-# (``re.sub`` is a no-op when nothing matches), and the function detects
-# whether any scrub occurred by comparing the final content to the original.
+@dataclass(frozen=True)
+class ScrubRewrite:
+    """One regex rewrite that ``scrub_template_references`` applies to a shipped file.
 
-# ``pyproject.toml`` stanza for the template-only tools.pyproject_template.*
-# mypy override. Removes the ``[[tool.mypy.overrides]]`` block (including its
-# two trailing preceding comment lines and the ``follow_imports = "skip"`` row)
-# plus the single blank line that separates it from the next section. Greedy
-# comment capture is avoided by anchoring on the module line.
-#
-# Kept as a fallback because ``doit pyproject_format`` in the wizard rewrites the
-# stanza form into inline-array form before the scrubber runs
-# (see ``_PYPROJECT_TEMPLATE_MYPY_OVERRIDE_INLINE_RE``); downstream users that
-# invoke the scrubber on an un-formatted file still need this pattern to hit.
-_PYPROJECT_TEMPLATE_MYPY_OVERRIDE_RE = re.compile(
-    r"\[\[tool\.mypy\.overrides\]\]\n"
-    r"(?:# [^\n]*\n)*"  # optional explanatory comments
-    r'module = "tools\.pyproject_template\.\*"\n'
-    r'follow_imports = "skip"\n'
-    r"\n?",  # trailing blank line (optional so trailing-file case is tolerated)
-)
+    Attributes:
+        name: Identifier shared by the patterns that scrub one fragment.
+        target: POSIX path of the file to rewrite, relative to the project root.
+        pattern: Regex to substitute.
+        replacement: Substitution text (empty string deletes the match).
+        legacy: True for a pattern that matches only an older wording or format of
+            the fragment. A legacy match never proves the scrubber still reaches
+            the file as shipped: each ``name`` needs a non-legacy pattern that
+            matches the real shipped file (tests/template/test_cleanup.py).
+    """
 
-# ``pyproject.toml`` inline-array form of the mypy override. ``doit
-# pyproject_format`` (run earlier in the wizard) rewrites the stanza form into
-# an entry inside ``overrides = [...]``. The two comment lines above the
-# dict entry are preserved by the formatter, so they're part of the match.
-_PYPROJECT_TEMPLATE_MYPY_OVERRIDE_INLINE_RE = re.compile(
-    r"  # Standalone scripts using sys\.path manipulation; excluded from discovery\n"
-    r"  # but still followed via imports from bootstrap\.py\n"
-    r'  \{ module = "tools\.pyproject_template\.\*", follow_imports = "skip" \},\n',
-)
+    name: str
+    target: str
+    pattern: re.Pattern[str]
+    replacement: str = ""
+    legacy: bool = False
 
-# ``pyproject.toml`` ruff ``per-file-ignores`` block targeting
-# ``tools/pyproject_template/*.py``. Matches the whole TOML entry from the
-# ``lint.per-file-ignores."tools/pyproject_template/*.py" = [`` line through
-# the closing ``]\n``; the indented body is captured non-greedily.
-_PYPROJECT_TEMPLATE_RUFF_PERFILE_RE = re.compile(
-    r'lint\.per-file-ignores\."tools/pyproject_template/\*\.py" = \[\n'
-    r"(?:  [^\n]*\n)*?"
-    r"\]\n",
-)
 
-# ``pyproject.toml`` comment line above ``[tool.mypy]::exclude`` that
-# specifically references ``tools/pyproject_template/``. Removed alongside
-# the corresponding array entry so the remaining AI-config excludes are not
-# left dangling beneath a now-irrelevant explanatory comment.
-_PYPROJECT_TEMPLATE_MYPY_EXCLUDE_COMMENT_RE = re.compile(
-    r"# tools/pyproject_template/ uses sys\.path manipulation for standalone execution\n",
-)
+_PYPROJECT = "pyproject.toml"
+_DOIT_REF = "docs/development/doit-tasks-reference.md"
+_GITHUB_SETTINGS = "docs/development/github-repository-settings.md"
+_RELEASE_AUTO = "docs/development/release-and-automation.md"
 
-# ``pyproject.toml`` array entry ``"tools/pyproject_template/"`` inside
-# ``[tool.mypy]::exclude = [...]``. The trailing ``\s*`` consumes the
-# separator between array entries (comma, optional whitespace and/or
-# newline), which handles both pyproject-fmt-normalized form (``[ ... ]``
-# padded with spaces) and the raw template form.
-_PYPROJECT_TEMPLATE_MYPY_EXCLUDE_ENTRY_RE = re.compile(
-    r'"tools/pyproject_template/",\s*',
-)
-
-# doit-tasks-reference.md ``### template_clean`` section. Runs from the heading
-# up to (but not including) the next ``### package_build`` heading. The non-greedy body
-# match guards against consuming adjacent sections.
-_DOIT_REF_TEMPLATE_CLEAN_RE = re.compile(
-    r"### `template_clean`\n.*?(?=### `package_build`)",
-    re.DOTALL,
-)
-
-# doit-tasks-reference.md table rows for the ``template`` target: one in the
-# targets table and one in the Task Categories table. ``template_clean`` is the
-# only task under that target, so both rows go when the section is removed.
-_DOIT_REF_TOC_TEMPLATE_CLEAN_RE = re.compile(
-    r"^\| `template` \|[^\n]*\n",
-    re.MULTILINE,
-)
-
-# docs/development/github-repository-settings.md intro paragraph (lines 16-20).
-# Surgical scrub: removes ONLY the broken-link sentence pointing at deleted
-# ``tools/pyproject_template/repo_settings.py``. The trailing space after
-# ``update_all_repo_settings()\.`` is part of the match so the next sentence
-# (``This page documents...``) joins cleanly to the previous newline. The
-# preceding sentence (``Complete reference for the GitHub repository settings
-# this template expects.``) and the doc-purpose sentence both survive.
-_GITHUB_SETTINGS_REPO_SETTINGS_INTRO_RE = re.compile(
-    r"New repositories created from the template are configured automatically by\n"
-    r"\[`repo_settings\.py`\]\(\.\./\.\./tools/pyproject_template/repo_settings\.py\) via\n"
-    r"`update_all_repo_settings\(\)`\. ",
-)
-
-# docs/development/github-repository-settings.md Security Settings paragraph
-# (lines 233-234). Strips the entire paragraph plus its trailing blank line so
-# the table that follows sits directly under the heading. The table is
-# self-explanatory, so removing the prose introduction does not leave a gap.
-_GITHUB_SETTINGS_SECURITY_REPO_SETTINGS_RE = re.compile(
-    r"Security features are configured by `_configure_security_settings\(\)` in\n"
-    r"`repo_settings\.py`\.\n\n",
-)
-
-# docs/development/release-and-automation.md "New projects (bootstrap flow)"
-# paragraph (lines 94-96). REWRITES (not strips) the paragraph: the spawned
-# project does have a ``v0.0.0`` tag (``configure.py`` created it during
-# bootstrap before being deleted), so the user-facing instruction "push it
-# when ready" is still correct — only the broken
-# ``tools/pyproject_template/configure.py`` link needs to go. The lead
-# ``**New projects (bootstrap flow).**`` and the trailing
-# ``git push origin v0.0.0`` code block both survive untouched.
-_RELEASE_AUTO_NEW_PROJECTS_BOOTSTRAP_RE = re.compile(
-    r"\*\*New projects \(bootstrap flow\)\.\*\* `tools/pyproject_template/configure\.py`\n"
-    r"auto-seeds a `v0\.0\.0` tag on the root commit, so nothing else is required —\n"
-    r"only push it when you're ready:\n",
+# Rewrites applied by ``scrub_template_references``. Patterns are applied blindly
+# (``re.sub`` is a no-op when nothing matches); the function detects a scrub by
+# comparing the final content to the original. Order within one target is the
+# order of this table.
+SCRUB_REWRITES: tuple[ScrubRewrite, ...] = (
+    # --- pyproject.toml: ruff per-file-ignores for the suite -----------------
+    # Shipped table form: the quoted key line through the closing ``]``. Body
+    # lines are indented and may carry trailing comments.
+    ScrubRewrite(
+        name="pyproject-ruff-per-file-ignores",
+        target=_PYPROJECT,
+        pattern=re.compile(
+            r'^"tools/pyproject_template/\*\.py" = \[\n'
+            r"(?:[ \t][^\n]*\n)*"
+            r"\]\n",
+            re.MULTILINE,
+        ),
+    ),
+    # Dotted form that ``pyproject-fmt`` produces from the table form.
+    ScrubRewrite(
+        name="pyproject-ruff-per-file-ignores",
+        target=_PYPROJECT,
+        pattern=re.compile(
+            r'lint\.per-file-ignores\."tools/pyproject_template/\*\.py" = \[\n'
+            r"(?:[ \t][^\n]*\n)*?"
+            r"\]\n",
+        ),
+    ),
+    # --- pyproject.toml: mypy override for the suite -------------------------
+    # Current: the override that suppresses import errors for the suite's bare
+    # module names (#700). Tolerant of indentation and further items, so it
+    # matches both the shipped file and its ``pyproject-fmt`` form. The
+    # ``doit.*`` override has a string ``module`` and is never matched.
+    ScrubRewrite(
+        name="pyproject-mypy-override",
+        target=_PYPROJECT,
+        pattern=re.compile(
+            r"\[\[tool\.mypy\.overrides\]\]\n"
+            r"(?:#[^\n]*\n)*"  # optional explanatory comments
+            r'module = \[\s*"check_template_updates"[^\]]*\]\n'
+            r"ignore_missing_imports = true\n"
+            r"\n?",  # trailing blank line (optional so end-of-file is tolerated)
+        ),
+    ),
+    # Legacy stanza form (``module = "tools.pyproject_template.*"``).
+    ScrubRewrite(
+        name="pyproject-mypy-override",
+        target=_PYPROJECT,
+        pattern=re.compile(
+            r"\[\[tool\.mypy\.overrides\]\]\n"
+            r"(?:# [^\n]*\n)*"
+            r'module = "tools\.pyproject_template\.\*"\n'
+            r'follow_imports = "skip"\n'
+            r"\n?",
+        ),
+        legacy=True,
+    ),
+    # Legacy inline-array form that ``pyproject-fmt`` produced from the stanza.
+    ScrubRewrite(
+        name="pyproject-mypy-override",
+        target=_PYPROJECT,
+        pattern=re.compile(
+            r"  # Standalone scripts using sys\.path manipulation; excluded from discovery\n"
+            r"  # but still followed via imports from bootstrap\.py\n"
+            r'  \{ module = "tools\.pyproject_template\.\*", follow_imports = "skip" \},\n',
+        ),
+        legacy=True,
+    ),
+    # --- doit-tasks-reference.md ---------------------------------------------
+    # ``### template_clean`` section, up to (not including) ``### package_build``.
+    ScrubRewrite(
+        name="doit-tasks-reference-section",
+        target=_DOIT_REF,
+        pattern=re.compile(r"### `template_clean`\n.*?(?=### `package_build`)", re.DOTALL),
+    ),
+    # Table rows for the ``template`` target (targets table and Task Categories
+    # table); ``template_clean`` is its only task.
+    ScrubRewrite(
+        name="doit-tasks-reference-rows",
+        target=_DOIT_REF,
+        pattern=re.compile(r"^\| `template` \|[^\n]*\n", re.MULTILINE),
+    ),
+    # --- github-repository-settings.md ---------------------------------------
+    # Intro sentence linking the deleted ``repo_settings.py``. The trailing space
+    # is part of the match so the next sentence joins cleanly.
+    ScrubRewrite(
+        name="github-settings-intro",
+        target=_GITHUB_SETTINGS,
+        pattern=re.compile(
+            r"New repositories created from the template are configured automatically by\n"
+            r"\[`repo_settings\.py`\]\(\.\./\.\./tools/pyproject_template/repo_settings\.py\) via\n"
+            r"`update_all_repo_settings\(\)`\. ",
+        ),
+    ),
+    # --- release-and-automation.md -------------------------------------------
+    # "New projects (bootstrap flow)" paragraph. REWRITES the first two lines
+    # (the ``configure.py`` link goes); the rest of the paragraph and the
+    # ``git push origin v0.0.0`` block are untouched.
+    ScrubRewrite(
+        name="release-bootstrap-paragraph",
+        target=_RELEASE_AUTO,
+        pattern=re.compile(
+            r"\*\*New projects \(bootstrap flow\)\.\*\* `tools/pyproject_template/configure\.py`\n"
+            r"auto-seeds a `v0\.0\.0` tag on the root commit, so nothing else is required\. The\n",
+        ),
+        replacement=(
+            "**New projects (bootstrap flow).** A `v0.0.0` tag is auto-seeded on the "
+            "root commit during initial setup, so nothing else is required. The\n"
+        ),
+    ),
+    # Older wording of the same paragraph.
+    ScrubRewrite(
+        name="release-bootstrap-paragraph",
+        target=_RELEASE_AUTO,
+        pattern=re.compile(
+            r"\*\*New projects \(bootstrap flow\)\.\*\* `tools/pyproject_template/configure\.py`\n"
+            r"auto-seeds a `v0\.0\.0` tag on the root commit, so nothing else is required —\n"
+            r"only push it when you're ready:\n",
+        ),
+        replacement=(
+            "**New projects (bootstrap flow).** A `v0.0.0` tag is auto-seeded on the\n"
+            "root commit during initial setup, so nothing else is required — only push\n"
+            "it when you're ready:\n"
+        ),
+        legacy=True,
+    ),
 )
 
 # Markers used by ``check_stale_template_references`` to surface any future
@@ -312,43 +537,33 @@ _STALE_TEMPLATE_MARKERS = (
 def scrub_template_references(root: Path | None = None, dry_run: bool = False) -> list[Path]:
     """Remove user-visible stale references to template-only machinery.
 
-    Applies targeted regex rewrites to five files that retain documentation
-    or configuration for template-only tooling after the cleanup phase has
-    deleted the files those references point at:
+    Applies every rewrite in :data:`SCRUB_REWRITES` to the files that keep
+    documentation or configuration for template-only tooling after the cleanup
+    phase has deleted what those references point at. The targets are:
 
-    * ``pyproject.toml`` — removes every ``tools/pyproject_template/``
-      artifact: the ruff ``per-file-ignores`` block, the mypy ``exclude``
-      entry (and its explanatory comment), and the mypy override (in both
-      stanza and inline-array form, because ``doit pyproject_format`` rewrites
-      the file before cleanup runs in the wizard).
-    * ``docs/development/doit-tasks-reference.md`` — removes the
-      ``### template_clean`` section and the two table rows for the
-      ``template`` target.
+    * ``pyproject.toml`` — the ruff ``per-file-ignores`` entry for
+      ``tools/pyproject_template/*.py`` and the mypy override naming the suite's
+      bare module names, in the shipped form and the ``pyproject-fmt`` form.
+    * ``docs/development/doit-tasks-reference.md`` — the ``### template_clean``
+      section and the two table rows for the ``template`` target.
+    * ``docs/development/github-repository-settings.md`` — the broken-link
+      sentence in the intro and the ``Security Settings`` introductory paragraph
+      that name the deleted ``repo_settings.py``.
+    * ``docs/development/release-and-automation.md`` — rewrites the first lines
+      of the "New projects (bootstrap flow)" paragraph so the broken link to
+      ``configure.py`` is gone; the rest of the paragraph and the
+      ``git push origin v0.0.0`` code block survive untouched.
 
-    ``README.md`` is deliberately absent from this list. It used to be scrubbed
-    of template-only sections here; since #697 the consumer README ships
-    separately as ``README.template.md``, which ``configure`` moves into place
-    and which never contained those sections.
-    * ``docs/development/github-repository-settings.md`` — strips the
-      broken-link sentence in the intro paragraph that points at
-      ``tools/pyproject_template/repo_settings.py``, and removes the
-      ``Security Settings`` introductory paragraph that names
-      ``_configure_security_settings()`` in the same deleted module.
-    * ``docs/development/release-and-automation.md`` — rewrites the
-      "New projects (bootstrap flow)" paragraph so the broken link to
-      ``tools/pyproject_template/configure.py`` is gone but the user-facing
-      "push the v0.0.0 tag when ready" instruction (and its trailing
-      ``git push origin v0.0.0`` code block) survives untouched.
+    ``README.md`` is deliberately absent: since #697 the consumer README ships
+    separately as ``README.template.md``, which never contained those sections.
 
-    Patterns are applied blindly; ``re.sub`` is a no-op when nothing matches,
-    and the function detects whether a file changed by comparing final
-    content to the original. That makes the scrubber idempotent — repeat
-    calls and already-scrubbed files record no change.
+    Files that do not exist are skipped. Patterns are applied blindly; ``re.sub``
+    is a no-op when nothing matches, and a file counts as changed only when its
+    final content differs from the original, so repeat calls record no change.
 
     Companion helpers in this module handle the cases where a regex per file
     is the wrong tool: :func:`regenerate_doc_toc` rebuilds
-    ``docs/TABLE_OF_CONTENTS.md`` from the surviving ``docs/`` tree (so all
-    broken ``template/*.md`` links drop out in one pass), and
+    ``docs/TABLE_OF_CONTENTS.md`` from the surviving ``docs/`` tree, and
     :func:`check_stale_template_references` performs a warn-only post-cleanup
     sweep that surfaces any future regression of this bug class.
 
@@ -363,97 +578,87 @@ def scrub_template_references(root: Path | None = None, dry_run: bool = False) -
     if root is None:
         root = Path.cwd()
 
+    targets: dict[str, list[ScrubRewrite]] = {}
+    for rewrite in SCRUB_REWRITES:
+        targets.setdefault(rewrite.target, []).append(rewrite)
+
     changed: list[Path] = []
-
-    # 1. pyproject.toml — scrub all template-only configuration fragments.
-    pyproject = root / "pyproject.toml"
-    if pyproject.is_file():
-        original = pyproject.read_text(encoding="utf-8")
+    for target, rewrites in targets.items():
+        path = root / target
+        if not path.is_file():
+            continue
+        original = path.read_text(encoding="utf-8")
         new_content = original
-        new_content = _PYPROJECT_TEMPLATE_RUFF_PERFILE_RE.sub("", new_content)
-        new_content = _PYPROJECT_TEMPLATE_MYPY_EXCLUDE_COMMENT_RE.sub("", new_content)
-        new_content = _PYPROJECT_TEMPLATE_MYPY_EXCLUDE_ENTRY_RE.sub("", new_content)
-        new_content = _PYPROJECT_TEMPLATE_MYPY_OVERRIDE_RE.sub("", new_content)
-        new_content = _PYPROJECT_TEMPLATE_MYPY_OVERRIDE_INLINE_RE.sub("", new_content)
-        if new_content != original:
-            if dry_run:
-                Logger.info("Would scrub template-only references in pyproject.toml")
-            else:
-                pyproject.write_text(new_content, encoding="utf-8")
-                Logger.success("Removed template-only references from pyproject.toml")
-            changed.append(pyproject)
-
-    # 2. docs/development/doit-tasks-reference.md — remove the template_clean
-    #    section and the ``template`` target table rows.
-    doit_ref = root / "docs" / "development" / "doit-tasks-reference.md"
-    if doit_ref.is_file():
-        original = doit_ref.read_text(encoding="utf-8")
-        new_content = original
-        new_content = _DOIT_REF_TEMPLATE_CLEAN_RE.sub("", new_content)
-        new_content = _DOIT_REF_TOC_TEMPLATE_CLEAN_RE.sub("", new_content)
-        if new_content != original:
-            if dry_run:
-                Logger.info(
-                    "Would scrub template_clean references in "
-                    "docs/development/doit-tasks-reference.md"
-                )
-            else:
-                doit_ref.write_text(new_content, encoding="utf-8")
-                Logger.success(
-                    "Removed template_clean references from "
-                    "docs/development/doit-tasks-reference.md"
-                )
-            changed.append(doit_ref)
-
-    # 3. docs/development/github-repository-settings.md — strip the broken
-    #    intro-link sentence and the Security Settings introductory paragraph.
-    github_settings = root / "docs" / "development" / "github-repository-settings.md"
-    if github_settings.is_file():
-        original = github_settings.read_text(encoding="utf-8")
-        new_content = original
-        new_content = _GITHUB_SETTINGS_REPO_SETTINGS_INTRO_RE.sub("", new_content)
-        new_content = _GITHUB_SETTINGS_SECURITY_REPO_SETTINGS_RE.sub("", new_content)
-        if new_content != original:
-            if dry_run:
-                Logger.info(
-                    "Would scrub repo_settings.py references in "
-                    "docs/development/github-repository-settings.md"
-                )
-            else:
-                github_settings.write_text(new_content, encoding="utf-8")
-                Logger.success(
-                    "Removed repo_settings.py references from "
-                    "docs/development/github-repository-settings.md"
-                )
-            changed.append(github_settings)
-
-    # 4. docs/development/release-and-automation.md — rewrite the "New
-    #    projects (bootstrap flow)" paragraph so the broken configure.py link
-    #    is gone but the surrounding instruction and code block survive.
-    release_auto = root / "docs" / "development" / "release-and-automation.md"
-    if release_auto.is_file():
-        original = release_auto.read_text(encoding="utf-8")
-        new_content = _RELEASE_AUTO_NEW_PROJECTS_BOOTSTRAP_RE.sub(
-            "**New projects (bootstrap flow).** A `v0.0.0` tag is auto-seeded on the\n"
-            "root commit during initial setup, so nothing else is required — only push\n"
-            "it when you're ready:\n",
-            original,
-        )
-        if new_content != original:
-            if dry_run:
-                Logger.info(
-                    "Would scrub configure.py references in "
-                    "docs/development/release-and-automation.md"
-                )
-            else:
-                release_auto.write_text(new_content, encoding="utf-8")
-                Logger.success(
-                    "Removed configure.py references from "
-                    "docs/development/release-and-automation.md"
-                )
-            changed.append(release_auto)
+        for rewrite in rewrites:
+            new_content = rewrite.pattern.sub(rewrite.replacement, new_content)
+        if new_content == original:
+            continue
+        if dry_run:
+            Logger.info(f"Would scrub template-only references in {target}")
+        else:
+            path.write_text(new_content, encoding="utf-8", newline="\n")
+            Logger.success(f"Removed template-only references from {target}")
+        changed.append(path)
 
     return sorted(changed)
+
+
+def edit_files_for_cleanup(
+    mode: CleanupMode, root: Path | None = None, dry_run: bool = False
+) -> bool:
+    """Make the edits ``mode`` applies to the files that stay, deleting nothing.
+
+    ``SETUP_ONLY`` removes the nav lines of the pages it deletes. ``ALL`` removes the
+    Template nav section and scrubs the references to template-only machinery. The
+    check applies the same edits to a copy of the template (#1488).
+
+    Returns:
+        True if ``mkdocs.yml`` was updated (or would be), False otherwise.
+    """
+    if root is None:
+        root = Path.cwd()
+    if mode == CleanupMode.SETUP_ONLY:
+        return remove_setup_nav_lines(root, dry_run=dry_run)
+    mkdocs_updated = update_mkdocs_nav(root, dry_run=dry_run)
+    # Scrub user-visible references (pyproject.toml, README.md,
+    # doit-tasks-reference.md, github-repository-settings.md,
+    # release-and-automation.md) that still point at now-deleted files.
+    scrub_template_references(root, dry_run=dry_run)
+    return mkdocs_updated
+
+
+def detect_cleanup_mode(root: Path, excludes: list[str]) -> CleanupMode | None:
+    """Return the cleanup mode a project went through, or ``None`` when it did none.
+
+    ``ALL`` when every :data:`CLEANUP_SYNC_EXCLUDES` entry is recorded, or when the
+    project has neither ``docs/template/`` nor ``tools/doit/template_clean.py`` (a
+    project cleaned before #1406 recorded nothing). ``SETUP_ONLY`` when every
+    :data:`SETUP_SYNC_EXCLUDES` entry is recorded or all four paths are absent.
+    """
+    if all(entry in excludes for entry in CLEANUP_SYNC_EXCLUDES):
+        return CleanupMode.ALL
+    if (
+        not (root / "docs" / "template").exists()
+        and not (root / "tools" / "doit" / "template_clean.py").exists()
+    ):
+        return CleanupMode.ALL
+    if all(entry in excludes for entry in SETUP_SYNC_EXCLUDES):
+        return CleanupMode.SETUP_ONLY
+    if not any((root / entry).exists() for entry in SETUP_SYNC_EXCLUDES):
+        return CleanupMode.SETUP_ONLY
+    return None
+
+
+def paths_shed(mode: CleanupMode, root: Path) -> set[str]:
+    """Return the posix paths under *root* that *mode* deletes (files and directory contents)."""
+    shed: set[str] = set()
+    for file_path in get_files_to_delete(mode, root):
+        shed.add(file_path.relative_to(root).as_posix())
+    for dir_path in get_dirs_to_delete(mode, root):
+        for file_path in dir_path.rglob("*"):
+            if file_path.is_file():
+                shed.add(file_path.relative_to(root).as_posix())
+    return shed
 
 
 def regenerate_doc_toc(root: Path | None = None, dry_run: bool = False) -> bool:
@@ -605,6 +810,13 @@ def cleanup_template_files(
     if dry_run:
         # Check mkdocs update
         mkdocs_would_update = False
+        if mode == CleanupMode.SETUP_ONLY:
+            mkdocs_would_update = remove_setup_nav_lines(root, dry_run=True)
+            regenerate_doc_toc(root, dry_run=True)
+            try:
+                record_sync_excludes(root, dry_run=True, entries=SETUP_SYNC_EXCLUDES)
+            except OSError as e:
+                Logger.warning(f"Could not read {SYNC_EXCLUDE_FILE.as_posix()}: {e}")
         if mode == CleanupMode.ALL:
             mkdocs_would_update = update_mkdocs_nav(root, dry_run=True)
             # Also report any scrub targets; the return value is discarded
@@ -615,6 +827,10 @@ def cleanup_template_files(
             # but it's only called in the live path because dry_run already
             # promises no writes — running it here would just be noise.
             regenerate_doc_toc(root, dry_run=True)
+            try:
+                record_sync_excludes(root, dry_run=True)
+            except OSError as e:
+                Logger.warning(f"Could not read {SYNC_EXCLUDE_FILE.as_posix()}: {e}")
         return CleanupResult(files_to_delete, dirs_to_delete, [], mkdocs_would_update)
 
     # Delete files
@@ -636,16 +852,25 @@ def cleanup_template_files(
             failed.append((dir_path, str(e)))
 
     # Update mkdocs.yml if removing all template files
-    mkdocs_updated = False
+    mkdocs_updated = edit_files_for_cleanup(mode, root, dry_run=False)
+    if mode == CleanupMode.SETUP_ONLY:
+        # The deleted pages leave the nav and the TOC, and the four removed paths are
+        # recorded, so the shipped doc tests and the drift check agree (#1415).
+        regenerate_doc_toc(root, dry_run=False)
+        try:
+            record_sync_excludes(root, dry_run=False, entries=SETUP_SYNC_EXCLUDES)
+        except OSError as e:
+            failed.append((root / SYNC_EXCLUDE_FILE, str(e)))
     if mode == CleanupMode.ALL:
-        mkdocs_updated = update_mkdocs_nav(root, dry_run=False)
-        # Scrub user-visible references (pyproject.toml, README.md,
-        # doit-tasks-reference.md, github-repository-settings.md,
-        # release-and-automation.md) that still point at now-deleted files.
-        scrub_template_references(root, dry_run=False)
         # Regenerate the TOC from the surviving docs/ tree so any broken
         # template/*.md links naturally drop out (no per-line regex needed).
         regenerate_doc_toc(root, dry_run=False)
+        # Record the deleted paths so the drift check and the shipped doc tests
+        # agree the project does not carry them (#1406).
+        try:
+            record_sync_excludes(root, dry_run=False)
+        except OSError as e:
+            failed.append((root / SYNC_EXCLUDE_FILE, str(e)))
         # Warn-only regression sweep: surface any stale template references
         # that survived the targeted scrubs above. Catches future drift in
         # arbitrary docs files, not just the ones explicitly handled.
@@ -688,11 +913,14 @@ def prompt_cleanup(root: Path | None = None) -> CleanupMode | None:
     print("Would you like to remove template-specific files?")
     print()
     print("  [1] Remove setup files only (keep update checking)")
-    print("      Removes: bootstrap.py, setup_repo.py")
-    print("      Keeps: manage.py, check_template_updates.py (for future updates)")
+    print("      Removes: bootstrap.py, setup_repo.py, the new-project and migration pages")
+    print("      Keeps: manage.py, check_template_updates.py (for future updates); the removed")
+    print("      paths are recorded in .config/pyproject_template/sync-exclude.toml")
     print()
     print("  [2] Remove all template files (no future update checking)")
     print("      Removes: All template tools and documentation")
+    print("      Keeps: .config/pyproject_template/ (your settings); the removed paths")
+    print("      are recorded in its sync-exclude.toml")
     print("      Warning: You won't be able to check for template updates")
     print()
     print("  [3] Keep all files")

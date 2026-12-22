@@ -51,6 +51,29 @@ and `tests/test_instruction_pointers.py` — discover markdown through `git ls-f
    `tests/template/test_check_template_updates.py` (template-owned, never shed) carries a parity
    test suite that runs both copies against the same fixtures and fails if they disagree.
 
+4. **Cleanup writes the file (#1406).** `cleanup --all` deletes `docs/template/`,
+   `tools/pyproject_template/` and `tools/doit/template_clean.py`, and ADR-9017 still names the
+   `template_clean` task, so a cleaned project failed its own doc tests. `cleanup --all` now keeps
+   `.config/pyproject_template/` and records the five paths it removes (`docs/template/*`,
+   `tools/pyproject_template/*`, `tools/doit/template_clean.py`, `bootstrap.py`,
+   `README.template.md`) in `sync-exclude.toml`: it creates the file or inserts only the missing
+   entries, and leaves a malformed file untouched with the entries to add by hand. Three rules
+   follow. `committed_markdown_files` returns only files that exist, because `git ls-files --cached`
+   lists a deleted file until its deletion is committed. `test_doc_doit_commands.py` lets a doc
+   name a task unknown to `tools/doit` only when that task's module under `tools/doit` is both excluded and absent.
+   The three tests above skip an excluded target only when it is missing on disk, so an excluded
+   file that is still present is checked in full. The drift rule: `compare_files` ignores exactly
+   the suite glob `tools/pyproject_template/*` and the exact entry `tools/pyproject_template/setup_repo.py`
+   for a file the project has, so a stale suite re-installed by `bootstrap.py --sync` is still
+   reported; every other entry, such as `bootstrap.py`, `docs/template/new-project.md` and
+   `docs/template/migration.md`, keeps meaning "skip this file" even when the file is present.
+   `cleanup --setup` (#1415) records the four exact paths it deletes (`bootstrap.py`,
+   `setup_repo.py`, `docs/template/new-project.md`, `docs/template/migration.md`, never globs), drops
+   the two pages' nav lines and regenerates the TOC; after `--setup` then `--all` the file holds
+   the union without duplicates.
+   The template-owned test test_shipped_doc_tests_after_cleanup.py configures and cleans a scratch
+   project and runs every shipped scanner in it, before and after the deletions are committed.
+
 ## Rationale
 
 Before this change, the three test files read with `rglob("*.md")` minus a hardcoded `SKIP_DIRS`.
@@ -103,7 +126,10 @@ tests and drift-checking the project did not already distinguish.
 
 ## Related Issues
 
+- Issue #1488: the three-way report in `check --three-way` applies the same exclusion rule
 - Issue #1012: let the doc link and path tests honor sync-exclude.toml and skip untracked files
+- Issue #1406: the shipped doc tests fail in a project after `cleanup --all`; cleanup records the removed paths in sync-exclude.toml
+- Issue #1415: the shipped doc tests fail in a project after `cleanup --setup`; setup mode records its four removed paths, fixes the nav and the TOC
 
 ## Related Documentation
 

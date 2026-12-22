@@ -8,8 +8,9 @@ the sync that renamed every task (#589) would have made it so for all three over
 CI would not have shown it: it never runs `code_check`, and the template's `deps_audit`
 audits the environment instead of `uv.lock`, which passes.
 
-The template's own guard of the rule, `tests/template/test_doit_naming.py`, is
-template-owned and does not run here, and it knows only the template's targets.
+The template's own guard of the rule, `tests/template/test_doit_naming.py`, runs here too
+(#602). It reads GCM's targets from `[tool.pyproject-template.doit-naming]` in
+`pyproject.toml`, and it knows nothing of the overrides or the retired names.
 """
 
 from __future__ import annotations

@@ -42,6 +42,14 @@ def _force_remove(path: str) -> None:
         os.remove(path)
 
 
+def _is_coverage_data_file(name: str) -> bool:
+    """Whether *name* is a coverage data file: ``.coverage`` or ``.coverage.<suffix>``.
+
+    A ``.coveragerc`` is configuration, often tracked, so it must not match.
+    """
+    return name == ".coverage" or name.startswith(".coverage.")
+
+
 def task_default() -> dict[str, Any]:
     """List all available tasks (runs when no task is given)."""
 
@@ -52,10 +60,11 @@ def task_default() -> dict[str, Any]:
         while the outer run holds it (#1198). ``List`` skips creating one when its
         ``dep_manager`` is already set, and does not close it.
         """
-        import dodo
         from doit.cmd_base import ModuleTaskLoader
         from doit.cmd_list import List
         from doit.globals import Globals
+
+        import dodo
 
         command = List(task_loader=ModuleTaskLoader(dodo))
         command.dep_manager = Globals.dep_manager
@@ -132,7 +141,7 @@ def task_code_cleanup() -> dict[str, Any]:
                     _rmtree(full_path)
 
             for f in files:
-                if f.endswith((".pyc", ".pyo")) or f.startswith(".coverage"):
+                if f.endswith((".pyc", ".pyo")) or _is_coverage_data_file(f):
                     full_path = os.path.join(root, f)
                     console.print(verbatim(f"  Removing {full_path}...", "dim"))
                     _force_remove(full_path)

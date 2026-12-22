@@ -65,31 +65,49 @@ jobs:
               return;
             }
 
-            // Check for issue reference in PR body or title
-            const issuePatterns = [
-              /addresses\s+#\d+/i,
-              /#\d+/
-            ];
+            // The same rule as `_extract_linked_issues` in tools/doit/github.py, which
+            // `doit pr_merge` uses: a line starting with `Addresses #N`, capital A, in the
+            // body once HTML comments are removed (an unclosed `<!--` hides the rest).
+            // Code blocks are not excluded. `(?:^|\n)` instead of the m flag: JavaScript's
+            // `^` also matches after a bare `\r`, which Python's does not.
+            const visible = body.replace(/<!--[\s\S]*?(?:-->|$)/g, '');
+            const hasIssueLink = /(?:^|\n)Addresses\s+#\d+/.test(visible);
 
-            const hasIssueLink = issuePatterns.some(pattern =>
-              pattern.test(body) || pattern.test(pr.title)
-            );
-
-            if (!hasIssueLink) {
-              core.setFailed(
-                '❌ PR must reference an issue number\n\n' +
-                'Every change, documentation included, requires a linked GitHub issue.\n' +
-                'Add the following to your PR description:\n' +
-                '  - "Addresses #123"\n\n' +
-                'Release and Dependabot PRs are the only exceptions.\n\n' +
-                'Why? Issue-driven development ensures:\n' +
-                '  • Clear tracking of why changes were made\n' +
-                '  • Better project management\n' +
-                '  • Searchable history of decisions'
-              );
-            } else {
+            if (hasIssueLink) {
               console.log('✅ PR has linked issue');
+              return;
             }
+
+            // Say what to change when the body has a near miss.
+            const hints = [];
+            if (/(?:^|\n)addresses\s+#\d+/i.test(visible)) {
+              hints.push('"addresses #N" is in the wrong case: write a capital A, "Addresses #N".');
+            }
+            if (/(?:^|\n)[ \t]+addresses\s+#\d+/i.test(visible)) {
+              hints.push('"Addresses #N" is indented: start the line with it, with nothing before.');
+            }
+            if (/\S.*\baddresses\s+#\d+/i.test(visible)) {
+              hints.push('"Addresses #N" is in the middle of a line: put it at the start of its own line.');
+            }
+            if (/\b(?:closes|fixes|resolves|part of)\s+#\d+/i.test(visible)) {
+              hints.push('"Closes/Fixes/Resolves/Part of #N" is not recognized: write "Addresses #N".');
+            }
+            if (/#\d+/.test(visible) || /#\d+/.test(pr.title)) {
+              hints.push('A bare "#N" (in the body or the title) does not link the issue: write "Addresses #N".');
+            }
+
+            core.setFailed(
+              '❌ PR must reference an issue number\n\n' +
+              'Every change, documentation included, requires a linked GitHub issue.\n' +
+              'Add a line that starts with "Addresses #123" (capital A, at the start of the line) ' +
+              'to your PR description. `doit pr_merge` finds the issue only in that form.\n' +
+              (hints.length ? '\nWhat to change:\n' + hints.map(h => '  - ' + h).join('\n') + '\n' : '') +
+              '\nRelease and Dependabot PRs are the only exceptions.\n\n' +
+              'Why? Issue-driven development ensures:\n' +
+              '  • Clear tracking of why changes were made\n' +
+              '  • Better project management\n' +
+              '  • Searchable history of decisions'
+            );
 
   validate-pr-description:
     name: Validate PR Description

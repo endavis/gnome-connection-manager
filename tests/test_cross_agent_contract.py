@@ -24,6 +24,10 @@ The contract itself is documented in
 ``docs/development/ai/cross-agent-delegation.md``; this module is its enforcement.
 When the two disagree, the doc is the specification and this file is the bug.
 
+A sentence that several files share is compared between the files, or with the doc, and
+not with a copy in this module. So it can be reworded in all of them together, and a file
+that is left behind still fails (#1486).
+
 Per-agent exemptions are declared in `EXEMPTIONS` with a reason, because uniform
 prose is not the goal — agreement on the contract is.
 
@@ -38,6 +42,7 @@ from pathlib import Path
 
 import pytest
 from agent_roster import agent_is_present, present_agents
+from skill_doc import code_spans, prose, section
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -105,41 +110,15 @@ MULTI_AGENT_FILES: dict[str, Path] = {
 # to run it (the closing backtick in "`gh` itself" keeps that from matching).
 GH_COMMAND_PATTERN = re.compile(r"\bgh [a-z][a-z-]*\b")
 
-# The host half of the DELEGATION-ERROR marker: without it, a delegated run that
-# reached no GitHub data still prints a confident plan or review, and nothing
-# flags it — #980's original symptom. Repurposed by #985 from "a `gh` call failed"
-# to "the pre-fetched context file was missing or unreadable", since a delegated
-# prompt no longer calls `gh` to fail in the first place.
-DELEGATION_ERROR_CHECK = "treat output containing `DELEGATION-ERROR:` as a failed run"
+# A delegated run prints this marker when it has no data to work on, and the host looks for
+# it in the output. Without both halves the run still prints a confident plan or review, and
+# nothing flags it: #980's original symptom.
+DELEGATION_ERROR_MARKER = "DELEGATION-ERROR:"
 
-# The sentence that tells a headless Codex host it cannot do GitHub writes or
-# delegate to another agent CLI, carried verbatim by implement-issue and the
-# three multi-* skills so the limit cannot read differently per surface (#984).
-# docs/development/ai/cross-agent-delegation.md#headless-codex-host-limits is
-# the full writeup; this is the pointer every skill file carries to it.
-HEADLESS_CODEX_HOST_SENTENCE = (
-    "A headless Codex host (`codex exec -a never`) can read GitHub through "
-    "`.codex/rules/gh.rules` but cannot write to it or delegate to another agent CLI "
-    "— see [Headless Codex host "
-    "limits](../../../docs/development/ai/cross-agent-delegation.md#headless-codex-host-limits)."
-)
+# The link to the full description of what a headless Codex host cannot do (#984).
+HEADLESS_LIMITS_LINK = "cross-agent-delegation.md#headless-codex-host-limits"
 
-# The mechanical self-removal rule each multi-* skill's Step 0 must carry verbatim.
-# Replaces the old inference-based "identify which CLI you are" instruction, which
-# a headless Codex host got wrong once in three attempts (#975 run 6): it reviewed
-# inline as `codex` *and* also spawned a nested `codex … exec` call for the same
-# slot. Filtering the agent list is a deterministic operation on Step 0's parse
-# result, not a judgment call that can misfire (#986). Agent-name-agnostic by
-# construction, so it can never special-case one CLI — see
-# test_multi_agent_files_do_not_hardcode_a_self_agent.
-SELF_REMOVAL_SENTENCE = (
-    "Then remove your own name — the CLI running this skill — from the agent list. Every later "
-    "step uses only the agents that remain: you never call your own CLI. If no agent remains, "
-    "tell the user and stop."
-)
-
-# Files that must carry HEADLESS_CODEX_HOST_SENTENCE verbatim — the three
-# shared multi-* skills plus the shared implement-issue skill.
+# Files that must state the headless-Codex-host limit in the same words.
 HEADLESS_CODEX_HOST_FILES: dict[str, Path] = {
     **MULTI_AGENT_FILES,
     "implement-issue": IMPLEMENT_ISSUE_FILE,
@@ -185,31 +164,12 @@ CODEX_BRIDGE_FILES: dict[str, Path] = {
 
 CROSS_AGENT_DELEGATION_DOC = REPO_ROOT / "docs" / "development" / "ai" / "cross-agent-delegation.md"
 
-# The pointer sentence every review and adversarial-review surface (self-action
-# and cross-agent bridge alike) carries verbatim to the one shared doc that
-# holds the errors/tests/types/comments focus-area checklists (#956). The
-# checklists themselves live only in docs/development/ai/review-focus-areas.md
-# — this sentence is what keeps every surface pointing at that one source
-# instead of copying the checklist text.
-REVIEW_FOCUS_AREAS_SENTENCE = (
-    "If the focus area names any of `errors`, `tests`, `types`, `comments`, read "
-    "`docs/development/ai/review-focus-areas.md` and apply those checklists in addition to the "
-    "general review."
-)
+# The one doc that holds the focus-area checklists (#956). Every review surface, self-action
+# and bridge alike, points at it in the same words instead of copying the checklists.
+REVIEW_FOCUS_AREAS_DOC = "docs/development/ai/review-focus-areas.md"
+FOCUS_AREAS = ("errors", "tests", "types", "comments")
 
-# Contract elements, by the action whose files must carry them. Each entry is
-# (label, substring). Substrings rather than regexes: the contract is a literal
-# string the agents must reproduce, so a literal check is the honest test.
-CONTRACT = {
-    "review": [
-        ("read-only constraint", "**Read-only.**"),
-        ("review-focus-areas pointer", REVIEW_FOCUS_AREAS_SENTENCE),
-    ],
-    "adversarial-review": [
-        ("read-only constraint", "**Read-only.**"),
-        ("review-focus-areas pointer", REVIEW_FOCUS_AREAS_SENTENCE),
-    ],
-}
+REVIEW_ACTIONS = ("adversarial-review", "review")
 
 # implement-issue carries its own contract — one shared file, not one per agent.
 IMPLEMENT_ISSUE_CONTRACT: list[tuple[str, str]] = [
@@ -222,16 +182,55 @@ IMPLEMENT_ISSUE_CONTRACT: list[tuple[str, str]] = [
     ("merge-gate check", "require-label"),
 ]
 
-# (action, agent) pairs that legitimately omit an element, with the reason.
+# (action, agent, label) entries that legitimately omit an element, with the reason.
 # An exemption is a documented architectural difference, not a licence to drift.
 EXEMPTIONS: dict[tuple[str, str, str], str] = {}
 
-# The identical sentence every review file must carry, so the constraint cannot
-# be reworded into something weaker on one surface.
-READ_ONLY_SENTENCE = (
-    "**Read-only.** Review and report — do not edit files, commit, or push. "
-    "Findings go to the user and the PR; any fix is a separate change the user asks for."
-)
+
+def _words(text: str) -> str:
+    """Return *text* with every run of whitespace as one space, so wrapping does not matter."""
+    return " ".join(text.split())
+
+
+def _paragraphs(text: str) -> list[str]:
+    return [_words(paragraph) for paragraph in re.split(r"\n\s*\n", text)]
+
+
+def _sentence(text: str, part: str) -> str | None:
+    """Return the sentence of *text* that contains *part*, or None.
+
+    A sentence may be the last one of a quoted prompt, so a quote after the period ends it too.
+    """
+    for paragraph in _paragraphs(text):
+        for sentence in re.split(r"(?<=\.)(?: |')", paragraph):
+            if part in sentence:
+                return sentence
+    return None
+
+
+def _read_only_sentence() -> str:
+    """Return the read-only constraint as the contract doc quotes it."""
+    contract = section(
+        CROSS_AGENT_DELEGATION_DOC.read_text(encoding="utf-8"), "## Workflow contract"
+    )
+    quoted = [line[2:] for line in contract.splitlines() if line.startswith("> ")]
+    assert quoted, "the contract doc no longer quotes the read-only constraint"
+    return _words(" ".join(quoted))
+
+
+def _contract() -> list[tuple[str, str]]:
+    """Return (label, text) for what every review and adversarial-review file must carry.
+
+    The focus-area pointer is taken from the first wired agent's review file; the other files
+    must use the same words.
+    """
+    _agent, reference = _self_action_files("review")[0]
+    pointer = _sentence(reference.read_text(encoding="utf-8"), REVIEW_FOCUS_AREAS_DOC)
+    assert pointer, f"{reference.relative_to(REPO_ROOT)} does not name {REVIEW_FOCUS_AREAS_DOC}"
+    return [
+        ("read-only constraint", _read_only_sentence()),
+        ("review-focus-areas pointer", pointer),
+    ]
 
 
 def _self_action_files(action: str) -> list[tuple[str, Path]]:
@@ -247,14 +246,30 @@ def _contract_violations(action: str, agent: str, text: str) -> list[str]:
     """
     return [
         f"{agent}/{action} is missing the {label} ({needle!r})"
-        for label, needle in CONTRACT[action]
-        if needle not in text and (action, agent, label) not in EXEMPTIONS
+        for label, needle in _contract()
+        if needle not in _words(text) and (action, agent, label) not in EXEMPTIONS
     ]
 
 
-@pytest.mark.parametrize("action", sorted(CONTRACT))
+def test_the_read_only_constraint_rules_out_every_write() -> None:
+    """Nothing enforces this rule, so the words for the three writes are checked."""
+    constraint = _read_only_sentence()
+    assert [word for word in ("edit", "commit", "push") if word not in constraint] == []
+
+
+def test_the_focus_area_pointer_names_every_area() -> None:
+    """The four names are the headings that `test_review_focus_areas.py` requires in the doc."""
+    pointer = dict(_contract())["review-focus-areas pointer"]
+    assert [area for area in FOCUS_AREAS if f"`{area}`" not in pointer] == []
+
+
+@pytest.mark.parametrize("action", REVIEW_ACTIONS)
 def test_self_action_files_carry_the_contract(action: str) -> None:
-    """Every wired agent's file for *action* contains that action's contract elements."""
+    """Every wired agent's file for *action* carries the contract, word for word.
+
+    A constraint that is paraphrased per host drifts into a weaker version on one surface, and
+    whichever agent is driving decides which version applies.
+    """
     missing: list[str] = []
 
     for agent, path in _self_action_files(action):
@@ -267,48 +282,28 @@ def test_self_action_files_carry_the_contract(action: str) -> None:
         "cross-agent contract violations:\n  "
         + "\n  ".join(missing)
         + "\n\nThe contract is specified in docs/development/ai/cross-agent-delegation.md. "
+        "Reword all the files and the doc together, or none. "
         "If an agent legitimately differs, declare it in EXEMPTIONS with a reason."
     )
 
 
-@pytest.mark.parametrize("action", sorted(CONTRACT))
+@pytest.mark.parametrize("action", REVIEW_ACTIONS)
 def test_bridge_files_carry_the_review_focus_areas_pointer(action: str) -> None:
     """Every cross-agent bridge file for *action* points at the shared focus-area doc.
 
-    `test_self_action_files_carry_the_contract` already checks the 8 self-action files
-    through `CONTRACT`; this is the matching check for the 20 (12 cells, 4 shared via
-    `delegate-*`) cross-agent bridge files, so the pointer sentence cannot drift on the
-    delegated path while holding on every self-action one.
+    The matching check for the bridge files, so the pointer cannot drift on the delegated
+    path while holding on every self-action one.
     """
+    if len(present_agents()) < 2:
+        pytest.skip("no cross-agent bridges in this project")
+    pointer = dict(_contract())["review-focus-areas pointer"]
     missing = [
         f"{source}->{target}/{action}: {path.relative_to(REPO_ROOT)}"
         for (source, target), path in _bridge_files(action).items()
-        if not path.is_file() or REVIEW_FOCUS_AREAS_SENTENCE not in path.read_text(encoding="utf-8")
+        if not path.is_file() or pointer not in _words(path.read_text(encoding="utf-8"))
     ]
     assert not missing, (
-        "these cross-agent bridge files are missing the review-focus-areas pointer "
-        f"sentence verbatim: {missing}"
-    )
-
-
-def test_read_only_constraint_is_worded_identically() -> None:
-    """The review constraint must be the same sentence everywhere.
-
-    A constraint that is paraphrased per host drifts into a weaker version on one
-    surface, and whichever agent is driving decides which version applies — the
-    same failure mode the rule-file mirror guards against.
-    """
-    divergent = []
-    for action in ("review", "adversarial-review"):
-        for agent, path in _self_action_files(action):
-            if not path.is_file():
-                continue
-            if READ_ONLY_SENTENCE not in path.read_text(encoding="utf-8"):
-                divergent.append(f"{agent}/{action}")
-
-    assert not divergent, (
-        f"these files do not carry the exact read-only sentence: {divergent}. "
-        "Reword all of them together or none."
+        f"these cross-agent bridge files do not carry the pointer {pointer!r}: {missing}"
     )
 
 
@@ -329,35 +324,42 @@ def test_implement_issue_file_carries_its_contract() -> None:
     assert not missing, f"implement-issue skill is missing: {missing}"
 
 
-def test_implement_issue_inline_coding_excludes_behavior_changes() -> None:
-    """Step 4 must not let file count alone qualify a change for inline coding (#1130)."""
-    text = IMPLEMENT_ISSUE_FILE.read_text(encoding="utf-8")
-    for needle in (
-        "only when ALL of these hold",
-        "File count alone never qualifies",
-        "every bug fix with a regression test",
-    ):
-        assert needle in text, f"implement-issue Step 4 is missing {needle!r}"
-    assert "any other change to one or two files" not in text
+def test_implement_issue_sends_bug_fixes_to_the_coder() -> None:
+    """Step 4 gives a bug fix to the Coder brief, however small it is (#1130).
 
-
-def test_implement_issues_per_issue_prompt_forbids_inline_coding() -> None:
-    """The per-issue prompt must switch Step 4's inline exception off (#1130)."""
-    path = REPO_ROOT / ".agents" / "skills" / "implement-issues" / "SKILL.md"
-    text = path.read_text(encoding="utf-8")
-    needle = "Step 4's inline exception does not apply"
-    assert needle in text, f"implement-issues per-issue prompt is missing {needle!r}"
-
-
-def test_implement_issue_forbids_merge_actions() -> None:
-    """implement-issue must say it never applies ready-to-merge, merges, or closes the issue.
-
-    Those stay the user's decisions (ADR-9006's merge gate is unchanged by #976).
+    Nothing enforces this, so the paragraph that names the Coder's subagent must name it.
     """
-    text = IMPLEMENT_ISSUE_FILE.read_text(encoding="utf-8")
-    assert "ready-to-merge" in text
-    assert "never merges" in text or "never merge" in text
-    assert "closes the issue" in text or "close the issue" in text
+    step4 = section(IMPLEMENT_ISSUE_FILE.read_text(encoding="utf-8"), "### Step 4:")
+    coder = [p for p in _paragraphs(step4) if "`implement-worker`" in p and "Coder brief" in p]
+    assert any("bug fix" in paragraph for paragraph in coder)
+
+
+def test_implement_issues_per_issue_prompt_rules_out_inline_coding() -> None:
+    """The per-issue prompt switches Step 4's inline exception off (#1130).
+
+    Nothing enforces this, so the clause of the prompt about inline coding must name the
+    subagent that codes instead.
+    """
+    path = REPO_ROOT / ".agents" / "skills" / "implement-issues" / "SKILL.md"
+    step3 = section(path.read_text(encoding="utf-8"), "### Step 3:")
+    prompt = "\n".join(line[2:] for line in step3.splitlines() if line.startswith("> "))
+    clauses = re.split(r"[.;] ", _words(prompt))
+    assert any("inline" in clause and "`implement-worker`" in clause for clause in clauses)
+
+
+def test_implement_issue_leaves_the_merge_to_the_user() -> None:
+    """One paragraph names the three actions that the skill never takes (ADR-9006).
+
+    The command hook blocks the label (`test_hook_dangerous_command_matrix.py`) and the Merge
+    Gate blocks a merge without it. Nothing stops an agent from closing the issue.
+    """
+    paragraphs = _paragraphs(IMPLEMENT_ISSUE_FILE.read_text(encoding="utf-8"))
+    about_the_label = [p for p in paragraphs if "`ready-to-merge`" in p and "never" in p]
+    assert any(
+        re.search(r"\bmerges?\b(?!-)", p.replace("`ready-to-merge`", ""))
+        and re.search(r"\bcloses?\b", p)
+        for p in about_the_label
+    )
 
 
 def test_implement_issue_briefs_hand_no_gh_command() -> None:
@@ -392,12 +394,19 @@ def test_the_contract_scanner_detects_a_violation() -> None:
     """
     empty = "an unrelated document with none of the contract in it"
 
-    for action, elements in CONTRACT.items():
+    for action in REVIEW_ACTIONS:
         violations = _contract_violations(action, "copilot", empty)
-        assert len(violations) == len(elements), (
-            f"scanner found {len(violations)} of {len(elements)} missing elements "
+        assert len(violations) == len(_contract()), (
+            f"scanner found {len(violations)} of {len(_contract())} missing elements "
             f"for {action!r}; the needles are too weak to assert on"
         )
+
+
+def test_the_sentence_reader_stops_at_the_sentence() -> None:
+    text = "## Title\n\nOne. Read `docs/a.md` and\n  go on. Three."
+    assert _sentence(text, "docs/a.md") == "Read `docs/a.md` and go on."
+    assert _sentence("run 'First. Read b.md.' < /dev/null", "b.md") == "Read b.md."
+    assert _sentence(text, "c.md") is None
 
 
 def test_exemptions_are_real_and_documented() -> None:
@@ -412,8 +421,8 @@ def test_exemptions_are_real_and_documented() -> None:
         if not agent_is_present(agent):
             continue
         path = SELF_ACTION_LAYOUTS[agent](action)
-        needle = next(n for lbl, n in CONTRACT[action] if lbl == label)
-        if path.is_file() and needle in path.read_text(encoding="utf-8"):
+        needle = dict(_contract())[label]
+        if path.is_file() and needle in _words(path.read_text(encoding="utf-8")):
             stale.append(f"({action}, {agent}, {label}) — the file now carries {needle!r}")
 
     assert not stale, f"these exemptions are no longer needed and should be removed: {stale}"
@@ -477,39 +486,35 @@ def test_multi_agent_files_do_not_hardcode_a_self_agent() -> None:
     )
 
 
+def _self_removal(name: str) -> str:
+    """Return the last paragraph of a multi-* skill's Step 0, which drops the host itself."""
+    step0 = section(MULTI_AGENT_FILES[name].read_text(encoding="utf-8"), "### Step 0:")
+    return _paragraphs(step0.strip())[-1]
+
+
 def test_multi_agent_files_remove_self_before_delegating() -> None:
-    """Every multi-* skill's Step 0 must carry SELF_REMOVAL_SENTENCE verbatim.
+    """Every multi-* skill drops its own CLI from the agent list in Step 0, in the same words.
 
-    A paraphrase per file reopens exactly the drift
-    `test_multi_agent_files_do_not_hardcode_a_self_agent` guards against: whichever
-    host is driving ends up following whichever version of the rule its own file
-    happens to carry (#986).
+    A headless Codex host once reviewed inline and also called itself through its CLI
+    (#975 run 6), so the skill filters the list before any call (#986). Nothing enforces the
+    rule. It may name no agent: the file is shared, so one CLI cannot be special.
     """
-    missing: list[str] = []
-    for name, path in MULTI_AGENT_FILES.items():
-        if not path.is_file():
-            missing.append(f"{name}: {path.relative_to(REPO_ROOT)} does not exist")
-            continue
-        if SELF_REMOVAL_SENTENCE not in path.read_text(encoding="utf-8"):
-            missing.append(f"{name} is missing SELF_REMOVAL_SENTENCE")
-
-    assert not missing, "self-removal sentence violations:\n  " + "\n  ".join(missing)
+    rules = {name: _self_removal(name) for name in MULTI_AGENT_FILES}
+    assert len(set(rules.values())) == 1, f"the rule differs between the skills: {rules}"
+    rule = next(iter(rules.values()))
+    assert [word for word in ("remove", "own", "list") if word not in rule] == []
+    assert [agent for agent in NON_INTERACTIVE_INVOCATIONS if f"`{agent}`" in rule] == []
 
 
 def test_multi_review_files_carry_the_read_only_sentence() -> None:
-    """`multi-review` and `multi-adversarial-review` must carry READ_ONLY_SENTENCE verbatim.
-
-    They used to only paraphrase it; a paraphrase drifts into a weaker version,
-    the same failure mode `test_read_only_constraint_is_worded_identically`
-    guards against for the self-action files.
-    """
+    """`multi-review` and `multi-adversarial-review` carry the constraint word for word."""
     divergent = [
         name
         for name in ("multi-review", "multi-adversarial-review")
-        if READ_ONLY_SENTENCE not in MULTI_AGENT_FILES[name].read_text(encoding="utf-8")
+        if _read_only_sentence() not in _words(MULTI_AGENT_FILES[name].read_text(encoding="utf-8"))
     ]
     assert not divergent, (
-        f"these multi-* files do not carry the exact read-only sentence: {divergent}"
+        f"these multi-* files word the read-only constraint differently: {divergent}"
     )
 
 
@@ -568,21 +573,35 @@ def test_codex_bridge_files_hand_codex_no_gh_command() -> None:
     assert not violations, f"these bridge files still hand Codex a gh command: {violations}"
 
 
-def test_codex_hosts_check_for_the_delegation_error_marker() -> None:
-    """Every file that hands Codex a prompt must also check its output for the marker.
+def _delegated_prompt(text: str) -> str:
+    """Return the blockquote that a multi-* skill hands to the other agents."""
+    return "\n".join(line[2:] for line in text.splitlines() if line.startswith("> "))
 
-    Each delegated prompt tells its target to print `DELEGATION-ERROR:` when its
-    pre-fetched context file is missing or unreadable (#985, was "when a `gh` call
-    fails" before it); this is the other half, so the calling agent reports a
-    failed run instead of summarizing output built on no data (#980).
+
+def test_hosts_check_for_the_delegation_error_marker() -> None:
+    """Every file that hands Codex a prompt tells the host to look for the marker (#980).
+
+    The mention must be outside the prompt itself: in the prompt it is the other half.
     """
     files = {**MULTI_AGENT_FILES, **CODEX_BRIDGE_FILES}
-    missing = [
-        name
-        for name, path in files.items()
-        if DELEGATION_ERROR_CHECK not in path.read_text(encoding="utf-8")
-    ]
-    assert not missing, f"these files never check for DELEGATION-ERROR: {missing}"
+    missing = []
+    for name, path in files.items():
+        text = path.read_text(encoding="utf-8")
+        host = "\n".join(line for line in prose(text).splitlines() if not line.startswith("> "))
+        if DELEGATION_ERROR_MARKER not in code_spans(host):
+            missing.append(name)
+    assert not missing, f"these files never check for {DELEGATION_ERROR_MARKER}: {missing}"
+
+
+def test_prompts_that_read_a_context_directory_print_the_marker() -> None:
+    """The other half: a run without its context files says so instead of guessing (#985)."""
+    prompts = {
+        name: _delegated_prompt(path.read_text(encoding="utf-8"))
+        for name, path in MULTI_AGENT_FILES.items()
+    }
+    readers = {name: prompt for name, prompt in prompts.items() if "<context-dir>" in prompt}
+    assert readers
+    assert [n for n, prompt in readers.items() if DELEGATION_ERROR_MARKER not in prompt] == []
 
 
 def test_multi_agent_delegated_prompts_hand_no_gh_command() -> None:
@@ -598,45 +617,43 @@ def test_multi_agent_delegated_prompts_hand_no_gh_command() -> None:
     for name, path in MULTI_AGENT_FILES.items():
         if not path.is_file():
             continue
-        text = path.read_text(encoding="utf-8")
-        prompt = "\n".join(line[2:] for line in text.splitlines() if line.startswith("> "))
-        if GH_COMMAND_PATTERN.search(prompt):
+        if GH_COMMAND_PATTERN.search(_delegated_prompt(path.read_text(encoding="utf-8"))):
             violations.append(name)
 
     assert not violations, f"these multi-* delegated prompts still invoke gh: {violations}"
 
 
-def test_headless_codex_host_files_carry_the_limit_sentence() -> None:
-    """implement-issue and the three multi-* skills must carry the headless-Codex-host sentence.
+def test_headless_codex_host_files_state_the_limit_in_the_same_words() -> None:
+    """Each skill that a headless Codex host could start links to the limits (#984).
 
-    Without a shared literal, the limitation could be worded differently (or dropped) in one
-    skill and not the others — the same drift risk READ_ONLY_SENTENCE guards against (#984).
+    The sentence with the link must be the same in each, so the limit cannot read differently
+    per skill. `test_instruction_pointers.py` checks that the anchor exists.
     """
-    missing: list[str] = []
-    for name, path in HEADLESS_CODEX_HOST_FILES.items():
-        if not path.is_file():
-            missing.append(f"{name}: {path.relative_to(REPO_ROOT)} does not exist")
-            continue
-        if HEADLESS_CODEX_HOST_SENTENCE not in path.read_text(encoding="utf-8"):
-            missing.append(f"{name} is missing HEADLESS_CODEX_HOST_SENTENCE")
-
-    assert not missing, "headless-Codex-host sentence violations:\n  " + "\n  ".join(missing)
+    stated = {
+        name: _sentence(path.read_text(encoding="utf-8"), HEADLESS_LIMITS_LINK)
+        for name, path in HEADLESS_CODEX_HOST_FILES.items()
+    }
+    assert [name for name, sentence in stated.items() if sentence is None] == []
+    assert len(set(stated.values())) == 1, f"the limit differs between the skills: {stated}"
 
 
 def test_gh_command_pattern_catches_any_subcommand_but_not_prose() -> None:
     """The no-`gh` tests are only as strong as this pattern (#985 review)."""
     for command in ("gh issue view 1", "gh run list", "gh release create", "gh secret set X"):
         assert GH_COMMAND_PATTERN.search(command), command
-    for prose in ("instead of running `gh`.", "rather than calling `gh` itself"):
-        assert not GH_COMMAND_PATTERN.search(prose), prose
+    for mention in ("instead of running `gh`.", "rather than calling `gh` itself"):
+        assert not GH_COMMAND_PATTERN.search(mention), mention
 
 
 def test_implement_issue_step_6_honours_caller_stop_after_push() -> None:
-    """Step 6 lets an implement-issues per-issue agent stop after the push (#1139)."""
-    text = IMPLEMENT_ISSUE_FILE.read_text(encoding="utf-8")
-    start = text.index("### Step 6:")
-    step6 = text[start : text.index("### Step 7:", start)]
-    assert "says to stop after the\npush, skip `doit pr_create` and Step 7" in step6
+    """Step 6 lets an implement-issues per-issue agent stop after the push (#1139).
+
+    Nothing enforces this, so one paragraph must name the caller, the command it leaves out
+    and the step it skips.
+    """
+    step6 = section(IMPLEMENT_ISSUE_FILE.read_text(encoding="utf-8"), "### Step 6:")
+    parts = ("`implement-issues`", "push", "`doit pr_create`", "Step 7")
+    assert any(all(part in p for part in parts) for p in _paragraphs(step6))
 
 
 def test_agent_cmd_base_commands_match_non_interactive_invocations() -> None:
@@ -650,7 +667,7 @@ def test_agent_cmd_base_commands_match_non_interactive_invocations() -> None:
     assert {cli: build_command(cli) for cli in BASE_COMMANDS} == expected
 
 
-@pytest.mark.parametrize("action", sorted(CONTRACT))
+@pytest.mark.parametrize("action", REVIEW_ACTIONS)
 def test_bridge_files_resolve_through_agent_cmd(action: str) -> None:
     """Every cross-agent bridge file for *action* resolves its model with `doit agent_cmd`."""
     missing = [

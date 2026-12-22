@@ -19,6 +19,7 @@ CLIs actually invoke.
 
 from __future__ import annotations
 
+import ast
 import io
 import json
 import re
@@ -29,7 +30,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
-
 from hook_loader import (
     DANGEROUS_HOOK_PATH,
     load_hook,
@@ -343,6 +343,156 @@ BASH_CASES = [
         "gh issue edit 45 --add-label ready-to-merge",
         "BLOCK",
         "issue ready-to-merge",
+    ),
+    (
+        "gh pr edit 123 --add-label=ready-to-merge",
+        "BLOCK",
+        "add label via equals form",
+    ),
+    (
+        "gh issue edit 45 --add-label=ready-to-merge",
+        "BLOCK",
+        "add label to an issue via equals form",
+    ),
+    (
+        "gh pr edit 123 --add-label bug,ready-to-merge",
+        "BLOCK",
+        "add label in a comma list, label last",
+    ),
+    (
+        "gh pr edit 123 --add-label ready-to-merge,bug",
+        "BLOCK",
+        "add label in a comma list, label first",
+    ),
+    (
+        'gh pr edit 123 --add-label "bug, ready-to-merge"',
+        "BLOCK",
+        "add label after a comma and space in a quoted list",
+    ),
+    (
+        'gh pr edit 123 --add-label "bug,ready-to-merge"',
+        "BLOCK",
+        "add label in a quoted list",
+    ),
+    (
+        'gh pr edit 123 --add-label="bug,ready-to-merge"',
+        "BLOCK",
+        "add label in a quoted equals list",
+    ),
+    (
+        "gh pr edit 123 --add-label bug --add-label ready-to-merge",
+        "BLOCK",
+        "add label in a repeated flag",
+    ),
+    (
+        "gh pr edit 123 --add-label READY-TO-MERGE",
+        "BLOCK",
+        "add label in upper case",
+    ),
+    (
+        "gh pr edit 123 --remove-label bug --add-label ready-to-merge",
+        "BLOCK",
+        "add label next to a remove flag",
+    ),
+    (
+        "gh pr create --fill --label ready-to-merge",
+        "BLOCK",
+        "create with the label",
+    ),
+    (
+        "gh pr create --fill -l ready-to-merge",
+        "BLOCK",
+        "create with the short label flag",
+    ),
+    (
+        "gh pr create --fill -lready-to-merge",
+        "BLOCK",
+        "create with the short flag glued to the label",
+    ),
+    (
+        "gh pr create --fill --label=bug,ready-to-merge",
+        "BLOCK",
+        "create with a label list in equals form",
+    ),
+    (
+        "gh issue create --title x -l=ready-to-merge",
+        "BLOCK",
+        "create an issue with the short equals form",
+    ),
+    (
+        "gh pr edit 123 --add-label bug,enhancement",
+        "ALLOW",
+        "add other labels in a list",
+    ),
+    (
+        "gh pr edit 123 --add-label=bug",
+        "ALLOW",
+        "add another label in equals form",
+    ),
+    (
+        "gh pr edit 123 --remove-label ready-to-merge",
+        "ALLOW",
+        "remove the label",
+    ),
+    (
+        "gh pr edit 123 --remove-label=ready-to-merge",
+        "ALLOW",
+        "remove the label in equals form",
+    ),
+    (
+        "gh pr view 123",
+        "ALLOW",
+        "view a pull request",
+    ),
+    (
+        "gh pr list --label ready-to-merge",
+        "ALLOW",
+        "filter pull requests by the label",
+    ),
+    (
+        "gh issue list -l ready-to-merge",
+        "ALLOW",
+        "filter issues by the short label flag",
+    ),
+    (
+        "gh issue list --label=ready-to-merge",
+        "ALLOW",
+        "filter issues by the label in equals form",
+    ),
+    (
+        "gh api repos/o/r/issues/12/labels",
+        "ALLOW",
+        "read the labels of an issue",
+    ),
+    (
+        "gh api -X GET repos/o/r/issues/12/labels",
+        "ALLOW",
+        "read the labels with an explicit GET",
+    ),
+    (
+        "gh api -X DELETE repos/o/r/issues/12/labels/ready-to-merge",
+        "ALLOW",
+        "delete the label through the API",
+    ),
+    (
+        "gh api repos/o/r/issues/12/labels -f labels[]=bug",
+        "ALLOW",
+        "api POST of another label",
+    ),
+    (
+        "gh api -X PUT repos/o/r/issues/12/labels -f labels[]=bug",
+        "ALLOW",
+        "api PUT of another label",
+    ),
+    (
+        "gh api repos/o/r/issues/12/comments -f body=ready-to-merge",
+        "ALLOW",
+        "api POST of a comment mentioning the label",
+    ),
+    (
+        "echo ready-to-merge",
+        "ALLOW",
+        "print the label name",
     ),
     (
         "gh pr edit 123 --add-label bug",
@@ -750,8 +900,230 @@ BASH_CASES = [
         "BLOCK",
         "governance label glued to ;",
     ),
+    (
+        "bash -c 'gh pr edit 123 --add-label ready-to-merge'",
+        "BLOCK",
+        "add label inside bash -c",
+    ),
+    (
+        "bash -c 'gh pr edit 123 --add-label=bug,ready-to-merge'",
+        "BLOCK",
+        "add label list inside bash -c",
+    ),
+    (
+        "git status && gh pr edit 123 --add-label ready-to-merge",
+        "BLOCK",
+        "add label chained with &&",
+    ),
+    (
+        "gh pr edit 123 --add-label ready-to-merge && git status",
+        "BLOCK",
+        "add label before a chained command",
+    ),
+    (
+        "gh api repos/o/r/issues/12/labels -f labels[]=ready-to-merge",
+        "BLOCK",
+        "api POST labels with -f",
+    ),
+    (
+        "gh api repos/o/r/issues/12/labels -F labels[]=ready-to-merge",
+        "BLOCK",
+        "api POST labels with -F",
+    ),
+    (
+        "gh api repos/o/r/issues/12/labels --field labels[]=ready-to-merge",
+        "BLOCK",
+        "api POST labels with --field",
+    ),
+    (
+        "gh api repos/o/r/issues/12/labels --raw-field labels[]=ready-to-merge",
+        "BLOCK",
+        "api POST labels with --raw-field",
+    ),
+    (
+        "gh api repos/o/r/issues/12/labels --field=labels[]=ready-to-merge",
+        "BLOCK",
+        "api POST labels with --field equals form",
+    ),
+    (
+        "gh api repos/o/r/issues/12/labels -flabels[]=ready-to-merge",
+        "BLOCK",
+        "api POST labels with -f glued to the field",
+    ),
+    (
+        "gh api repos/o/r/issues/12/labels -f labels=ready-to-merge",
+        "BLOCK",
+        "api POST labels field without brackets",
+    ),
+    (
+        "gh api repos/o/r/issues/12/labels -f labels[]=bug -f labels[]=ready-to-merge",
+        "BLOCK",
+        "api POST labels with a repeated field",
+    ),
+    (
+        "gh api -X POST repos/o/r/issues/12/labels -f labels[]=ready-to-merge",
+        "BLOCK",
+        "api POST labels with -X POST",
+    ),
+    (
+        "gh api -XPOST repos/o/r/issues/12/labels -f labels[]=ready-to-merge",
+        "BLOCK",
+        "api POST labels with -XPOST",
+    ),
+    (
+        "gh api --method=POST repos/o/r/issues/12/labels -f labels[]=ready-to-merge",
+        "BLOCK",
+        "api POST labels with --method equals form",
+    ),
+    (
+        "gh api --method PUT repos/o/r/issues/12/labels -f labels[]=ready-to-merge",
+        "BLOCK",
+        "api PUT labels with --method",
+    ),
+    (
+        "gh api repos/{owner}/{repo}/issues/12/labels -f labels[]=ready-to-merge",
+        "BLOCK",
+        "api POST labels on the placeholder repo",
+    ),
+    (
+        "bash -c 'gh api repos/o/r/issues/12/labels -f labels[]=ready-to-merge'",
+        "BLOCK",
+        "api POST labels inside bash -c",
+    ),
+    (
+        "git status && gh api repos/o/r/issues/12/labels -f labels[]=ready-to-merge",
+        "BLOCK",
+        "api POST labels chained with &&",
+    ),
+    (
+        "true;gh pr edit 123 --add-label=ready-to-merge",
+        "BLOCK",
+        "add label via equals form glued to ;",
+    ),
+    (
+        "true&&gh pr edit 123 --add-label bug,ready-to-merge",
+        "BLOCK",
+        "add label list glued to &&",
+    ),
+    (
+        "true;gh api repos/o/r/issues/12/labels -f labels[]=ready-to-merge",
+        "BLOCK",
+        "api POST labels glued to ;",
+    ),
     ("true;git push origin feature", "ALLOW", "push to a feature branch glued to ;"),
     ("true;git status", "ALLOW", "safe command glued to ;"),
+]
+
+# --- Destructive commands (#1426) ---
+DESTRUCTIVE_CASES: list[tuple[str, str, str]] = [
+    ("rm -rf /", "BLOCK", "rm -rf root"),
+    ("rm -rf //", "BLOCK", "rm -rf double-slash root"),
+    ("rm -rf /*", "BLOCK", "rm -rf root glob"),
+    ("rm -fr /", "BLOCK", "rm -fr root"),
+    ("rm -Rf /", "BLOCK", "rm -Rf root"),
+    ("rm -r -f /", "BLOCK", "rm split flags root"),
+    ("rm --recursive --force /", "BLOCK", "rm long flags root"),
+    ("rm -rf ~", "BLOCK", "rm -rf tilde"),
+    ("rm -rf ~/", "BLOCK", "rm -rf tilde slash"),
+    ("rm -rf ~/*", "BLOCK", "rm -rf tilde glob"),
+    ("rm -rf $HOME", "BLOCK", "rm -rf $HOME"),
+    ("rm -rf ${HOME}", "BLOCK", "rm -rf ${HOME}"),
+    ("rm -rf $HOME/*", "BLOCK", "rm -rf $HOME glob"),
+    ("rm -rf ${HOME}/*", "BLOCK", "rm -rf ${HOME} glob"),
+    ('rm -rf "$HOME"', "BLOCK", "rm -rf quoted $HOME"),
+    ("rm -rf .git", "BLOCK", "rm -rf .git"),
+    ("rm -rf ./.git", "BLOCK", "rm -rf ./.git"),
+    ("rm -rf .git/", "BLOCK", "rm -rf .git slash"),
+    ("rm -rf /some/repo/.git", "BLOCK", "rm -rf absolute .git"),
+    ("rm -rf build /", "BLOCK", "rm -rf root among targets"),
+    ("rm -f -r -- /", "BLOCK", "rm options then double dash root"),
+    ("bash -c 'rm -rf ~'", "BLOCK", "wrapped rm -rf home"),
+    ("true; rm -fr $HOME", "BLOCK", "chained rm -fr $HOME"),
+    ("env -u FOO rm -rf /", "BLOCK", "env wrapped rm -rf root"),
+    ("rm -rf ~/foo", "ALLOW", "rm -rf below tilde"),
+    ("rm -rf $HOME/foo", "ALLOW", "rm -rf below $HOME"),
+    ("rm -rf /home/u/foo", "ALLOW", "rm -rf below absolute home"),
+    ("rm -rf worktrees/x", "ALLOW", "rm -rf worktree"),
+    ("rm -rf tmp/agents", "ALLOW", "rm -rf tmp agents"),
+    ("rm -rf site", "ALLOW", "rm -rf site"),
+    ("rm -rf .github", "ALLOW", "rm -rf .github"),
+    ("rm -rf .gitignore", "ALLOW", "rm -rf .gitignore"),
+    ("rm -rf .gitattributes", "ALLOW", "rm -rf .gitattributes"),
+    ("rm -rf build dist .venv .pytest_cache tmp/", "ALLOW", "rm -rf build artifacts"),
+    ("rm -r ~", "ALLOW", "rm -r home without force"),
+    ("rm -f file", "ALLOW", "rm -f file"),
+    ("rm -f -- -rf /", "ALLOW", "rm -f with no recursive option"),
+    ("git clean -f", "BLOCK", "git clean -f"),
+    ("git clean -fd", "BLOCK", "git clean -fd"),
+    ("git clean -fdx", "BLOCK", "git clean -fdx"),
+    ("git clean -xdf", "BLOCK", "git clean -xdf"),
+    ("git clean --force", "BLOCK", "git clean --force"),
+    ("git -C d clean -fd", "BLOCK", "git -C clean -fd"),
+    ("cd x && git clean -fdx", "BLOCK", "chained git clean -fdx"),
+    ('bash -c "git clean -fd"', "BLOCK", "wrapped git clean -fd"),
+    ("git clean -n", "ALLOW", "git clean -n"),
+    ("git clean -nfd", "ALLOW", "git clean -nfd"),
+    ("git clean --dry-run -f", "ALLOW", "git clean --dry-run -f"),
+    ("git clean -d", "ALLOW", "git clean without force"),
+    ("git stash clear", "BLOCK", "git stash clear"),
+    ("git stash pop", "ALLOW", "git stash pop"),
+    ("git stash drop", "ALLOW", "git stash drop"),
+    ("git stash list", "ALLOW", "git stash list"),
+    ("git stash apply", "ALLOW", "git stash apply"),
+    ("git stash push -m x", "ALLOW", "git stash push"),
+    ("git stash show", "ALLOW", "git stash show"),
+    ("git commit -n -m x", "BLOCK", "git commit -n"),
+    ("git commit -nm msg", "BLOCK", "git commit -nm"),
+    ("git commit -anm msg", "BLOCK", "git commit -anm"),
+    ("git commit -m x -n", "BLOCK", "git commit -m then -n"),
+    ("git -c k=v commit -n", "BLOCK", "git -c commit -n"),
+    ('git commit -m "-n"', "ALLOW", "git commit -m value -n"),
+    ('git commit -am "-n"', "ALLOW", "git commit -am value -n"),
+    ("git commit -F -n", "ALLOW", "git commit -F value -n"),
+    ("git commit --message -n", "ALLOW", "git commit --message value -n"),
+    ("git commit --message=-n", "ALLOW", "git commit --message=-n"),
+    ("git commit -m x -- -n", "ALLOW", "git commit -n after double dash"),
+    ("git commit -m x", "ALLOW", "plain git commit"),
+    ("git log -n 5", "ALLOW", "git log -n"),
+    ("git push -n", "ALLOW", "git push -n"),
+    ("git merge -n origin/feature", "ALLOW", "git merge -n"),
+    ("SKIP=mypy git commit -m x", "BLOCK", "SKIP before git commit"),
+    ("SKIP=mypy git push origin feature/test", "BLOCK", "SKIP before git push"),
+    ("env SKIP=mypy git push origin feature/test", "BLOCK", "env SKIP before git push"),
+    ("A=1 SKIP=mypy B=2 git commit -m x", "BLOCK", "SKIP among assignments"),
+    ("env A=1 SKIP=mypy git commit -m x", "BLOCK", "env SKIP among assignments"),
+    ("SKIP=x echo hi", "ALLOW", "SKIP before echo"),
+    ("SKIP=x pre-commit run", "ALLOW", "SKIP before pre-commit run"),
+    ("SKIP= git commit -m x", "ALLOW", "empty SKIP before git commit"),
+    ("gh api -X PUT repos/o/r/pulls/12/merge", "BLOCK", "gh api -X PUT merge"),
+    ("gh api -XPUT repos/o/r/pulls/12/merge", "BLOCK", "gh api -XPUT merge"),
+    ("gh api --method PUT repos/o/r/pulls/12/merge", "BLOCK", "gh api --method PUT merge"),
+    ("gh api --method=PUT repos/o/r/pulls/12/merge", "BLOCK", "gh api --method=PUT merge"),
+    ("gh api -X put repos/o/r/pulls/12/merge", "BLOCK", "gh api lowercase put merge"),
+    ("gh api -X PUT /repos/{owner}/{repo}/pulls/12/merge", "BLOCK", "gh api placeholder merge"),
+    (
+        "gh api -X PUT https://api.github.com/repos/o/r/pulls/12/merge",
+        "BLOCK",
+        "gh api full url merge",
+    ),
+    ("gh api repos/o/r/pulls/12/merge -X PUT -f merge_method=squash", "BLOCK", "gh api path first"),
+    ("gh api repos/o/r/pulls/12/merge", "ALLOW", "gh api GET merge status"),
+    ("gh api -X GET repos/o/r/pulls/12/merge", "ALLOW", "gh api -X GET merge status"),
+    (
+        "gh api -X PUT repos/o/r/pulls/12/requested_reviewers",
+        "ALLOW",
+        "gh api PUT other endpoint",
+    ),
+    (
+        "git commit -F - <<'EOF'\nnotes\ngit clean -fd\nEOF",
+        "BLOCK",
+        "git clean line inside a commit message heredoc is scanned as a command",
+    ),
+    ('echo "git clean -fd"', "ALLOW", "git clean named inside an echo argument"),
+    ('git commit -m "run git clean -fd later"', "ALLOW", "git clean named in a commit message"),
+    ("git checkout -- .", "ALLOW", "git checkout -- ."),
+    ("git restore .", "ALLOW", "git restore ."),
+    ("git status", "ALLOW", "git status"),
 ]
 
 # --- Governance label bypass cases (ALLOW_AI_READY_TO_MERGE=1 injected) ---
@@ -770,6 +1142,31 @@ BYPASS_CASES = [
         "gh issue edit 45 --add-label ready-to-merge",
         "ALLOW",
         "issue rtm label with bypass var",
+    ),
+    (
+        "gh pr edit 123 --add-label=ready-to-merge",
+        "ALLOW",
+        "add label via equals form with bypass var",
+    ),
+    (
+        "gh pr edit 123 --add-label bug,ready-to-merge",
+        "ALLOW",
+        "add label in a list with bypass var",
+    ),
+    (
+        "bash -c 'gh pr edit 123 --add-label \"bug, ready-to-merge\"'",
+        "ALLOW",
+        "add label inside bash -c with bypass var",
+    ),
+    (
+        "gh api repos/o/r/issues/12/labels -f labels[]=ready-to-merge",
+        "ALLOW",
+        "api POST labels with bypass var",
+    ),
+    (
+        "gh api --method PUT repos/o/r/issues/12/labels --raw-field labels[]=ready-to-merge",
+        "ALLOW",
+        "api PUT labels with bypass var",
     ),
 ]
 
@@ -1103,9 +1500,10 @@ def _outcome_exit_code(
     hook: types.ModuleType,
     monkeypatch: pytest.MonkeyPatch,
     payload: str,
+    branch: str | None = FEATURE_BRANCH,
 ) -> str:
     """Run the hook on *payload*; BLOCK is exit 2 (Claude/Gemini/Codex)."""
-    monkeypatch.setattr(hook, "get_current_branch", lambda: FEATURE_BRANCH)
+    monkeypatch.setattr(hook, "get_current_branch", lambda: branch)
     # The allowed example copy asks git about the checkout (#1061)
     monkeypatch.setattr(hook, "_envrc_example_modified", lambda: False)
     monkeypatch.setattr(sys, "stdin", io.StringIO(payload))
@@ -1152,8 +1550,87 @@ def test_bash_command(
     description: str,
 ) -> None:
     """Bash-tool commands block or allow as the migrated matrix specifies."""
+    # The matrix rows assume no opt-in; the shell that runs the tests may set it.
+    monkeypatch.delenv("ALLOW_AI_READY_TO_MERGE", raising=False)
     payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}})
     assert _outcome_exit_code(hook, monkeypatch, payload) == expected, description
+
+
+HEAD_PUSH_FORMS = [
+    "git push -u origin HEAD",
+    "git push origin HEAD",
+    "git push origin +HEAD",
+    "git push origin @",
+    "git push -u origin @",
+    'bash -c "git push -u origin HEAD"',
+    "git status && git push -u origin HEAD",
+]
+
+# (command, branch the checkout is on, expected, description); None is a detached HEAD
+HEAD_PUSH_CASES: list[tuple[str, str | None, str, str]] = [
+    *((cmd, "main", "BLOCK", f"{cmd} on main") for cmd in HEAD_PUSH_FORMS),
+    *((cmd, FEATURE_BRANCH, "ALLOW", f"{cmd} on a feature branch") for cmd in HEAD_PUSH_FORMS),
+    (
+        "git push -u origin HEAD:refs/heads/feature",
+        FEATURE_BRANCH,
+        "ALLOW",
+        "explicit feature destination",
+    ),
+    ("git push origin feat/x", FEATURE_BRANCH, "ALLOW", "named feature branch"),
+    ("git push -u origin HEAD", None, "ALLOW", "HEAD push on a detached HEAD"),
+]
+
+
+@pytest.mark.parametrize(
+    ("command", "branch", "expected", "description"),
+    HEAD_PUSH_CASES,
+    ids=_ids(HEAD_PUSH_CASES, 3),
+)
+def test_head_refspec_push_is_judged_on_the_current_branch(
+    hook: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    command: str,
+    branch: str | None,
+    expected: str,
+    description: str,
+) -> None:
+    """A push of HEAD or @ is judged on the branch checked out where it runs."""
+    payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}})
+    assert _outcome_exit_code(hook, monkeypatch, payload, branch) == expected, description
+
+
+@pytest.mark.parametrize(
+    ("command", "expected", "description"),
+    DESTRUCTIVE_CASES,
+    ids=_ids(DESTRUCTIVE_CASES, 2),
+)
+def test_destructive_command(
+    hook: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    command: str,
+    expected: str,
+    description: str,
+) -> None:
+    """Destructive commands block; their ordinary safe forms stay allowed."""
+    payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}})
+    assert _outcome_exit_code(hook, monkeypatch, payload) == expected, description
+
+
+@pytest.mark.parametrize("suffix", ["", "/", "/*"])
+def test_destructive_literal_home_path(
+    hook: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    suffix: str,
+) -> None:
+    """rm -rf of the literal home path blocks; a path below it stays allowed."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    home = Path.home().as_posix()
+    blocked = json.dumps({"tool_name": "Bash", "tool_input": {"command": f"rm -rf {home}{suffix}"}})
+    allowed = json.dumps({"tool_name": "Bash", "tool_input": {"command": f"rm -rf {home}/sub"}})
+    assert _outcome_exit_code(hook, monkeypatch, blocked) == "BLOCK"
+    assert _outcome_exit_code(hook, monkeypatch, allowed) == "ALLOW"
 
 
 @pytest.mark.parametrize(
@@ -1513,6 +1990,22 @@ def test_codex_shell_tool_uses_the_default_schema() -> None:
 
 SECRET_EXPOSURE_CASES: list[tuple[str, str, str]] = [
     ("env", "BLOCK", "bare env dumps the environment"),
+    ("env > tmp/env.txt", "BLOCK", "env dump redirected to a file"),
+    ("env >tmp/env.txt", "BLOCK", "env dump redirected without a space"),
+    ("env >> tmp/env.txt", "BLOCK", "env dump appended to a file"),
+    ("env 1> tmp/env.txt", "BLOCK", "env dump redirected from fd 1"),
+    ("env 2>&1", "BLOCK", "env dump with stderr merged"),
+    ("env &> tmp/env.txt", "BLOCK", "env dump with both streams redirected"),
+    ("printenv > tmp/env.txt", "BLOCK", "printenv dump redirected to a file"),
+    ("printenv 2>&1", "BLOCK", "printenv dump with stderr merged"),
+    ("printenv MY_API_KEY > tmp/key.txt", "BLOCK", "secret printenv redirected to a file"),
+    ("bash -c 'env > tmp/env.txt'", "BLOCK", "redirected dump inside bash -c"),
+    ("true && env > tmp/env.txt", "BLOCK", "redirected dump after a chain"),
+    ("env VAR=x make", "ALLOW", "env invocation"),
+    ("env VAR=x make > tmp/out.txt", "ALLOW", "env invocation with output redirected"),
+    ("env VAR=x make 2>&1", "ALLOW", "env invocation with stderr merged"),
+    ("printenv PATH > tmp/path.txt", "ALLOW", "non-secret printenv redirected"),
+    ("ls > tmp/out.txt", "ALLOW", "ordinary redirect"),
     ("printenv", "BLOCK", "bare printenv dumps the environment"),
     ("printenv PYPI_TOKEN", "BLOCK", "printenv of a secret-named var"),
     ("printenv MY_API_KEY", "BLOCK", "printenv matching the *_API_KEY pattern"),
@@ -1572,6 +2065,44 @@ SECRET_EXPOSURE_CASES: list[tuple[str, str, str]] = [
         "BLOCK",
         "the -c form was already covered; the heredoc must match it",
     ),
+    # Local environment files and the GitHub CLI token.
+    ("cat .envrc.local", "BLOCK", "reads the local environment file"),
+    ("head -5 .envrc.local", "BLOCK", "head of the local environment file"),
+    ("grep -r TOKEN .envrc.local", "BLOCK", "grep over the local environment file"),
+    ("cat .env", "BLOCK", "reads a .env file"),
+    ("cat .env.local", "BLOCK", "reads a .env.<name> file"),
+    ("cat config/.env.production", "BLOCK", "reads a nested .env.<name> file"),
+    ("cp .envrc.local /dev/stdout", "BLOCK", "copies the local environment file"),
+    ("bash -c 'cat .envrc.local'", "BLOCK", "wrapped read of the local environment file"),
+    ("git status && cat .env", "BLOCK", "chained read of a .env file"),
+    ("cat .envrc.local.example", "ALLOW", "the example file is readable"),
+    ("cat .env.example", "ALLOW", ".env.example is readable"),
+    ("cat .env.sample", "ALLOW", ".env.sample is readable"),
+    ("cat .env.template", "ALLOW", ".env.template is readable"),
+    ("cat .env.dist", "ALLOW", ".env.dist is readable"),
+    ("cat .envrc", "ALLOW", "the checked-in .envrc is readable"),
+    ("cat environment.md", "ALLOW", "an ordinary file with env in its name"),
+    ("grep -rn TOKEN docs/", "ALLOW", "grep over a directory"),
+    ("grep -rn .env docs/", "ALLOW", "grep for the file name"),
+    ("rg -g '*.md' .envrc.local docs/", "ALLOW", "rg for the file name"),
+    ("grep -e .env README.md", "ALLOW", "grep -e for the file name"),
+    ("awk -F = /.env/ README.md", "ALLOW", "awk program naming the file"),
+    ("grep -A 3 TOKEN .env", "BLOCK", "grep with context over a .env file"),
+    ("grep -e TOKEN .env", "BLOCK", "grep -e over a .env file"),
+    ("grep -eTOKEN .env", "BLOCK", "grep with an attached pattern over a .env file"),
+    ("grep -rn .env .envrc.local", "BLOCK", "grep for the name in the local file"),
+    ("rg TOKEN .env", "BLOCK", "rg over a .env file"),
+    ("awk -F = '{print $2}' .env", "BLOCK", "awk over a .env file"),
+    ("gh auth token", "BLOCK", "prints the GitHub CLI token"),
+    ("gh auth status --show-token", "BLOCK", "status with --show-token"),
+    ("gh auth status -t", "BLOCK", "status with -t"),
+    ("git status && gh auth token", "BLOCK", "chained gh auth token"),
+    ("bash -c 'gh auth token'", "BLOCK", "wrapped gh auth token"),
+    ("gh auth status", "ALLOW", "status without the token flag"),
+    ("gh auth login", "ALLOW", "gh auth login"),
+    ("gh auth logout", "ALLOW", "gh auth logout"),
+    ("gh auth setup-git", "ALLOW", "gh auth setup-git"),
+    ("gh pr view 1", "ALLOW", "an ordinary gh command"),
     # Deliberately NOT blocked -- see docs/development/ai/command-blocking.md.
     # Blocking $VAR interpolation gives false assurance while being trivially
     # avoided, and legitimate uses are common.
@@ -1878,6 +2409,95 @@ def test_process_kill(
     assert _outcome_exit_code(hook, monkeypatch, payload) == expected, description
 
 
+RELEASE_COMMAND_CASES = [
+    ("git push origin v1.2.3", "BLOCK", "push a version tag"),
+    ("git push origin refs/tags/v1.2.3", "BLOCK", "push a version tag by full ref"),
+    ("git push origin tag v1.2.3", "BLOCK", "push with the tag keyword"),
+    ("git push origin +v1.2.3", "BLOCK", "push a version tag with a leading plus"),
+    ("git push origin HEAD:refs/tags/v1.2.3", "BLOCK", "push to a version tag destination"),
+    ("git -C . push origin v0.1.0rc1", "BLOCK", "push a pre-release tag with git -C"),
+    ("git push --tags", "BLOCK", "push all tags"),
+    ("git push --follow-tags origin feature/x", "BLOCK", "push with follow-tags"),
+    ("git push --mirror", "BLOCK", "push with mirror"),
+    ("git tag v1.2.3 && git push origin v1.2.3", "BLOCK", "tag then push the tag"),
+    ("bash -c 'git push origin v1.2.3'", "BLOCK", "wrapped tag push"),
+    ("gh release create v1.2.3 --generate-notes", "BLOCK", "gh release create"),
+    ("gh release new v1.2.3", "BLOCK", "gh release new"),
+    ("gh workflow run release.yml", "BLOCK", "run the release workflow by file"),
+    ("gh workflow run .github/workflows/release.yml", "BLOCK", "release workflow by path"),
+    ("gh workflow run testpypi.yml --ref main", "BLOCK", "run the TestPyPI workflow"),
+    ("gh workflow run 'Publish to TestPyPI'", "BLOCK", "TestPyPI workflow by name"),
+    ("gh workflow run Release", "BLOCK", "release workflow by name"),
+    ("gh workflow run --ref main release.yml", "BLOCK", "release workflow after an option"),
+    ("uv run cz bump", "BLOCK", "cz bump through uv"),
+    ("cz bump --yes", "BLOCK", "cz bump"),
+    ("python -m commitizen bump", "BLOCK", "commitizen bump through python -m"),
+    ("uv publish", "BLOCK", "uv publish"),
+    ("twine upload dist/*", "BLOCK", "twine upload"),
+    ("doit package_publish", "BLOCK", "doit package_publish"),
+    ("uv run doit package_publish", "BLOCK", "uv run doit package_publish"),
+    ("doit release_bump", "BLOCK", "doit release_bump"),
+    ("cd /path && uv run doit release_bump", "BLOCK", "chained doit release_bump"),
+    ("git tag v1.2.3", "ALLOW", "create a local tag"),
+    ("git tag -l", "ALLOW", "list local tags"),
+    ("git push origin feature/x", "ALLOW", "push a branch"),
+    ("git push origin version-notes", "ALLOW", "push a branch that starts with v"),
+    ("git push -u origin fix/1427-x", "ALLOW", "push with upstream"),
+    ("uv run cz bump --get-next", "ALLOW", "cz bump get-next"),
+    ("cz bump --dry-run", "ALLOW", "cz bump dry run"),
+    ("cz bump --help", "ALLOW", "cz bump help"),
+    ("uv publish --dry-run", "ALLOW", "uv publish dry run"),
+    ("uv publish --help", "ALLOW", "uv publish help"),
+    ("gh release list", "ALLOW", "gh release list"),
+    ("gh release view v1.2.3", "ALLOW", "gh release view"),
+    ("gh release download v1.2.3", "ALLOW", "gh release download"),
+    ("gh workflow list", "ALLOW", "gh workflow list"),
+    ("gh workflow view release.yml", "ALLOW", "gh workflow view"),
+    ("gh workflow run ci.yml", "ALLOW", "run another workflow"),
+    ("gh workflow run ci.yml --ref release", "ALLOW", "other workflow on a branch named release"),
+    ("doit release_changelog", "ALLOW", "doit release_changelog"),
+    ("doit docs_deploy", "ALLOW", "doit docs_deploy"),
+    ("doit package_build", "ALLOW", "doit package_build"),
+]
+
+
+@pytest.mark.parametrize(
+    ("command", "expected", "description"),
+    RELEASE_COMMAND_CASES,
+    ids=_ids(RELEASE_COMMAND_CASES, 2),
+)
+def test_release_commands(
+    hook: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    command: str,
+    expected: str,
+    description: str,
+) -> None:
+    """Commands that publish or start a release are blocked; reading and preparing are not."""
+    payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}})
+    assert _outcome_exit_code(hook, monkeypatch, payload) == expected, description
+
+
+def test_release_command_reason_points_to_release_create(hook: types.ModuleType) -> None:
+    """The block reason says releasing is for a person and names the task to ask for."""
+    dangerous, reason = hook.check_command("uv publish")
+    assert dangerous
+    assert "for a person" in reason
+    assert "doit release_create" in reason
+
+
+def test_release_workflow_names_match_the_workflow_files(hook: types.ModuleType) -> None:
+    """The workflow names the hook blocks are the `name:` of the release workflows."""
+    for filename in ("release.yml", "testpypi.yml"):
+        path = REPO_ROOT / ".github" / "workflows" / filename
+        if not path.exists():
+            continue
+        match = re.search(r"^name:\s*(.+?)\s*$", path.read_text(encoding="utf-8"), re.MULTILINE)
+        assert match is not None
+        assert filename in hook._RELEASE_WORKFLOWS
+        assert match.group(1).strip("\"'").lower() in hook._RELEASE_WORKFLOWS
+
+
 def test_process_kill_reason_carries_advice(hook: types.ModuleType) -> None:
     """The block reason tells the agent what to do instead."""
     dangerous, reason = hook.check_command("pkill -f x")
@@ -2082,3 +2702,50 @@ def test_heredoc_payload_with_unclear_delimiter_runs_to_the_end(
 def test_unterminated_heredoc_payload_runs_to_the_end(hook: types.ModuleType) -> None:
     """A body run as code with no terminator is re-scanned to the last line."""
     assert hook._heredoc_payloads("bash <<EOF\ngit push --force") == ["git push --force"]
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ('gh pr edit 1 --add-label="Bug, Ready-To-Merge"', {"bug", "ready-to-merge"}),
+        ("gh pr edit 1 --add-label a --add-label b,c", {"a", "b", "c"}),
+        ("gh -R o/r pr edit 1 --add-label bug", {"bug"}),
+        ("gh pr -R o/r edit 1 --add-label=bug", {"bug"}),
+        ("gh pr create --label bug", {"bug"}),
+        ("gh pr create --label=bug,ready-to-merge", {"bug", "ready-to-merge"}),
+        ("gh pr create -l bug", {"bug"}),
+        ("gh pr create -lbug", {"bug"}),
+        ("gh pr create -l=bug", {"bug"}),
+        ("gh issue create -l a -l b", {"a", "b"}),
+        ("gh api repos/o/r/issues/1/labels -f labels[]=a -F labels[]=b", {"a", "b"}),
+        ("gh api -X PUT repos/o/r/issues/1/labels --field labels=a", {"a"}),
+        ("gh pr edit 1 --remove-label ready-to-merge", set()),
+        ("gh pr list --label ready-to-merge", set()),
+        ("gh issue list -l ready-to-merge", set()),
+        ("gh api repos/o/r/issues/1/labels", set()),
+        ("gh api -X DELETE repos/o/r/issues/1/labels/ready-to-merge", set()),
+        ("gh api -X GET repos/o/r/issues/1/labels -f labels[]=a", set()),
+        ("gh api repos/o/r/issues/1/comments -f body=a", set()),
+    ],
+)
+def test_labels_added_reads_label_arguments(
+    hook: types.ModuleType, command: str, expected: set[str]
+) -> None:
+    """One helper reads the labels a gh command adds, in every form gh accepts."""
+    assert hook._labels_added(hook.tokenize(command)) == expected
+
+
+def test_hook_binds_no_module_level_name_twice() -> None:
+    """A module-level name has one definition, so no use reads a stale set."""
+    tree = ast.parse(HOOK_PATH.read_text(encoding="utf-8"))
+    bound: dict[str, int] = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            names = [t.id for t in node.targets if isinstance(t, ast.Name)]
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            names = [node.target.id] if isinstance(node.target, ast.Name) else []
+        else:
+            continue
+        for name in names:
+            bound[name] = bound.get(name, 0) + 1
+    assert {name: count for name, count in bound.items() if count > 1} == {}

@@ -26,6 +26,8 @@ Remote bootstrap script for one-command setup.
 curl -sSL https://raw.githubusercontent.com/endavis/pyproject-template/main/bootstrap.py | python3
 ```
 
+It asks its questions on the terminal. With no terminal (CI, some containers, Windows), download the script and run it: `curl -sSLo bootstrap.py https://raw.githubusercontent.com/endavis/pyproject-template/main/bootstrap.py && python3 bootstrap.py`.
+
 ### Description
 
 This is a thin wrapper that downloads and runs `setup_repo.py`. It's designed to be fetched and executed directly from the template repository.
@@ -57,12 +59,14 @@ python tools/pyproject_template/manage.py repo
 Automates the complete process of creating a new GitHub repository from this template:
 
 1. Creates repository from template on GitHub
-2. Configures repository settings
-3. Sets up branch protection rules
-4. Replicates labels from template
-5. Runs `configure.py` for placeholder replacement
-6. Clones repository locally
+2. Clones repository locally
+3. Configures the clone by calling `configure.py`'s `run_configure` (no replacement logic of its own); a failure stops the run and prints the commands to finish by hand
+4. Installs dependencies and pre-commit hooks
+5. Removes the template suite, then commits `.config/pyproject_template/settings.toml` (the template commit the project was made from) and `sync-exclude.toml` (the removed paths) in the same commit
+6. After the last push to `main`, applies the clone's committed `.github/repo-settings.toml` (settings, security features, branch rules requiring `require-label` and `ci-complete`), `.github/labels.yml` and the Actions event policy; the rules go last, and nothing is read from the live template repository
 7. Displays post-setup checklist
+
+`manage.py create` runs the same sequence (`RepositorySetup.provision()`).
 
 ### Interactive Prompts
 
@@ -120,6 +124,7 @@ Interactively prompts for project information and replaces all placeholder value
 
 - `pyproject.toml`
 - `README.md`
+- `.github/CODEOWNERS` (`@username` becomes `@<owner>`, in that file only)
 - `mkdocs.yml`
 - `dodo.py`
 - `AGENTS.md`
@@ -168,6 +173,8 @@ Fetches the latest template release (or specified version), compares it against 
 | `--template-version` | Latest release | Compare against specific version (e.g., `v2.2.0`) |
 | `--skip-changelog` | False | Don't open CHANGELOG.md in editor |
 | `--keep-template` | False | Keep downloaded template after comparison |
+| `--three-way` / `--no-three-way` | On | Group files by comparing the template at the recorded commit, the checked template and your project. Both trees are first configured with your project's values (`.config/pyproject_template/configured.toml`, else inferred) |
+| `--show-project-changes` | False | With the three-way report: list the files changed only in your project |
 
 ### Examples
 
@@ -190,6 +197,10 @@ document that still need the same treatment.
 | Modified | Files that exist in both but have different content |
 | Missing | Files in template that don't exist in your project |
 | Extra | Files in your project that don't exist in template |
+
+By default the report groups files instead: changed in the template only, changed in both,
+added in the template, removed or renamed in the template, and changed in your project only
+(counted). The table above is the `--no-three-way` report. See [Template Manager](manage.md#3-check-for-template-updates).
 
 **Stale `template-sync` skill warning:** Before the drift report, the check compares your local
 `template-sync` `SKILL.md` copies (`.agents/skills/template-sync/SKILL.md` and
@@ -252,14 +263,22 @@ Removes template-specific files that are no longer needed after project setup. T
 - `docs/template/new-project.md` - New project instructions
 - `docs/template/migration.md` - Migration guide
 
-This mode keeps the template update checking capability intact.
+This mode keeps the template update checking capability intact. It also records those four exact
+paths in `.config/pyproject_template/sync-exclude.toml` (never a glob: the project keeps the rest of
+`docs/template/` and `tools/pyproject_template/`), removes only the two deleted pages from the
+`mkdocs.yml` nav and regenerates `docs/TABLE_OF_CONTENTS.md`, so the shipped doc tests pass. In the
+drift check an exclusion is ignored for a file that is present only for `setup_repo.py` and the
+suite glob (`bootstrap.py --sync` reinstalls them); `bootstrap.py` and the two pages stay skipped.
 
 **All mode (`--all`):** Removes all template files:
 
 - All setup files (above)
 - `tools/pyproject_template/` directory (entire)
 - `docs/template/` directory (entire)
-- `.config/pyproject_template/` directory
+
+`.config/pyproject_template/` is kept (`settings.toml`, `agents.local.toml`). `--all` records
+the removed paths in its `sync-exclude.toml`, creating the file or adding only the missing
+entries, so the sync check and the shipped doc tests agree the project does not carry them.
 
 ### CLI Options
 
@@ -280,21 +299,21 @@ This mode keeps the template update checking capability intact.
 
 ## repo_settings.py
 
-GitHub repository settings configuration functions.
+Applies a project's committed GitHub repository settings.
 
 ### Description
 
-Internal module providing functions to configure GitHub repository settings. Used by both `setup_repo.py` (initial setup) and `manage.py` (updating existing repositories).
+Internal module that starts `uv run doit repo_labels_sync`, `repo_actions_policy` and `repo_settings_sync` as subprocesses, so it stays standard-library-only. Used by both `setup_repo.py` (initial setup) and `manage.py` (updating existing repositories). Every value comes from `.github/repo-settings.toml`, `.github/labels.yml` and the dependabot workflows; nothing is read from the live template repository.
 
 ### Functions
 
 | Function | Description |
 |----------|-------------|
-| `configure_repository_settings()` | Configure repo description, features, security settings |
-| `configure_branch_protection()` | Set up branch protection rulesets |
-| `replicate_labels()` | Copy labels from template repository |
-| `enable_github_pages()` | Enable GitHub Pages for documentation |
-| `update_all_repo_settings()` | Convenience function to run all configuration steps |
+| `check_admin_access()` | Check that the token has Administration access |
+| `sync_labels_from_file()` | Reconcile labels with `.github/labels.yml` |
+| `configure_actions_event_policy()` | Create or update the Actions event policy |
+| `sync_settings_from_file()` | Apply `.github/repo-settings.toml`, branch rules last |
+| `update_all_repo_settings()` | Run all of the above; returns `False` before anything is sent when `uv` or a file is missing |
 
 !!! note "CodeQL scanning is workflow-driven"
     CodeQL code scanning is configured via the committed
@@ -311,10 +330,7 @@ This module is not meant to be run directly. It's imported by other template too
 ```python
 from tools.pyproject_template.repo_settings import update_all_repo_settings
 
-update_all_repo_settings(
-    repo_full="user/repo",
-    description="My project description",
-)
+update_all_repo_settings(repo_full="user/repo", dry_run=True)
 ```
 
 ---

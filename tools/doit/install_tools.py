@@ -163,14 +163,46 @@ def _build_github_release_url(repo: str, version: str, asset_pattern: str) -> st
     return f"https://github.com/{repo}/releases/download/v{version}/{asset_name}"
 
 
+def _new_temp_file(dest_path: Path, kind: str) -> Path:
+    """Create an empty temporary file in the directory of *dest_path*.
+
+    It sits beside the final path so ``os.replace`` onto it stays on one
+    filesystem and is atomic.
+    """
+    fd, name = tempfile.mkstemp(dir=dest_path.parent, prefix=f".{dest_path.name}.", suffix=kind)
+    os.close(fd)
+    return Path(name)
+
+
+def _download_and_replace(url: str, dest_path: Path, sha256: str | None) -> None:
+    """Download *url* so that *dest_path* changes only after a verified download.
+
+    The bytes go to a temporary file in the destination's own directory, are
+    checked there, get the executable bit, and only then replace *dest_path*
+    with ``os.replace``. On any failure the temporary file is removed and the
+    file at *dest_path*, such as a version installed before, is untouched.
+    """
+    temp_path = _new_temp_file(dest_path, ".part")
+    try:
+        print(f"Downloading {url}...")
+        urllib.request.urlretrieve(url, temp_path)  # nosec B310  # integrity via verify_download below, before chmod
+        # Verify before the executable bit goes on: a file that never becomes
+        # executable cannot be run by a caller that ignores the exception.
+        verify_download(temp_path, url, sha256)
+        temp_path.chmod(0o755)  # rwxr-xr-x is required for executable binary
+        os.replace(temp_path, dest_path)
+    finally:
+        temp_path.unlink(missing_ok=True)
+
+
 def download_github_release_binary(
     repo: str, version: str, asset_pattern: str, dest_name: str, sha256: str | None = None
 ) -> Path:
     """Download a binary asset from a GitHub release.
 
     Constructs the download URL from the repo, version, and asset pattern,
-    downloads the file to the user-local bin directory, and makes it
-    executable.
+    downloads the file to a temporary file in the user-local bin directory,
+    verifies it, makes it executable and then moves it into place.
 
     Args:
         repo: GitHub repository in "owner/name" format.
@@ -185,18 +217,14 @@ def download_github_release_binary(
         Path to the downloaded and installed binary.
 
     Raises:
-        IntegrityError: If the download does not match *sha256*.
+        IntegrityError: If the download does not match *sha256*. The binary
+            installed before, if any, is left as it was.
     """
     url = _build_github_release_url(repo, version, asset_pattern)
     install_dir = get_install_dir()
     dest_path = install_dir / dest_name
 
-    print(f"Downloading {url}...")
-    urllib.request.urlretrieve(url, dest_path)  # nosec B310  # GitHub release URL; integrity via verify_download below
-    # Verify before the executable bit goes on: a file that never becomes
-    # executable cannot be run by a caller that ignores the exception.
-    verify_download(dest_path, url, sha256)
-    dest_path.chmod(0o755)  # rwxr-xr-x is required for executable binary
+    _download_and_replace(url, dest_path, sha256)
 
     return dest_path
 
@@ -250,8 +278,10 @@ def download_and_extract_archive(
     wanted = set(extract_binaries)
     extracted: dict[str, Path] = {}
 
-    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-        temp_path = Path(tmp.name)
+    temp_path = _new_temp_file(dest_dir / "archive", suffix)
+    # Extracted members go to temporary files first and replace the final
+    # paths only once every requested binary was found.
+    staged: dict[str, Path] = {}
     try:
         print(f"Downloading {url}...")
         urllib.request.urlretrieve(url, temp_path)  # nosec B310  # integrity via verify_download below, before the archive is opened
@@ -274,9 +304,11 @@ def download_and_extract_archive(
                     if src is None:
                         continue
                     out_path = dest_dir / basename
-                    with open(out_path, "wb") as out:
+                    stage_path = _new_temp_file(out_path, ".part")
+                    staged[basename] = stage_path
+                    with open(stage_path, "wb") as out:
                         shutil.copyfileobj(src, out)
-                    out_path.chmod(0o755)  # executable bit required
+                    stage_path.chmod(0o755)  # executable bit required
                     extracted[basename] = out_path
         else:  # zip
             with zipfile.ZipFile(temp_path) as zf:
@@ -292,19 +324,24 @@ def download_and_extract_archive(
                     resolved = out_path.resolve()
                     if not str(resolved).startswith(str(dest_dir.resolve())):
                         raise RuntimeError(f"Refusing to extract outside dest_dir: {entry}")
-                    data = zf.read(entry)
-                    out_path.write_bytes(data)
-                    out_path.chmod(0o755)  # executable bit required
+                    stage_path = _new_temp_file(out_path, ".part")
+                    staged[basename] = stage_path
+                    stage_path.write_bytes(zf.read(entry))
+                    stage_path.chmod(0o755)  # executable bit required
                     extracted[basename] = out_path
 
         missing = [b for b in extract_binaries if b not in extracted]
         if missing:
             raise RuntimeError(f"Binary {missing[0]} not found in archive")
 
+        for basename, stage_path in staged.items():
+            os.replace(stage_path, extracted[basename])
+
         return [extracted[b] for b in extract_binaries]
     finally:
-        if temp_path.exists():
-            temp_path.unlink()
+        temp_path.unlink(missing_ok=True)
+        for stage_path in staged.values():
+            stage_path.unlink(missing_ok=True)
 
 
 def install_tool(
@@ -433,10 +470,7 @@ def install_tool(
             if url_template is not None:
                 install_dir = get_install_dir()
                 dest_path = install_dir / name
-                print(f"Downloading {url}...")
-                urllib.request.urlretrieve(url, dest_path)  # nosec B310  # integrity via verify_download below, before chmod
-                verify_download(dest_path, url, expected_sha)
-                dest_path.chmod(0o755)  # executable bit required
+                _download_and_replace(url, dest_path, expected_sha)
             else:
                 download_github_release_binary(
                     repo=repo,

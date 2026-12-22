@@ -51,6 +51,17 @@ from utils import (  # noqa: E402  # sys.path is set up above
     validate_package_name,
 )
 
+# Whether `check` compares three versions when neither flag is given (#1488, ADR-9035).
+# `run_check_updates` itself keeps `three_way=False` for Python callers.
+THREE_WAY_DEFAULT = True
+
+THREE_WAY_HELP = (
+    "group the differences by who changed them, comparing the template at the "
+    "recorded commit, the template being checked and your project (the default). "
+    "Both template trees are first configured with your project's values. "
+    "--no-three-way gives the plain two-way report."
+)
+
 
 def _reviewed_template_is_ready() -> bool:
     """Whether a reviewed template with a recorded commit is waiting to be synced.
@@ -207,7 +218,7 @@ def print_menu(recommended: int | None, dry_run: bool) -> None:
     print()
 
     options = [
-        (1, "Create new project from template"),
+        (1, "Create new project from template (removes the template suite)"),
         (2, "Configure project"),
         (3, "Check for template updates"),
         (4, "Update repository settings"),
@@ -233,19 +244,21 @@ def print_help() -> None:
     print()
     print(f"  {Colors.BOLD}[1] Create new project from template{Colors.NC}")
     print("      Create a new GitHub repo from the template, clone it,")
-    print("      and run configuration (requires gh CLI authenticated)")
+    print("      run configuration, then remove the template management suite")
+    print("      (keeping the template sync record) and apply the branch rules")
+    print("      (requires gh CLI authenticated)")
     print()
     print(f"  {Colors.BOLD}[2] Configure project{Colors.NC}")
     print("      Update placeholders in all files (project name, author,")
     print("      etc.) - run this after cloning the template")
     print()
     print(f"  {Colors.BOLD}[3] Check for template updates{Colors.NC}")
-    print("      Compare your project against the latest template and")
-    print("      selectively merge improvements (workflows, configs, etc.)")
+    print("      Group the differences from the latest template by who changed")
+    print("      them, to selectively merge improvements (--no-three-way: plain list)")
     print()
     print(f"  {Colors.BOLD}[4] Update repository settings{Colors.NC}")
-    print("      Configure GitHub repo settings, branch protection, labels")
-    print("      (requires gh CLI authenticated)")
+    print("      Apply the committed .github/repo-settings.toml, labels and rules")
+    print("      (requires gh CLI authenticated and uv)")
     print()
     print(f"  {Colors.BOLD}[5] Mark as synced to latest template{Colors.NC}")
     print("      After manually reviewing and applying template updates,")
@@ -312,6 +325,8 @@ def run_action(
     cleanup_mode: str | None = None,
     show_excluded: bool = False,
     template_version: str | None = None,
+    three_way: bool | None = None,
+    show_project_changes: bool = False,
 ) -> int:
     """Run the selected action."""
     if action == 1:
@@ -320,7 +335,12 @@ def run_action(
         return action_configure(manager, dry_run, yes=yes)
     elif action == 3:
         return action_check_updates(
-            manager, dry_run, show_excluded=show_excluded, template_version=template_version
+            manager,
+            dry_run,
+            show_excluded=show_excluded,
+            template_version=template_version,
+            three_way=three_way,
+            show_project_changes=show_project_changes,
         )
     elif action == 4:
         return action_repo_settings(manager, dry_run)
@@ -334,7 +354,12 @@ def run_action(
 
 
 def action_create_project(manager: SettingsManager, dry_run: bool, *, yes: bool = False) -> int:
-    """Create a new project from the template."""
+    """Create a new project from the template.
+
+    Runs the same ``RepositorySetup.provision()`` sequence as the wizard, so the two
+    routes cannot drift: configuration, development environment, Actions policy,
+    removal of the template suite, branch rules, and the post-cleanup check.
+    """
     del yes  # Kept for action_* signature uniformity; no confirmation prompts remain.
     Logger.header("Creating New Project from Template")
 
@@ -343,9 +368,14 @@ def action_create_project(manager: SettingsManager, dry_run: bool, *, yes: bool 
     if dry_run:
         Logger.info("Dry run: Would create new project")
         Logger.info(f"  - Create GitHub repo: {settings.github_user}/{settings.github_repo}")
+        Logger.info("  - Configure repository settings, labels and Pages")
         Logger.info("  - Clone from template")
-        Logger.info("  - Run configuration")
-        Logger.info("  - Save settings")
+        Logger.info("  - Run configuration (stops here if it fails)")
+        Logger.info("  - Set up the development environment")
+        Logger.info("  - Create the Actions event policy")
+        Logger.info("  - Remove the template suite and record the template sync state")
+        Logger.info("  - Apply the branch rules (after the last push to main)")
+        Logger.info("  - Re-run doit code_check")
         return 0
 
     try:
@@ -366,7 +396,15 @@ def action_create_project(manager: SettingsManager, dry_run: bool, *, yes: bool 
             "visibility": "public",  # Default to public
         }
 
-        # Run individual setup steps (skip gather_inputs since we have config)
+        # Configuration fails on a missing field or a bad email; find that out
+        # before a repository exists.
+        problems = setup.validate_config()
+        if problems:
+            for problem in problems:
+                Logger.error(problem)
+            Logger.error("Fix these settings (menu option e) and run create again")
+            return 1
+
         setup.print_banner()
         setup.check_requirements()
 
@@ -380,57 +418,11 @@ def action_create_project(manager: SettingsManager, dry_run: bool, *, yes: bool 
         print(f"  Author: {setup.config['author_name']} <{setup.config['author_email']}>")
         print()
 
-        # Create GitHub repo (no branch protection yet)
-        setup.create_github_repository()
-        setup.configure_repository_settings()
+        exit_code = setup.provision()
+        if exit_code != 0:
+            return int(exit_code)
 
-        # Clone and configure locally BEFORE branch protection
-        setup.clone_repository()
-
-        setup.configure_placeholders()
-        setup.setup_development_environment()
-
-        # Save and commit template state BEFORE branch protection rules
-        project_dir = Path.cwd()
-        latest = get_template_latest_commit()
-        if latest:
-            import subprocess  # nosec B404  # subprocess is required for git operations
-
-            new_manager = SettingsManager(root=project_dir)
-            new_manager.template_state.commit = latest[0]
-            new_manager.template_state.commit_date = latest[1]
-            new_manager.save()
-
-            # Commit the settings file (use --no-verify to bypass pre-commit
-            # hook that blocks commits to main - this is automated setup)
-            subprocess.run(
-                ["git", "add", ".config/pyproject_template/settings.toml"],
-                cwd=project_dir,
-                check=True,
-            )
-            subprocess.run(
-                [
-                    "git",
-                    "commit",
-                    "--no-verify",
-                    "-m",
-                    "chore: add template sync state",
-                ],
-                cwd=project_dir,
-                check=True,
-            )
-            subprocess.run(["git", "push"], cwd=project_dir, check=True)
-
-        # Now configure branch protection and other GitHub settings.
-        # CodeQL scanning is NOT set up here: it runs from the committed
-        # .github/workflows/codeql.yml workflow that was cloned with the repo.
-        setup.configure_branch_protection()
-        setup.replicate_labels()
-        setup.enable_github_pages()
-
-        setup.print_manual_steps()
-
-        Logger.success(f"Project created at {project_dir}")
+        Logger.success(f"Project created at {Path.cwd()}")
 
         return 0
 
@@ -445,8 +437,14 @@ def action_check_updates(
     *,
     show_excluded: bool = False,
     template_version: str | None = None,
+    three_way: bool | None = None,
+    show_project_changes: bool = False,
 ) -> int:
     """Check for template updates (comparison only, does not modify files).
+
+    `three_way` compares the template at the recorded commit, the template being
+    checked and the project, and groups the files by who changed them (#1488,
+    ADR-9035). None takes `THREE_WAY_DEFAULT`.
 
     `template_version` pins which template snapshot the project is compared
     against -- a tag, branch or SHA, resolved to a commit before anything is
@@ -465,6 +463,9 @@ def action_check_updates(
         keep_template=True,  # Keep template so user can run diff commands
         dry_run=dry_run,
         show_excluded=show_excluded,
+        since_commit=manager.template_state.commit,
+        three_way=THREE_WAY_DEFAULT if three_way is None else three_way,
+        show_project_changes=show_project_changes,
     )
     if result != 0:
         # Nothing was downloaded -- most often the ref could not be pinned to a
@@ -498,7 +499,9 @@ def action_check_updates(
         info = get_template_commit(reviewed_commit)
         commit_date = info[1] if info and info[1] else "unknown"
         commit_file = template_dir / TEMPLATE_COMMIT_FILE
-        commit_file.write_text(f"{reviewed_commit}\n{commit_date}\n", encoding="utf-8")
+        commit_file.write_text(
+            f"{reviewed_commit}\n{commit_date}\n", encoding="utf-8", newline="\n"
+        )
         print()
         Logger.info("After reviewing changes, use option [5] to mark as synced.")
     elif template_dir and not reviewed_commit and not dry_run:
@@ -552,48 +555,48 @@ def action_configure(manager: SettingsManager, dry_run: bool, *, yes: bool = Fal
 
 
 def action_repo_settings(manager: SettingsManager, dry_run: bool) -> int:
-    """Update repository settings."""
+    """Apply the project's committed repository settings.
+
+    Reads ``.github/repo-settings.toml``, ``.github/labels.yml`` and the dependabot
+    workflows from the current directory; nothing comes from the template repository.
+    A dry run prints each request and sends none.
+    """
     Logger.header("Updating Repository Settings")
 
-    if dry_run:
-        Logger.info("Dry run: Would configure GitHub repository settings")
-        Logger.info("  - Admin access check")
-        Logger.info("  - Repository settings (description, features)")
-        Logger.info("  - Branch protection rulesets")
-        Logger.info("  - Actions event policy (pull_request_target for dependabot workflows)")
-        Logger.info("  - CodeQL default setup (disabled if a repo had it enabled)")
-        Logger.info("  - Labels")
-        Logger.info("  - GitHub Pages")
-        return 0
-
-    # Import repo_settings module for repository configuration
     try:
         from repo_settings import update_all_repo_settings
 
         repo_full = f"{manager.settings.github_user}/{manager.settings.github_repo}"
+        if dry_run:
+            Logger.info("Dry run: printing the requests, sending none")
 
-        success = update_all_repo_settings(
-            repo_full=repo_full,
-            description=manager.settings.description or "",
-        )
-
-        if success:
-            Logger.success("Repository settings updated")
-            return 0
-        else:
-            # update_all_repo_settings() returning False covers two different cases: the
-            # up-front admin-access check failing (nothing ran) and one later step failing
-            # after everything before it already succeeded. Both are reported the same way
-            # here -- as a warning, not a hard error -- because a sync that landed most
-            # settings should not be treated as a failed run just because, say, GitHub
-            # Pages isn't available yet. The admin-check case already prints its own clear
-            # error message from check_admin_access() before returning here (#1034).
-            Logger.warning("Some repository settings may not have been updated")
-            return 0  # Partial success is still success
-
+        success = update_all_repo_settings(repo_full=repo_full, dry_run=dry_run)
     except Exception as e:
         Logger.error(f"Failed to update repository settings: {e}")
         return 1
+
+    if success:
+        Logger.success(
+            "Repository settings dry run complete" if dry_run else "Repository settings updated"
+        )
+        return 0
+    if _settings_prerequisites_missing():
+        # Nothing was sent: the settings file, the labels file or uv is missing.
+        return 1
+    # A partial failure keeps returning 0: a sync that landed most settings is not a
+    # failed run just because, say, GitHub Pages is not available yet. The admin-check
+    # and each step print their own error before returning here (#1034).
+    Logger.warning("Some repository settings may not have been updated")
+    return 0
+
+
+def _settings_prerequisites_missing() -> bool:
+    """Whether ``uv``, the settings file or the labels file is missing."""
+    import shutil
+
+    return shutil.which("uv") is None or not (
+        Path(".github/repo-settings.toml").is_file() and Path(".github/labels.yml").is_file()
+    )
 
 
 def action_mark_synced(manager: SettingsManager, dry_run: bool, *, yes: bool = False) -> int:
@@ -751,7 +754,8 @@ def action_template_cleanup(
 def offer_cleanup_prompt(*, yes: bool = False) -> None:
     """Offer to clean up template files after successful setup.
 
-    This is called after "Create new project" or "Configure project" completes.
+    This is called after "Configure project" completes. "Create new project"
+    removes the template suite itself, so it does not offer it again.
     """
     if prompt_cleanup is None or cleanup_template_files is None:
         return  # Cleanup module not available
@@ -866,8 +870,9 @@ def interactive_menu(manager: SettingsManager, dry_run: bool = False, *, yes: bo
             result = run_action(action, manager, dry_run, yes=yes)
             if result == 0:
                 Logger.success("Action completed successfully")
-                # Offer cleanup after successful create/configure (but not for cleanup itself)
-                if action in (1, 2) and not dry_run:
+                # Offer cleanup after a successful configure. Create already removed the
+                # template suite, and cleanup is not offered after cleanup itself.
+                if action == 2 and not dry_run:
                     offer_cleanup_prompt(yes=yes)
             else:
                 Logger.error("Action failed")
@@ -903,6 +908,18 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=argparse.SUPPRESS,
         help="Compare against a specific template release tag (e.g. v2.2.0) instead of the latest",
     )
+    check_parser.add_argument(
+        "--three-way",
+        action=argparse.BooleanOptionalAction,
+        default=argparse.SUPPRESS,
+        help=THREE_WAY_HELP,
+    )
+    check_parser.add_argument(
+        "--show-project-changes",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="With the three-way report: list the files changed only in your project",
+    )
     subparsers.add_parser("repo", help="Update repository settings")
     subparsers.add_parser("sync", help="Mark as synced to latest template")
     cleanup_parser = subparsers.add_parser("cleanup", help="Clean up template-specific files")
@@ -935,6 +952,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="With 'check': list paths skipped via .config/pyproject_template/sync-exclude.toml",
     )
     parser.add_argument(
+        "--three-way",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="With 'check': " + THREE_WAY_HELP,
+    )
+    parser.add_argument(
+        "--show-project-changes",
+        action="store_true",
+        help="With 'check' and the three-way report: list the files changed only in your project",
+    )
+    parser.add_argument(
         "--template-version",
         metavar="TAG",
         default=None,
@@ -953,6 +981,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         args.show_excluded = False
     if not hasattr(args, "template_version"):
         args.template_version = None
+    if not hasattr(args, "three_way"):
+        args.three_way = None
+    if not hasattr(args, "show_project_changes"):
+        args.show_project_changes = False
     return args
 
 
@@ -976,6 +1008,11 @@ def main(argv: list[str] | None = None) -> int:
         action = command_map.get(args.command)
         if action:
             cleanup_mode = getattr(args, "cleanup_mode", None)
+            check_options: dict[str, bool | None] = {}
+            if args.three_way is not None:
+                check_options["three_way"] = args.three_way
+            if args.show_project_changes:
+                check_options["show_project_changes"] = True
             return run_action(
                 action,
                 manager,
@@ -984,6 +1021,7 @@ def main(argv: list[str] | None = None) -> int:
                 cleanup_mode=cleanup_mode,
                 show_excluded=args.show_excluded,
                 template_version=args.template_version,
+                **check_options,  # type: ignore[arg-type]
             )
         return 1
 
@@ -997,6 +1035,8 @@ def main(argv: list[str] | None = None) -> int:
             args.dry_run,
             show_excluded=args.show_excluded,
             template_version=args.template_version,
+            three_way=args.three_way,
+            show_project_changes=args.show_project_changes,
         )
 
     # Handle --yes (non-interactive mode)

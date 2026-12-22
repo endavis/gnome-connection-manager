@@ -42,7 +42,7 @@ The parent prompt will provide:
   you can edit files directly.
 - **Checking budget.** Run only what the Coder brief's step 4 lists. Do NOT run `uv run doit code_check`:
   the host runs it once in Step 5.
-- **All new code must be type-annotated** (mypy strict mode is enforced by `doit code_type_check`).
+- **All new code must be type-annotated** (`[tool.mypy]` requires full annotations, enforced by `doit code_type_check`).
 
 See the Coder brief in `.agents/skills/implement-issue/SKILL.md` for the full step list (read the
 rules, read the plan or issue body from the context directory, implement with tests, run the

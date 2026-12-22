@@ -65,10 +65,13 @@ Run from the main checkout. If the current directory is inside `worktrees/`, sto
 
 - Otherwise merge without closing, then close only the addressed issues and comment on the rest:
 
+  Write the Y comment text with the host's file tool (not a heredoc) to `tmp/agents/<host>/merge-note-issue-Y.md` first (`<host>` is `claude`, `codex`, `copilot` or `antigravity`); the `rm` deletes it after posting.
+
   ```bash
   uv run doit pr_merge --pr=N
   gh issue close X --comment "Addressed in PR #N"
-  gh issue comment Y --body "PR #N merged but did not fully address this issue. Still missing: ..."
+  gh issue comment Y --body-file=tmp/agents/<host>/merge-note-issue-Y.md
+  rm tmp/agents/<host>/merge-note-issue-Y.md
   ```
 
 ## Ask-first / stop

@@ -290,3 +290,40 @@ def test_run_ruff_swallows_every_subprocess_error(
     hook.run_ruff(tmp_path / "foo.py")
 
     assert len(calls) == 2
+
+
+def test_run_ruff_never_syncs_the_environment(
+    hook: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Both ruff calls go through ``uv run --no-sync`` so the hook cannot change the environment."""
+    commands: list[list[str]] = []
+
+    def _record(
+        cmd: list[str], *args: object, **kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        commands.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(hook.subprocess, "run", _record)
+
+    hook.run_ruff(tmp_path / "foo.py")
+
+    assert [cmd[:4] for cmd in commands] == [["uv", "run", "--no-sync", "ruff"]] * 2
+    assert [cmd[4] for cmd in commands] == ["check", "format"]
+
+
+def test_run_ruff_with_no_environment_still_returns(
+    hook: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """With ``--no-sync`` and no environment, uv exits non-zero; the hook just returns."""
+
+    def _fail(cmd: list[str], *args: object, **kwargs: object) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(cmd, 2)
+
+    monkeypatch.setattr(hook.subprocess, "run", _fail)
+
+    assert hook.run_ruff(tmp_path / "foo.py") is None

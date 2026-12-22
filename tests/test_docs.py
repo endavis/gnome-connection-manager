@@ -1080,7 +1080,13 @@ _IMPORTS_TOOLKIT = re.compile(r"(?m)^import gi\b|gi\.repository")
 
 
 def _test_lines():
-    return sum(_line_count(path.relative_to(REPO)) for path in (REPO / "tests").rglob("*.py"))
+    """GCM's own: a port would keep the template's tests of its tooling, in tests/template/."""
+    template = REPO / "tests" / "template"
+    return sum(
+        _line_count(path.relative_to(REPO))
+        for path in (REPO / "tests").rglob("*.py")
+        if template not in path.parents
+    )
 
 
 def _toolkit_calls(name):

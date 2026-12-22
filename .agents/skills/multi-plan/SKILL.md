@@ -113,8 +113,11 @@ If any agent fails or produces empty output, report the error and ask whether to
 
 ### Step 4: Post each plan to the issue
 
+Write the text with the host's file tool (not a heredoc) to `tmp/agents/<host>/plan-<agent>-issue-<issue>.md` (`<host>` is `claude`, `codex`, `copilot` or `antigravity`), post it from the file, then delete the file:
+
 ```bash
-gh issue comment <issue> --body "<agent plan>"
+gh issue comment <issue> --body-file=tmp/agents/<host>/plan-<agent>-issue-<issue>.md
+rm tmp/agents/<host>/plan-<agent>-issue-<issue>.md
 ```
 
 Post one comment per agent.
@@ -136,8 +139,11 @@ Present the synthesized plan and ask for feedback. Do NOT post until the user ap
 
 ### Step 7: Post the approved synthesized plan
 
+Write the text with the host's file tool (not a heredoc) to `tmp/agents/<host>/plan-synthesis-issue-<issue>.md` (`<host>` is `claude`, `codex`, `copilot` or `antigravity`), post it from the file, then delete the file:
+
 ```bash
-gh issue comment <issue> --body "<synthesized plan>"
+gh issue comment <issue> --body-file=tmp/agents/<host>/plan-synthesis-issue-<issue>.md
+rm tmp/agents/<host>/plan-synthesis-issue-<issue>.md
 ```
 
 Tell the user the plans have been posted and the next step is "implement issue <issue>" (optionally

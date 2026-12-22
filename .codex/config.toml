@@ -22,13 +22,15 @@ hooks = true
 # PRE-TOOL-USE HOOK — Primary defense
 # =============================================================================
 # The shared hook script provides context-aware blocking via tokenization,
-# protected-branch detection, and chained-command scanning.
+# protected-branch detection, and chained-command scanning. The command runs
+# the launcher block-dangerous-commands.sh, which runs block-dangerous-commands.py
+# and denies if the hook ends abnormally; Codex blocks only on exit 2.
 [[hooks.PreToolUse]]
 matcher = "^Bash$"
 
 [[hooks.PreToolUse.hooks]]
 type = "command"
-command = 'python3 "$(git rev-parse --show-toplevel)/tools/hooks/ai/block-dangerous-commands.py"'
+command = 'sh "$(git rev-parse --show-toplevel)/tools/hooks/ai/block-dangerous-commands.sh" || exit 2'
 timeout = 30
 statusMessage = "Checking Bash command"
 
@@ -44,7 +46,7 @@ matcher = "^apply_patch$"
 
 [[hooks.PreToolUse.hooks]]
 type = "command"
-command = 'python3 "$(git rev-parse --show-toplevel)/tools/hooks/ai/block-dangerous-commands.py"'
+command = 'sh "$(git rev-parse --show-toplevel)/tools/hooks/ai/block-dangerous-commands.sh" || exit 2'
 timeout = 30
 statusMessage = "Checking file edit"
 

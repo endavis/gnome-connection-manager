@@ -49,7 +49,7 @@ UV_PYTHON=<version> uv run doit <task>
 ```
 
 A failure that does not reproduce is a finding: report it with the log excerpt instead of guessing
-at a fix.
+at a fix. Before posting pasted output or a log excerpt in an issue, pull request or comment, remove tokens, private paths, host names, e-mail addresses and private project names.
 
 #### Step 4: Hand off the fix
 
@@ -96,6 +96,7 @@ its own baseline.
 - Never re-run CI just to get a green result.
 - Never bypass a block (`--no-verify`, `--admin`, `--force`).
 - Never state a duration without the pasted `doit ci_timings` output behind it.
+- Before posting pasted output or a log excerpt in an issue, pull request or comment, remove tokens, private paths, host names, e-mail addresses and private project names.
 
 ## Notes
 

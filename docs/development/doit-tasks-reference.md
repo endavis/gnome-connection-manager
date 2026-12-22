@@ -83,7 +83,7 @@ Each target is lowercase words joined by `_`. Extra targets add to the template 
 | `pre_commit` | `pre_commit_install`, `pre_commit_run` | Pre-commit hooks |
 | `pyproject` | `pyproject_format` | Format `pyproject.toml` |
 | `release` | `release_create`, `release_tag`, `release_bump`, `release_changelog` | Version, changelog and release management |
-| `repo` | `repo_labels_sync`, `repo_actions_policy`, `repo_env_create`, `repo_env_list`, `repo_publish_setup` | Repository settings and environments |
+| `repo` | `repo_labels_sync`, `repo_actions_policy`, `repo_settings_check`, `repo_settings_sync`, `repo_env_create`, `repo_env_list`, `repo_publish_setup` | Repository settings and environments |
 | `shell` | `shell_completions`, `shell_completions_install` | Shell completions |
 | `template` | `template_clean` | Template cleanup |
 | `worktree` | `worktree_create` | Create a git worktree |
@@ -798,7 +798,7 @@ doit pr_merge --auto-close
 1. Finds PR associated with current branch (or uses `--pr`)
 2. Stops, before merging or closing anything, if the PR is not open, targets a branch other than
    the repository's default branch, or has a title that is not in conventional commit format
-3. Merges with conventional commit format: `<type>: <subject> (merges PR #XX, addresses #YY)`
+3. Merges with conventional commit format: `<type>: <subject> (merges PR #XX, addresses #YY)`, passing `--match-head-commit` with the PR head it read, so a commit pushed after that read is not merged unreviewed; if the head moved, it stops, asks you to look at the new commits and run `doit pr_merge` again, and closes and deletes nothing
 4. If `--auto-close` is set, closes each linked issue with a `Addressed in PR #XX` comment; otherwise prints the `gh issue close` commands as a reminder.
 5. If a linked worktree has the PR's branch checked out, deletes the branch itself and removes the
    worktree (see below)
@@ -874,8 +874,13 @@ See [ADR-9031](../decisions/9031-a-project-adds-rebuildable-names-for-worktree-r
 
 **Options:**
 - `--pr`: PR number to merge (defaults to PR for current branch)
-- `--delete-branch`: Delete the source branch after merge (default: `true`)
-- `--auto-close`: Close linked issues (parsed from `Addresses #XX` at the start of a line in the PR body) after a successful merge (default: `false`)
+- `--delete-branch` / `--keep-branch`: Delete the source branch after merge (the default), or keep
+  it. Keeping it also keeps the branch's worktree and local branch, and the task says so. It does
+  not stop GitHub: repository setup copies the template's "Automatically delete head branches"
+  setting (`delete_branch_on_merge`, on in the template; see [New Project](../template/new-project.md)),
+  which deletes the remote branch on merge whatever this option says. Turn that setting off to
+  keep it.
+- `--auto-close`: Close linked issues (parsed from the PR body; the form is described in [Linking Issues in PRs](release-and-automation.md#linking-issues-in-prs)) after a successful merge (default: `false`)
 
 ### `adr_create`
 
@@ -988,6 +993,55 @@ See [Dependabot Auto-merge → Required Actions event policy](dependabot-automer
 
 ---
 
+### `repo_settings_check`
+
+Compare the live repository with `.github/repo-settings.toml`. It changes nothing.
+
+```bash
+doit repo_settings_check
+doit repo_settings_check --file=custom/repo-settings.toml
+```
+
+**What it does:**
+- Reads and validates the settings file, then compares each value it names with the repository: the general settings, security features, code scanning, Pages source and rulesets. It also compares `.github/labels.yml` with the labels on GitHub and the derived Actions event policy with the live one.
+- Prints each value that differs or is unknown, then a count of each state. Labels that exist only on GitHub are listed as information, not as differences.
+- A value GitHub does not return, or an HTTP 403 or 404 on a side endpoint, is unknown and not a difference. Keys the file leaves out are not compared.
+- Exits 0 when nothing differs, and 1 when a value differs, the file is missing or invalid, or a call fails. A missing file is named in the message.
+
+**Options:**
+- `--file=<path>`: Path to the settings file (default `.github/repo-settings.toml`).
+
+See [GitHub Repository Settings → The settings file](github-repository-settings.md#the-settings-file).
+
+---
+
+### `repo_settings_sync`
+
+Apply `.github/repo-settings.toml` to the repository. Needs a token with repository Administration.
+
+```bash
+doit repo_settings_sync --dry-run
+doit repo_settings_sync
+doit repo_settings_sync --file=custom/repo-settings.toml
+```
+
+**What it does:**
+- Reads and validates the settings file, then sends in this order, rulesets last: `PATCH` of the general settings; the security settings (`PATCH` for secret scanning and push protection, `PUT` or `DELETE` on `automated-security-fixes`); CodeQL default setup off, only when it is configured; the Pages site, only when none exists and its branch does; the rulesets.
+- Matches an existing ruleset by name, then by the same target with the default branch in its conditions, and keeps that ruleset's own name.
+- A key the file leaves out is not sent. `visibility`, `private`, `name`, `description` and `homepage` are never sent. `allow_forking` is sent only for an organization.
+- Runs every step after a failed one. HTTP 403, 404 and 422 on the security settings, a missing Pages branch and a 403 from CodeQL warn and do not fail.
+- Exits 0 when no required step failed, and 1 when one did or the file is missing or invalid.
+
+**Options:**
+- `--dry-run`: Make the same reads, print each write as `would send: <METHOD> <endpoint> <json>` and send none.
+- `--file=<path>`: Path to the settings file (default `.github/repo-settings.toml`).
+
+`repo_labels_sync --dry-run` prints each `gh label` command and `repo_actions_policy --dry-run` prints its request, after the lines they already printed.
+
+See [GitHub Repository Settings → Applying the file](github-repository-settings.md#applying-the-file).
+
+---
+
 ### `agent_context`
 
 Fetch GitHub data a delegated agent needs and write it to files it reads instead of calling `gh`
@@ -1018,6 +1072,11 @@ doit agent_context --kind=pr --n=42 --out=tmp/agents/claude/multi-review-42
 `tmp/agents/claude/multi-review-123/`), per [AGENTS.md — Temporary Files](../../AGENTS.md#temporary-files). The orchestrating
 skill that creates the directory deletes it once every delegated agent has returned — this task
 does not clean up after itself.
+
+**Options:**
+- `--kind` (required): `issue` or `pr`.
+- `--n` (required): Issue or PR number.
+- `--out` (required): Output directory, created if missing.
 
 ### `ci_timings`
 
@@ -1068,9 +1127,10 @@ doit agent_cmd --check
 - Config errors and bad arguments go to stderr with exit code 1.
 
 **Options:**
-- `--kind` (required): `issue` or `pr`.
-- `--n` (required): Issue or PR number.
-- `--out` (required): Output directory, created if missing.
+- `--role`: the role to resolve (see above). Required unless `--check`.
+- `--host`: the CLI the caller runs in. Required unless `--check`.
+- `--cli`: fix the target CLI.
+- `--check`: validate the configured models.
 
 See [Cross-Agent Delegation Matrix](ai/cross-agent-delegation.md) for the skills that call this
 task before delegating, and `docs/decisions/` for the ADR that introduced it.
@@ -1172,8 +1232,8 @@ doit release_create --prerelease=alpha --increment=minor  # 1.0.0 → 1.1.0a0
 1. Verifies you're on `main`
 2. Validates `--prerelease` (must be empty, `alpha`, `beta`, or `rc`), `--issue` (must be empty or a number) and `--increment` (must be empty, `MAJOR`, `MINOR` or `PATCH`, in any case)
 3. Checks for uncommitted changes
-4. Pulls latest changes
-5. Runs governance validations (merge commit format, issue links)
+4. Pulls latest changes, then requires local `main` to equal `origin/main` (#1457)
+5. Runs governance validations (commit subjects, issue links)
 6. Runs all quality checks (`doit code_check`)
 7. Asks commitizen for the next version (`cz bump --get-next`)
 8. Creates a `release/vX.Y.Z` branch and updates `CHANGELOG.md`
@@ -1189,6 +1249,9 @@ steps here — see [Release Automation — Downstream opt-ins](release-and-autom
   bump type (see [issue #475](https://github.com/endavis/pyproject-template/issues/475)).
 - `--issue`: Release issue number. Writes `Addresses #N` into the PR body, so `doit pr_merge`
   records it in the merge commit.
+- `--accept-subjects`: Print commit subjects that are not conventional as a warning and
+  continue, instead of failing. Merged history cannot be edited; see
+  [Commit subject check](release-and-automation.md#commit-subject-check).
 
 **Requirements:**
 - Must be on `main` branch
@@ -1232,7 +1295,9 @@ doit package_publish
 ```
 
 **What it does:**
-1. Builds package (`uv build`)
+1. Requires a clean working tree and a release tag on `HEAD` matching the project's
+   `[tool.commitizen] tag_format`, empties `dist/`, then builds the package (`uv build`);
+   any failure stops before publishing (#1457)
 2. Publishes to PyPI (`uv publish`)
 
 **Requirements:**
@@ -1508,7 +1573,10 @@ doit template_clean --dry-run
 - All setup files (above)
 - `tools/pyproject_template/` directory
 - `docs/template/` directory
-- `.config/pyproject_template/` directory
+
+`.config/pyproject_template/` is kept. Both modes record the paths they remove in its
+`sync-exclude.toml`; `--setup` also removes the two deleted pages from the `mkdocs.yml` nav and
+regenerates `docs/TABLE_OF_CONTENTS.md`.
 
 **Options:**
 - `--setup`: Remove setup files only

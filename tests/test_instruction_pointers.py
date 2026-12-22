@@ -197,17 +197,18 @@ def _unresolved_section_names(
 ) -> list[str]:
     """Describe each reference whose file is missing or has no such heading.
 
-    A reference whose target name matches *excludes* (ADR-9026) is skipped
-    rather than reported -- a downstream project names it because an adopted
-    file (such as a shared skill) still describes the upstream-only target it
-    chose not to adopt.
+    A reference whose target name matches *excludes* (ADR-9026) and is missing on
+    disk is skipped rather than reported -- a downstream project names it because
+    an adopted file (such as a shared skill) still describes the upstream-only
+    target it chose not to adopt. An excluded target that is present is checked
+    like any other (#1406).
     """
     broken = []
     for source, line_no, section, name in refs:
-        if excludes and is_excluded(name, excludes):
-            continue
         where = f"{source.relative_to(root)}:{line_no}"
         target = _resolve_named(name, root)
+        if target is None and excludes and is_excluded(name, excludes):
+            continue
         if target is None:
             broken.append(f"{where} -> {name} not found")
         elif not _names_a_heading(section, _headings(target) or set()):
@@ -222,15 +223,15 @@ def _unresolved_quoted_references(
 ) -> list[str]:
     """Describe each quoted-heading reference whose target is missing or lacks the heading.
 
-    A reference whose target name matches *excludes* (ADR-9026) is skipped --
-    see `_unresolved_section_names`, which does the same for the parenthesized
-    pointer shape.
+    A reference whose target name matches *excludes* (ADR-9026) and is missing on
+    disk is skipped -- see `_unresolved_section_names`, which does the same for
+    the parenthesized pointer shape.
     """
     broken = []
     for source, line_no, heading, target_name in refs:
-        if excludes and is_excluded(target_name, excludes):
-            continue
         target = _resolve_named(target_name, root)
+        if target is None and excludes and is_excluded(target_name, excludes):
+            continue
         if target is None:
             broken.append(f"{source.relative_to(root)}:{line_no} -> {target_name} not found")
             continue
@@ -270,7 +271,8 @@ def _broken_anchors(
     """Describe each `[text](file.md#anchor)` whose target or anchor does not resolve.
 
     A link whose target, repo-relative to *root*, matches *excludes* (ADR-9026)
-    is skipped. A target outside *root* (``ValueError`` from ``relative_to``) is
+    and is missing on disk is skipped; an excluded target that is present is
+    checked like any other (#1406). A target outside *root* (``ValueError`` from ``relative_to``) is
     never excluded -- excludes are upstream-relative patterns, so a path with no
     such relation cannot match one.
     """
@@ -287,7 +289,7 @@ def _broken_anchors(
                 rel = resolved.relative_to(root).as_posix()
             except ValueError:
                 rel = None
-            if rel is not None and is_excluded(rel, excludes):
+            if rel is not None and is_excluded(rel, excludes) and not resolved.exists():
                 continue
             anchors = _anchors(resolved)
             if anchors is None:
@@ -562,3 +564,31 @@ def test_markdown_files_skip_worktrees(tmp_path: Path) -> None:
 def test_slug_matches_github_anchor_rules(heading: str, expected: str) -> None:
     """Anchor slugs must match what GitHub generates, or the check is nonsense."""
     assert _slug(heading) == expected
+
+
+def test_excluded_anchor_target_that_is_present_is_still_checked(tmp_path: Path) -> None:
+    """An excluded target on disk is checked like any other (#1406)."""
+    source = tmp_path / "source.md"
+    source.write_text("[link](present.md#no-such-heading)\n", encoding="utf-8")
+    (tmp_path / "present.md").write_text("# Real heading\n", encoding="utf-8")
+
+    assert _broken_anchors([source], tmp_path, excludes=["present.md"]) == [
+        "source.md: present.md#no-such-heading"
+    ]
+
+
+def test_excluded_section_targets_that_are_present_are_still_checked(tmp_path: Path) -> None:
+    """Excluded parenthesized and quoted targets on disk still need their heading (#1406)."""
+    _init_repo(tmp_path)
+    (tmp_path / "present.md").write_text("# Real heading\n", encoding="utf-8")
+    source = tmp_path / "source.md"
+    source.write_text("| `present.md` (Other Heading) |\n", encoding="utf-8")
+
+    refs = _parenthesized_references([source])
+    assert _unresolved_section_names(refs, tmp_path, excludes=["present.md"]) == [
+        "source.md:1 -> (Other Heading) not a heading in present.md"
+    ]
+    quoted = [(source, 1, "## Other Heading", "present.md")]
+    assert _unresolved_quoted_references(quoted, tmp_path, excludes=["present.md"]) == [
+        "source.md:1 -> '## Other Heading' not in present.md"
+    ]

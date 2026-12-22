@@ -40,6 +40,7 @@ _REBUILDABLE_IGNORED = (
     "*.egg-info",
     ".pre-commit",  # PRE_COMMIT_HOME, for projects that opt into it under tmp/ (#998)
     "mutants",  # mutmut's copy of the project, made again by the next run
+    ".statusline-gh-login*",  # the status line's cached GitHub login, looked up again (#1454)
 )
 
 # Names a project may not add as rebuildable: deleting them loses local env

@@ -48,7 +48,8 @@ this file says about how to work here.
 
 The one pair that is genuinely template-specific is `tools/pyproject_template/` and
 `.config/pyproject_template/`. Step 1 checks for those, and their presence means the project has
-already migrated.
+already migrated. (`cleanup --all` removes the first and keeps the second, so a project that
+shed the suite still counts as migrated.)
 
 ## Instructions
 

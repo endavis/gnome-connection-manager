@@ -27,6 +27,12 @@ from tools.hooks.check_commit_issue_ref import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _clear_override_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Start every test without the opt-in, whatever the launching shell exports (#1449)."""
+    monkeypatch.delenv(OVERRIDE_ENV, raising=False)
+
+
 class TestBranchIssue:
     @pytest.mark.parametrize(
         ("branch", "expected"),

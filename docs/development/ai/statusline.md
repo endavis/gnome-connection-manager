@@ -28,7 +28,7 @@ Claude Opus 4.5 | ▓▓░░░░░░░░ ~10% of 200k tokens
 
 - **Current directory** and Python virtual environment name
 - **Python version** currently active
-- **GitHub username** (from `gh` CLI; omitted when `gh` is missing or unauthenticated)
+- **GitHub username** (from `gh` CLI, cached for a day; omitted when `gh` is missing or unauthenticated)
 - **Git branch** with uncommitted file count
 - **Sync status** showing ahead/behind commits and last fetch time
 - **Model name** with context usage bar (visual + percentage)
@@ -42,7 +42,7 @@ The statusline is configured in `.claude/settings.json`:
 {
   "statusLine": {
     "type": "command",
-    "command": "bash $CLAUDE_PROJECT_DIR/.claude/statusline-command.sh"
+    "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/statusline-command.sh\""
   }
 }
 ```
@@ -96,6 +96,33 @@ output="📁 ${dir}"
 # [[ -n "$gh_user" ]] && output+="\n@${gh_user}"  # Remove GitHub username
 [[ -n "$branch" ]] && output+=" | 🔀 ${branch} ${git_status}"
 ```
+
+### GitHub login cache
+
+Both statuslines (`.claude/statusline-command.sh` and `tools/statusline/agy-statusline.sh`) share one
+helper, `tools/statusline/gh-login.sh`, which each script finds next to itself. It keeps the login in
+`tmp/.statusline-gh-login` under the project (the git top level of the session's directory) for 24
+hours, and a refresh with a fresh file makes no network request. Both scripts use the same file.
+
+- **Only a login is stored.** A lookup counts only when `gh` exits 0 and prints something that
+  fits a GitHub login (letters, digits, `-`, `_`). A cache file that does not fit is ignored, because
+  the login reaches the terminal through `printf '%b'`.
+- **Time limit.** A lookup is stopped after 3 seconds, with a background watchdog because macOS has
+  no `timeout`.
+- **After a failure** the script writes `tmp/.statusline-gh-login.fail` and does not try again for
+  5 minutes. The login segment is left out meanwhile.
+- **Concurrent sessions** write to a per-process file and rename it, so no one reads a half-written
+  login.
+- **A missing `tmp/`** is created only when git ignores it in that repository (checked with
+  `git check-ignore -q` on a file inside `tmp/`, so both a `tmp/` and a `tmp/*` rule count), as in a
+  fresh clone that does not track `tmp/`. Otherwise nothing is cached: when `tmp/` is missing and not
+  ignored, not writable, or the directory is not in a git repository, the login is looked up on every
+  refresh, within the same time limit. Nothing is written outside the project. `doit code_cleanup`
+  empties `tmp/`; the next refresh looks the login up again. Worktree removal ignores these files.
+- **Missing helper.** In a partly synced project without `tools/statusline/gh-login.sh`, the login is
+  left out and the status line prints no error.
+
+To force a lookup, delete `tmp/.statusline-gh-login*`.
 
 ## Opt-In: Claude Max Usage Display
 

@@ -133,8 +133,11 @@ Present the synthesis. This is a *challenge* — the user decides whether to acc
 
 If a PR exists:
 
+Write the text with the host's file tool (not a heredoc) to `tmp/agents/<host>/adversarial-synthesis-pr-<PR_NUMBER>.md` (`<host>` is `claude`, `codex`, `copilot` or `antigravity`), post it from the file, then delete the file:
+
 ```bash
-gh pr comment <PR_NUMBER> --body "<synthesis>"
+gh pr comment <PR_NUMBER> --body-file=tmp/agents/<host>/adversarial-synthesis-pr-<PR_NUMBER>.md
+rm tmp/agents/<host>/adversarial-synthesis-pr-<PR_NUMBER>.md
 ```
 
 If no PR exists, present the synthesis in the conversation only.

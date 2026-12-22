@@ -91,7 +91,9 @@ def committed_markdown_files(root: Path) -> list[Path]:
 
     Uses ``git ls-files -z --cached --others --exclude-standard -- '*.md'``:
     tracked files and untracked-but-not-ignored files are included, so local
-    authoring still works; anything `.gitignore` excludes -- including
+    authoring still works. A tracked file deleted from the working tree is
+    dropped (``--cached`` lists it until the deletion is committed, #1406);
+    anything `.gitignore` excludes -- including
     `worktrees/`, each a full copy of the repository -- drops out, which is
     what makes a hardcoded `SKIP_DIRS` unnecessary.
 
@@ -102,7 +104,7 @@ def committed_markdown_files(root: Path) -> list[Path]:
     should have failed the check passing because the scan read nothing).
 
     Returns:
-        Absolute paths, sorted.
+        Absolute paths of files that exist, sorted.
     """
     result = subprocess.run(
         ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*.md"],
@@ -112,4 +114,4 @@ def committed_markdown_files(root: Path) -> list[Path]:
         text=True,
     )
     rel_paths = [p for p in result.stdout.split("\0") if p]
-    return sorted(root / p for p in rel_paths)
+    return sorted(path for path in (root / p for p in rel_paths) if path.is_file())

@@ -21,8 +21,10 @@ from tools.doit.skills import (
     SHARED_SKILLS,
     claude_is_wired,
     drifted_skills,
+    missing_sources,
     sync_skills,
     task_agent_skills_sync,
+    unmanaged_copies,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -114,6 +116,40 @@ class TestDriftedSkills:
         assert drifted_skills(names=("gadget",), root=tmp_path) == ["gadget"]
 
 
+class TestMissingSources:
+    """`missing_sources` names listed skills that have no source file."""
+
+    def test_names_only_the_skills_without_a_source(self, tmp_path: Path) -> None:
+        _write_source(tmp_path, "present", "body\n")
+
+        assert missing_sources(names=("present", "gone"), root=tmp_path) == ["gone"]
+
+    def test_empty_when_every_source_exists(self, tmp_path: Path) -> None:
+        _write_source(tmp_path, "present", "body\n")
+
+        assert missing_sources(names=("present",), root=tmp_path) == []
+
+
+class TestUnmanagedCopies:
+    """`unmanaged_copies` names `.claude/skills/` directories outside the list."""
+
+    def test_names_directories_not_in_the_list_sorted(self, tmp_path: Path) -> None:
+        for name in ("zeta", "listed", "alpha"):
+            _generated_path(tmp_path, name).parent.mkdir(parents=True)
+
+        assert unmanaged_copies(names=("listed",), root=tmp_path) == ["alpha", "zeta"]
+
+    def test_empty_without_a_claude_skills_directory(self, tmp_path: Path) -> None:
+        assert unmanaged_copies(names=("listed",), root=tmp_path) == []
+
+    def test_ignores_plain_files(self, tmp_path: Path) -> None:
+        skills_dir = tmp_path / ".claude" / "skills"
+        skills_dir.mkdir(parents=True)
+        (skills_dir / "README.md").write_text("x\n", encoding="utf-8")
+
+        assert unmanaged_copies(names=(), root=tmp_path) == []
+
+
 class TestClaudeIsWired:
     """`claude_is_wired` mirrors `agent_roster`'s Claude presence marker."""
 
@@ -193,6 +229,45 @@ class TestSkillsSyncTask:
         out = capsys.readouterr().out
         assert "widget" in out
         assert "gadget" in out
+
+    @pytest.mark.parametrize("check", [False, True])
+    def test_missing_source_exits_nonzero_before_writing(
+        self,
+        check: bool,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        monkeypatch.setattr(skills_module, "claude_is_wired", lambda: True)
+        monkeypatch.setattr(skills_module, "missing_sources", lambda: ["ghost"])
+        monkeypatch.setattr(
+            skills_module,
+            "sync_skills",
+            lambda: pytest.fail("sync_skills must not run with a missing source"),
+        )
+        run = task_agent_skills_sync()["actions"][0]
+
+        with pytest.raises(SystemExit) as excinfo:
+            run(check=check)
+
+        assert excinfo.value.code != 0
+        out = capsys.readouterr().out
+        assert "ghost" in out
+        assert "SHARED_SKILLS" in out
+        assert "restore" in out
+
+    def test_unmanaged_copy_is_noted_without_failing(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        monkeypatch.setattr(skills_module, "claude_is_wired", lambda: True)
+        monkeypatch.setattr(skills_module, "unmanaged_copies", lambda: ["claude-only"])
+        monkeypatch.setattr(skills_module, "drifted_skills", lambda: [])
+        run = task_agent_skills_sync()["actions"][0]
+
+        run(check=True)  # must not raise
+
+        out = capsys.readouterr().out
+        assert "claude-only" in out
+        assert "Not managed" in out
 
 
 # --- Repo-level contracts, scoped to this repo's own wired agents (#690) ---

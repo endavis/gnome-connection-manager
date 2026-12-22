@@ -29,7 +29,7 @@ Copilot reads `.agents/skills/`, which contains a `delegate-<target>-<action>` s
 The dangerous command hook is wired in `.github/hooks/copilot-hooks.json`. It blocks shell commands identified as dangerous before they execute:
 
 ```
-.github/hooks/copilot-hooks.json → tools/hooks/ai/block-dangerous-commands.py
+.github/hooks/copilot-hooks.json → tools/hooks/ai/block-dangerous-commands.sh
 ```
 
 No changes to this hook are needed when adding new slash commands.

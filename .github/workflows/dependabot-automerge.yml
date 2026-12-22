@@ -72,6 +72,10 @@ jobs:
             if (updateType === 'version-update:semver-major') {
               qualifies = false;
               reason = 'major version bump';
+            } else if (!updateType) {
+              // An unknown update type never qualifies, whatever the allowlist says.
+              qualifies = false;
+              reason = 'update type unknown';
             }
 
             // Check sensitive dependencies.
@@ -99,7 +103,7 @@ jobs:
             // Optionally enforce allowed update types (defense in depth).
             if (qualifies) {
               const allowed = config.allowed_update_types || [];
-              if (allowed.length && updateType && !allowed.includes(updateType)) {
+              if (allowed.length && !allowed.includes(updateType)) {
                 qualifies = false;
                 reason = `update type not in allowlist: ${updateType}`;
               }
@@ -153,6 +157,9 @@ jobs:
             if (succeeded) {
               body = marker +
                 '\n✅ **Auto-merge enabled.** This PR will merge automatically when required CI checks pass. To block, add label `automerge-blocked`.';
+              if (!appTokenConfigured) {
+                body += ' The `ready-to-merge` label was added with `GITHUB_TOKEN`, so the Merge Gate does not run again by itself. A person has to remove and re-add the `ready-to-merge` label to start it.';
+              }
             } else if (!appTokenConfigured) {
               body = marker +
                 '\n⚠️ **Auto-merge could not be enabled, and the App token is not configured.** The `ready-to-merge` label has been applied with `GITHUB_TOKEN`, which does not trigger downstream workflows — so the Merge Gate will **not** re-run automatically. To unstick this PR, either remove and re-add the `ready-to-merge` label manually (which will trigger the Merge Gate as your user), or configure the `RELEASE_APP_ID` variable and `RELEASE_APP_PRIVATE_KEY` secret so future runs can apply the label with an App token. See `docs/development/dependabot-automerge.md` for details.';

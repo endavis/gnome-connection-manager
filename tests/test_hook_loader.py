@@ -8,7 +8,6 @@ import sys
 from typing import TYPE_CHECKING
 
 import pytest
-
 from hook_loader import (
     DANGEROUS_HOOK_PATH,
     load_hook,

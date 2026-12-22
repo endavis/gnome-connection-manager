@@ -33,6 +33,12 @@ All three assume the agent is **not trying to evade the hook**. An agent that ty
 it as a shortcut. This assumption is what makes pattern matching a reasonable instrument at all, and
 it is the reason none of the categories justify unbounded effort.
 
+**Scope of that assumption.** The ordinary ways to write a blocked command are in scope, and the
+hook should stop them: quoting, option order, `--opt=value` against `--opt value`, git global
+options before the subcommand, and an absolute path to the command. An agent produces
+these by accident. A shape deliberately built to hide a command from the hook is out of scope; see
+the bypass-report bullet under Consequences.
+
 **Two layers of scanning, and each stays in its lane:**
 
 - **Precise layer** — the command line proper, plus payloads that are *provably shell*:
@@ -116,8 +122,47 @@ and the draft that flipped it to `BLOCK` was wrong.
   category-3 gap by construction; the parse bug under it may be worth fixing, the bypass is not.
   Ending the cycle of shape-by-shape fixes (#1007, #1011, #1023, #1025) needs a real shell parser,
   which is a separate decision.
-- **The hook stays small enough to audit.** It is a single file every agent depends on; the cost of
-  a subtle mistake in it is higher than the cost of the false positives it produces.
+- **The hook does not protect its own files.** The entry file, the parts in `command_hook/`, the
+  launcher and the hook wiring in each agent's settings can be edited, emptied or removed like any
+  other file. Changing the hook is ordinary work in this repository, and blocking it would block
+  that work; an agent that sets out to switch the hook off is outside the scope above. A part that
+  cannot load makes the hook deny (below); any other change to these files takes effect as
+  written, so review it as you would any change to the hook (#1503).
+- **The hook stays small enough to audit, and a test checks it.** Every agent depends on it; the
+  cost of a subtle mistake in it is higher than the cost of the false positives it produces. The
+  hook is the entry file `tools/hooks/ai/block-dangerous-commands.py`, which every host still
+  starts, plus the parts in `tools/hooks/ai/command_hook/` beside it (#1489). The parts hold the
+  lexer, the shared command reader, the payload readers and the rule categories: protected
+  files (`env_files.py`), git (`git_rules.py`), GitHub (`github_rules.py`), destructive commands
+  (`destructive.py`), process kills (`processes.py`) and secret exposure (`exposure.py`). The persistence checks are in
+  `persistence.py`, with the files they write to found by `write_targets.py` and the patch files
+  they read by `patch_files.py`. The entry
+  file keeps what tests patch on it (`get_current_branch`, `_envrc_example_modified`,
+  `_parse_input`, `_PAYLOAD_CWD`, `_PATCH_READ_LIMIT`), `SECRET_ENV_PATTERNS`, `check_command` and
+  the host contracts. It passes the pieces a rule needs from it as arguments (`branch_at`,
+  `is_secret_name`, `example_modified`, the start directory, the patch read limit), so a patch on the entry file still reaches the rule.
+- **A part that cannot load denies.** The entry file loads the parts in one `try` that also binds
+  the names it takes from them, so a missing, unreadable, empty, truncated or raising part ends in
+  `_fail_closed`: both deny keys on stdout, a message on stderr and exit 2. The reason names the
+  directory and the part. Imported by a test, the same failure raises. The entry file copied
+  without the directory denies every command and edit it receives. The parts import only from the
+  parts above them and use no `global` statement.
+- **Two limits, both in a test.** A test counts the lines (`len(text.splitlines())`, read as UTF-8)
+  of the entry file and of every part. `HOOK_FILE_LINE_LIMIT = 1000` applies to each file, so no
+  part becomes the new single file; `HOOK_LINE_LIMIT = 5800` applies to all of them together. The
+  total rose from 5400 because the split adds module headers, imports, the name bindings and the
+  loader, about 370 lines. The limits are the present sizes rounded up. They are not targets. When
+  the hook goes over, the failure says what this record asks: make something smaller or remove
+  something first, or raise the limit in the same change with the reason written here. The test also
+  requires this record to contain both limits as written, so a raise cannot skip the record. The
+  per-file limit was lowered from 3900 to 2400 once the rule categories moved into parts, and to
+  1000 once the persistence checks moved too; the largest file is now under that.
+- **The size test is template-owned.** The hook ships to projects, and a project may extend it. The
+  file survives configuration, but the limit is the template maintainers' budget, so the test is
+  listed in `TEMPLATE_OWNED_TEST_FILES` and a project that extends the hook does not fail CI on it.
+  This reads [ADR-9017](9017-template-tooling-and-its-tests-are-template-owned.md)'s rule (a test is
+  template-owned when its target does not survive configuration) as covering the limit as well as
+  the file.
 - This constrains contributors who will reasonably want to close a demonstrated gap. The constraint
   is deliberate: a demonstrated gap in category 3 is not sufficient reason to add parsing.
 
@@ -135,6 +180,11 @@ and the draft that flipped it to `BLOCK` was wrong.
   use, not as evasions this ADR puts out of scope
 - Issue #1146: command starts after shell keywords, and substitution and subshell bodies, are
   provably shell and join the precise layer
+- Issue #1467: the size rule became a checked limit, the scope of the evasion assumption was made
+  explicit, and the size test was assigned to the template
+- Issue #1489: the hook became an entry file plus parts in `command_hook/`, with a limit per file
+  and one for the total
+- Issue #1503: the record says that the hook does not protect its own files
 - ADR-9005: the decision to block at the tool level, which this scopes
 
 ## Related Documentation
@@ -143,3 +193,5 @@ and the draft that flipped it to `BLOCK` was wrong.
 - [AI Enforcement Principles](../development/ai/enforcement-principles.md) — why enforcement lives
   in code rather than instructions, and the Block and Redirect pattern category 1 depends on
 - [ADR-9005](9005-ai-agent-command-restrictions.md) — the mechanism decision this builds on
+- [ADR-9017](9017-template-tooling-and-its-tests-are-template-owned.md) — the ownership rule the
+  size test applies

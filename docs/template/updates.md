@@ -139,10 +139,15 @@ python tools/pyproject_template/manage.py check
 
 1. **Fetches the latest template** (or specified version)
 2. **Opens CHANGELOG.md** so you can review what changed
-3. **Compares files** and categorizes them:
+3. **Compares files** and groups them by who changed them: the template at the commit recorded
+   at your last sync, the template being checked and your project. The groups are changed in the
+   template only, changed in both, added, removed or renamed, and your project only. The report
+   only reads; nothing is changed. With `--no-three-way` it uses the plain categories instead:
    - **Modified**: Files that exist in both but differ
    - **Missing**: Files in template but not in your project
    - **Extra**: Files in your project but not in template
+   - **Removed upstream**: Files the template deleted or renamed since your last sync that your
+     project still has (reported only; nothing is deleted)
 4. **Generates a diff** for each modified file
 5. **Cleans up** temporary files
 
@@ -166,47 +171,73 @@ That is the same identity `bootstrap.py` pins, so the SHA it prints can be passe
 `manage.py check --template-version <sha>` to diff against exactly what you synced. See
 [ADR-9020](../decisions/9020-a-template-version-is-a-commit-sha.md).
 
+The three-way comparison is the default: it compares the template at the commit recorded at your
+last sync, the template being checked and your project (`--no-three-way` gives the plain report;
+`--show-project-changes` lists the files only your project changed). Without a usable recorded
+commit it prints the reason and shows the plain report. Both trees are first configured with your project's values
+(`.config/pyproject_template/configured.toml`, else inferred from your files) and given the cleanup
+edits your project went through, so a placeholder your project replaced is not a difference.
+
+After `manage.py sync`, a template change you did not adopt is no longer listed: the recorded
+commit moves to the one you reviewed, so that file is now "changed in your project only".
+`--no-three-way` still lists it.
+
 `--skip-changelog` and `--keep-template` are not exposed: `manage.py` already sets both, keeping the
 downloaded template so you can run your own diffs and not opening an editor mid-run.
 
 ### Example Output
 
+A real run, trimmed (the checked and recorded commits are made up). The paths in the `diff` lines
+are the kept trees under `tmp/extracted/compare/`.
+
 ```
-Comparing your project against the latest pyproject-template...
+Comparing three versions: template a1b2c3d -> template f6a7b8c, and your project
 
-Latest template release: v2.3.0
-Template extracted to tmp/pyproject-template-2.3.0
+Changed in the template only (1 files): safe to take
+------------------------------------------------------------
+  .github/workflows/ci.yml
 
-Opening CHANGELOG.md for review...
-(Close the editor when you're done)
+Changed in both (2 files): needs a merge
+------------------------------------------------------------
+  .pre-commit-config.yaml
+  dodo.py
 
-=== Comparison Results ===
+Removed or renamed in the template (1 files)
+------------------------------------------------------------
+  tools/doit/old_task.py (renamed to tools/doit/new_task.py; same as the old version)
 
-Modified files (differ from template):
-  - .github/workflows/ci.yml
-  - dodo.py
-  - .pre-commit-config.yaml
+To see one file that changed on both sides:
+  diff tmp/extracted/compare/old/.pre-commit-config.yaml tmp/extracted/compare/new/.pre-commit-config.yaml
+  diff tmp/extracted/compare/old/.pre-commit-config.yaml .pre-commit-config.yaml
+To preview the merge (writes to stdout, changes nothing):
+  git merge-file -p .pre-commit-config.yaml tmp/extracted/compare/old/.pre-commit-config.yaml tmp/extracted/compare/new/.pre-commit-config.yaml
 
-Missing files (in template, not in project):
-  - .github/ISSUE_TEMPLATE/chore.yml
-  - docs/template/updates.md
-
-Your project-specific files (not in template):
-  - src/mypackage/custom_module.py
-  - tests/test_custom.py
-
-Would you like to see diffs for modified files? [y/N]
+Changed in your project only: 2 files, nothing to do
 ```
+
+With `--no-three-way` the report keeps its older shape: a list of modified, missing, extra and
+removed-upstream files.
 
 ## Reviewing Changes
 
 ### Understanding the Categories
+
+| Group | Meaning | Action |
+|-------|---------|--------|
+| **Changed in the template only** | Your file still equals the old template | Safe to take; adopt if it applies |
+| **Changed in both** | You and the template changed it | Merge by hand; the report prints the `diff` and `git merge-file -p` commands |
+| **Added in the template** | A file you do not have | Adopt if it applies to your project |
+| **Removed or renamed in the template** | The template deleted or renamed it since your last sync | List under the plan for the repo admin to decide; never delete on your own |
+| **Changed in your project only** | Nothing in the template changed | Nothing to do (`--show-project-changes` lists them) |
+
+With `--no-three-way` the plain report uses these categories instead:
 
 | Category | Meaning | Action |
 |----------|---------|--------|
 | **Modified** | File exists in both but content differs | Review diff, merge selectively |
 | **Missing** | New file in template you don't have | Consider adding if useful |
 | **Extra** | Your project-specific files | Keep as-is (expected) |
+| **Removed upstream** | The template deleted or renamed it since your last sync | List under the plan for the repo admin to decide; never delete on your own |
 
 ### Files to Usually Update
 
@@ -232,6 +263,9 @@ These may have project-specific customizations:
 - `mkdocs.yml` - Your navigation differs
 - `README.md` - Your content differs
 - `.github/CONTRIBUTING.md` - May have project-specific rules
+- `.github/repo-settings.toml` - Holds your repository's own settings values and branch rules; merge by
+  hand or list it in `sync-exclude.toml`; see
+  [Consumer Notes](consumer-notes.md#managepy-repo-and-the-wizard-apply-the-committed-settings-file)
 - `tools/doit/install_tools.py` - Adopting this requires `sha256=` for any non-GitHub
   download; see [Consumer Notes](consumer-notes.md#install_tools-requires-sha256-for-untrusted-hosts)
 

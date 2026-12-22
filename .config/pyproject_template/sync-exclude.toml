@@ -54,4 +54,11 @@ exclude = [
     "tests/test_ci_full_matrix_workflow.py",
     "tests/test_benchmark_workflow.py",
     "tests/test_benchmark_settings.py",
+    "tests/test_breaking_change_workflow.py",
+
+    # What the template checks only of itself (#602): its repository's settings each week, in a
+    # job that runs nowhere else, and its own commitizen table, in a test that skips elsewhere.
+    ".github/workflows/repo-settings-check.yml",
+    "tests/test_repo_settings_check_workflow.py",
+    "tests/test_commitizen_config.py",
 ]

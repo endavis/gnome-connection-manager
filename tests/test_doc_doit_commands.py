@@ -9,15 +9,21 @@ tool" are not mistaken for commands.
 Excluded: CHANGELOG.md (records names as they were at each release) and
 docs/decisions/9033-* (its migration table lists the old names on purpose).
 The task list comes from `tools.doit.discover_tasks()`, not from shelling out.
+
+A task a project shed on purpose stays nameable: `cleanup --all` deletes
+`tools/doit/template_clean.py` and records it in sync-exclude.toml, and ADR-9017
+still names the task (#1406). A name counts as shed only when its module is both
+excluded and absent, so an excluded task that is still there is checked as usual.
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from pathlib import Path
 
 import pytest
-from doc_scan import committed_markdown_files
+from doc_scan import committed_markdown_files, is_excluded, load_sync_excludes
 
 from tools.doit import discover_tasks
 
@@ -59,6 +65,17 @@ def _real_tasks() -> set[str]:
     return {key.removeprefix("task_") for key in discover_tasks() if key.startswith("task_")}
 
 
+def _shed_tasks(root: Path, names: Iterable[str]) -> set[str]:
+    """Return the *names* whose `tools/doit/<name>.py` is excluded in *root* and absent."""
+    excludes = load_sync_excludes(root)
+    shed: set[str] = set()
+    for name in names:
+        rel = f"tools/doit/{name}.py"
+        if is_excluded(rel, excludes) and not (root / rel).exists():
+            shed.add(name)
+    return shed
+
+
 def _command_text(text: str) -> list[str]:
     """Return the fragments of *text* that are shell commands."""
     # Shell comments in a block are prose ("# using doit helper"), not commands.
@@ -96,6 +113,7 @@ def unknown_doit_commands(text: str, known: set[str]) -> list[str]:
 def test_doc_names_only_real_doit_tasks(path: Path) -> None:
     known = _real_tasks() | DOIT_BUILTINS | TUTORIAL_TASKS
     unknown = unknown_doit_commands(path.read_text(encoding="utf-8"), known)
+    unknown = [name for name in unknown if name not in _shed_tasks(REPO_ROOT, unknown)]
     assert not unknown, f"{path.name} names doit tasks that do not exist: {sorted(set(unknown))}"
 
 
@@ -105,3 +123,28 @@ def test_detector_flags_old_names() -> None:
     assert unknown_doit_commands("run `uv run doit typecheck` now", known) == ["typecheck"]
     assert unknown_doit_commands("doit is a build tool", known) == []
     assert unknown_doit_commands("```bash\nuv run doit code_format\n```", known) == []
+
+
+def _write_excludes(root: Path, patterns: list[str]) -> None:
+    config = root / ".config" / "pyproject_template"
+    config.mkdir(parents=True, exist_ok=True)
+    body = "exclude = [" + ", ".join(f'"{p}"' for p in patterns) + "]\n"
+    (config / "sync-exclude.toml").write_text(body, encoding="utf-8")
+
+
+def test_shed_task_is_excluded_and_absent(tmp_path: Path) -> None:
+    _write_excludes(tmp_path, ["tools/doit/template_clean.py"])
+    assert _shed_tasks(tmp_path, ["template_clean", "other"]) == {"template_clean"}
+
+
+def test_excluded_task_that_is_still_present_is_not_shed(tmp_path: Path) -> None:
+    _write_excludes(tmp_path, ["tools/doit/template_clean.py"])
+    (tmp_path / "tools" / "doit").mkdir(parents=True)
+    (tmp_path / "tools" / "doit" / "template_clean.py").write_text("", encoding="utf-8")
+    assert _shed_tasks(tmp_path, ["template_clean"]) == set()
+
+
+def test_absent_task_that_is_not_excluded_is_not_shed(tmp_path: Path) -> None:
+    _write_excludes(tmp_path, ["docs/template/*"])
+    assert _shed_tasks(tmp_path, ["template_clean"]) == set()
+    assert _shed_tasks(tmp_path / "no-file-at-all", ["template_clean"]) == set()

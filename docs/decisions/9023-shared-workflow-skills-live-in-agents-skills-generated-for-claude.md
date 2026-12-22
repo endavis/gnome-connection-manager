@@ -33,6 +33,10 @@ Claude by `doit agent_skills_sync`.**
    path Claude Code reads (Claude Code 2.1.304 does not read `.agents/skills/`). The task runs only
    when the project wires Claude Code, using the same presence marker as `tests/agent_roster.py`.
    `doit agent_skills_sync --check` reports drift and exits non-zero instead of writing anything.
+   A name in `SHARED_SKILLS` with no `.agents/skills/<name>/SKILL.md` stops the task with a message
+   naming it (remove it from the list or restore the file), before anything is written, with or
+   without `--check`. A directory in `.claude/skills/` that is not in the list gets a note that the
+   task does not manage it; that is not an error, since a project may have skills for Claude only.
 3. The 13 corresponding `.claude/commands/<name>.md` files are deleted. The Claude slash names are
    unchanged: `/add-dependency` and the rest still work, now as skills.
 4. `ghi-finalize` was out of scope here because it was written around the agent running it the same
@@ -88,6 +92,7 @@ the hardcoded self-agent branch — which is what let them join `SHARED_SKILLS` 
 - Issue #976: `implement-issue` joins `SHARED_SKILLS`, replacing the per-agent plan/implement matrix
   and `ghi-finalize`
 - Issue #975: the `multi-*` orchestrators join `SHARED_SKILLS`, rewritten to be agent-portable
+- Issue #1471: the task reports a listed skill with no source and notes unmanaged `.claude/skills/` copies
 
 ## Related Documentation
 
