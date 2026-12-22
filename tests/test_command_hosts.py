@@ -413,6 +413,10 @@ print("OK")
 """
 
 
+@pytest.mark.skipif(
+    not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"),
+    reason="needs a display for real GTK",
+)
 @pytest.mark.parametrize(
     "scenario",
     [

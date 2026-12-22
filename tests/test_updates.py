@@ -8,6 +8,7 @@ import email.message
 import gettext
 import io
 import json
+import os
 import re
 import subprocess
 import sys
@@ -419,6 +420,10 @@ print("OK")
 """
 
 
+@pytest.mark.skipif(
+    not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"),
+    reason="needs a display for real GTK",
+)
 @pytest.mark.parametrize("scenario", ["a-newer-release-is-shown", "quit-during-the-request"])
 def test_the_check_against_real_gtk(scenario, tmp_path):
     pytest.importorskip("gi", reason="PyGObject not available")

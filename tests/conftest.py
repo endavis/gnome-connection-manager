@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 import os
+import shutil
 import sys
 import types
 from pathlib import Path
@@ -31,14 +32,51 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 # their own instead: still a real X server driving real GTK, just not the one being
 # looked at.
 #
+# With no Xvfb, because it is not installed or did not come up, the developer's desktop is
+# not the fallback either (#603): the run clears DISPLAY and WAYLAND_DISPLAY, pins
+# GDK_BACKEND=x11 and says why once on stderr, so the tests that need a display skip. CI
+# installs xvfb and fails on any skip, so a CI image without it still fails there.
+#
 # This has to happen in pytest_configure, before collection: the tests gate themselves
-# with @pytest.mark.skipif(not os.environ.get("DISPLAY")), which is evaluated at import
-# time, so setting DISPLAY from a fixture would be too late to un-skip them.
+# with @pytest.mark.skipif on DISPLAY and WAYLAND_DISPLAY, which is evaluated at import
+# time, so setting or clearing them from a fixture would be too late to un-skip or skip
+# them.
 #
 # Set GCM_TEST_REAL_DISPLAY=1 to keep the real desktop, which is what you want when
 # measuring against the compositor GCM actually ships on.
 
 _xvfb_process = None
+
+
+def _withhold_the_desktop() -> None:
+    """Keep a run that has no Xvfb off the developer's display, and say why once (#603).
+
+    Called where `xdisplay.start()` returned None. A test gated on a display then skips, as
+    it does on a machine with no screen, and nothing a test starts inherits a way to the
+    desktop.
+    """
+    os.environ.pop("DISPLAY", None)
+    os.environ.pop("WAYLAND_DISPLAY", None)
+    # Popping the two is not enough, so the backend is pinned as the Xvfb branch pins it.
+    # Measured (#603): with DISPLAY and WAYLAND_DISPLAY both unset and GDK_BACKEND unset, a
+    # GTK 3 process still connected to $XDG_RUNTIME_DIR/wayland-0, libwayland's default
+    # name, and so reached a Wayland session; with GDK_BACKEND=x11 it made no connection.
+    # tests/test_conftest.py measures it again, against a socket of its own.
+    os.environ["GDK_BACKEND"] = "x11"
+    # `start()` is None for two reasons, and the message says which: there is no Xvfb on the
+    # PATH, or there is one and it did not come up (no free display number, the process
+    # exited, its lock never named it). `which` reads the PATH `start()` read.
+    if shutil.which("Xvfb") is None:
+        reason = "Xvfb is not installed"
+        remedy = "Install the xvfb package, or set"
+    else:
+        reason = "Xvfb is installed but did not start"
+        remedy = "Set"
+    print(
+        f"GCM tests: {reason}, so the tests that need a display are skipped. "
+        f"{remedy} GCM_TEST_REAL_DISPLAY=1 to run them on your display.",
+        file=sys.stderr,
+    )
 
 
 def pytest_configure(config):
@@ -89,8 +127,13 @@ def pytest_configure(config):
         return
     started = xdisplay.start()
     if started is None:
-        # No Xvfb, or it failed to come up. Fall back to whatever display is already
-        # there rather than turning a focus annoyance into a broken test run.
+        # No Xvfb, or it failed to come up. The developer's display is not the fallback
+        # (#603): the real-GTK tests would map their windows on it, and under Wayland
+        # take the session itself. They skip instead, and CI, which installs xvfb and
+        # fails on a skip, still catches a missing one. The two returns above come first
+        # on purpose: a run on the real display asked for it, and a worker already has
+        # its controller's environment, and the one message the controller printed.
+        _withhold_the_desktop()
         return
     _xvfb_process, display = started
     os.environ["DISPLAY"] = display

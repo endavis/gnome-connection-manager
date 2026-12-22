@@ -32,6 +32,12 @@ the git log.
   `install_venv`. `release_tag` and `pr_merge` keep their names.
 
 ### Fixed
+- **The test suite no longer opens its windows on your desktop when Xvfb is missing.** For
+  developers only. The suite used to fall back to your own display, and on a Wayland desktop
+  its real-GTK tests took the screen over. It now clears `DISPLAY` and `WAYLAND_DISPLAY`,
+  pins `GDK_BACKEND=x11`, and says once on stderr why the tests that need a display skip,
+  whether Xvfb is not installed or did not start. `GCM_TEST_REAL_DISPLAY=1` still runs them
+  on your display. CI installs `xvfb` and fails on a skip, as before (#603).
 - The `.deb` and the `.rpm` now declare the Python that GCM requires, `python3 >= 3.12`, the
   floor `pyproject.toml`'s `requires-python` sets. Both declared `python3` with no version,
   which Ubuntu 22.04's Python 3.10 satisfies. The install line now refuses a version that

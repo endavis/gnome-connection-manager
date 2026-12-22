@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import configparser
 import io
+import os
 import subprocess
 import sys
 import types
@@ -868,6 +869,10 @@ print("OK")
 '''
 
 
+@pytest.mark.skipif(
+    not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"),
+    reason="needs a display for real GTK",
+)
 @pytest.mark.parametrize(
     "scenario",
     [

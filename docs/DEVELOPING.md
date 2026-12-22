@@ -263,9 +263,14 @@ keyboard and pointer focus mid-run:
 sudo apt install xvfb
 ```
 
-Without it the suite still passes, but those windows appear on your real display. To
-force the real display -- which is what you want when measuring against the compositor
-GCM actually ships on -- set:
+Without it the tests that need a display skip, and the rest of the suite runs. When no Xvfb
+starts, the run clears `DISPLAY` and `WAYLAND_DISPLAY`, sets `GDK_BACKEND=x11` and says once
+on stderr why, whether Xvfb is not installed or is installed and did not start, so none of
+those tests' windows reaches your real display (#603). `doit code_test` shows pytest's
+output only when the run fails, so a passing run there shows neither that line nor the
+skips: `uv run pytest -rs` shows both. CI installs `xvfb` and fails on a skip, so an image
+without it fails there. To run those tests on your own display instead -- which is what
+you want when measuring against the compositor GCM actually ships on -- set:
 
 ```bash
 GCM_TEST_REAL_DISPLAY=1 doit code_test
@@ -277,7 +282,12 @@ that scales GCM for a high-DPI screen, as
 describes, may export `GDK_SCALE` or `GDK_DPI_SCALE`, and a shell in one of GCM's tabs
 inherits them. The private display replaces `DISPLAY` and drops the rest: GTK prefers
 Wayland whenever `WAYLAND_DISPLAY` is set, and on X11 `GDK_SCALE` is applied, in whole
-numbers, so 2 or 2.25 would report a 960x540 workarea for a 1920x1080 screen.
+numbers, so 2 or 2.25 would report a 960x540 workarea for a 1920x1080 screen. Dropping
+`WAYLAND_DISPLAY` is not enough to keep GTK off Wayland. Measured with GTK 3.24.52 on
+Ubuntu 26.04 (#603): with `DISPLAY`, `WAYLAND_DISPLAY` and `GDK_BACKEND` all unset, GDK 3
+still connected to `wayland-0` in `XDG_RUNTIME_DIR`, and with `GDK_BACKEND=x11` it did not.
+So the run pins `GDK_BACKEND=x11` as well, with an Xvfb and without one, and
+`tests/test_conftest.py` fails a hook that does not.
 
 #### What the full suite needs
 

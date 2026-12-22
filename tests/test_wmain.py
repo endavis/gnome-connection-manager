@@ -976,6 +976,10 @@ def test_the_toolbar_fit_runs_at_startup(app_module):
     )
 
 
+@pytest.mark.skipif(
+    not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"),
+    reason="needs a display for real GTK",
+)
 def test_tool_items_really_are_homogeneous_by_default():
     """The fix is only load-bearing if GTK really defaults this on."""
     gi = pytest.importorskip("gi", reason="PyGObject not available")
