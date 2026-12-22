@@ -12,6 +12,7 @@ jobs:
   handle-blocked-label:
     name: Handle blocking label
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     if: >-
       github.event_name == 'pull_request_target' &&
       github.event.action == 'labeled' &&

@@ -16,6 +16,7 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -44,6 +45,9 @@ jobs:
       # --continue runs every task after a failure, so a second failure is not
       # hidden behind the first. The log feeds the failing-task list below (#952).
       - name: Run doit code_check
+        # A limit of its own, under the job's, so that the step below can still open the
+        # issue when only this check hangs (#640).
+        timeout-minutes: 30
         run: |
           set -o pipefail
           uv run doit --continue code_check 2>&1 | tee "${RUNNER_TEMP}/doit-check.log"

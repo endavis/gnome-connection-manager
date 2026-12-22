@@ -16,6 +16,15 @@ This reads `.github/workflows/ci.yml` as `tests/test_ci_fonts.py` does, and runs
 its steps where it can, as `tests/test_mutation_workflow.py` does, with a stub `uv` standing in
 for pytest: the assertions are on what a step does, its exit status included, not on how its
 script is spelled. It is not in `tests/test_ci_workflow.py`, which a sync replaces.
+
+It also reads more than `ci.yml`. Every job of every workflow sets `timeout-minutes` (#640): a
+job that hangs, as #118 did, otherwise runs until GitHub stops it. `_limit_problems` reads the
+parsed workflows and says what is wrong, and is tried on small made-up workflows too, so that
+each problem it names is seen to be named. A step that has a limit of its own, as `Run mutmut`
+and `Run doit code_check` do so that the steps after them still run when only they hang, has one
+under its job's. And the weekly mutation run installs fewer packages than `ci.yml`: the tests
+name each one it leaves out, and why a test mutmut runs can do without it, so that a package
+added to `ci.yml` fails them until someone decides (#624).
 """
 
 from __future__ import annotations
@@ -27,6 +36,7 @@ import shlex
 import stat
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -38,7 +48,9 @@ from tools.doit.ci import download_junit, list_junit_artifacts
 from tools.junit_summary import main as summarize
 
 REPO = Path(__file__).resolve().parents[1]
-WORKFLOW = REPO / ".github" / "workflows" / "ci.yml"
+WORKFLOWS = REPO / ".github" / "workflows"
+WORKFLOW = WORKFLOWS / "ci.yml"
+MUTATION = WORKFLOWS / "mutation.yml"
 
 JOB = "test"
 LOG_STEP = "Log the uv cache result"
@@ -418,3 +430,387 @@ def test_the_upload_options_are_what_ci_timings_and_a_re_run_need(
     actual = _upload().get(option)
 
     assert actual == value and type(actual) is type(value), f"{option} is {actual!r}: {why}"
+
+
+# --- the time limit of every job -----------------------------------------------------------
+
+# The longest limit a job or a step may set, in minutes. It is a rule of GCM's workflows, not a
+# measurement: a job that needs more is split, or the rule is changed on purpose.
+MOST_ALLOWED = 60
+
+
+def _workflow_jobs(folder: Path = WORKFLOWS) -> dict[str, dict[str, Any]]:
+    """Return the jobs of every workflow file in *folder*, `.yml` and `.yaml`, by file name."""
+    found: dict[str, dict[str, Any]] = {}
+    for path in sorted([*folder.glob("*.yml"), *folder.glob("*.yaml")]):
+        workflow = yaml.safe_load(path.read_text("utf-8"))
+        assert isinstance(workflow, dict), f"{path.name} is not a mapping"
+        jobs = workflow.get("jobs")
+        assert isinstance(jobs, dict), f"{path.name} has no jobs"
+        found[path.name] = jobs
+    return found
+
+
+def _why_not_a_limit(value: object) -> str | None:
+    """Return why *value* is not a limit GCM's workflows may set, or None where it is one.
+
+    A limit is a whole number of minutes from 1 to MOST_ALLOWED. The type comes first, by
+    `type(value) is int`: `True` is an int to Python and would pass the comparisons, and `"40"`
+    is no number to this check.
+    """
+    if type(value) is not int:
+        return f"{value!r} is not a whole number"
+    if value < 1:
+        return f"{value} is under 1"
+    if value > MOST_ALLOWED:
+        return f"{value} is over {MOST_ALLOWED}"
+    return None
+
+
+def _limit_problems(workflows: dict[str, dict[str, Any]]) -> list[str]:
+    """Return what is wrong with the time limits in *workflows*, as `{file name: its jobs}`.
+
+    - A job sets `timeout-minutes`, a whole number from 1 to MOST_ALLOWED.
+    - A job that calls a reusable workflow, with `uses:`, sets none: actionlint refuses one
+      there, and the called workflow's own jobs carry theirs.
+    - A step that sets one sets such a number too, and strictly under its job's. The job's
+      clock starts first, so a step's limit at or over it never fires.
+    """
+    problems: list[str] = []
+    for file, jobs in workflows.items():
+        for name, job in jobs.items():
+            where = f"{file}: job {name!r}"
+            if "uses" in job:
+                if "timeout-minutes" in job:
+                    problems.append(f"{where} calls a reusable workflow, which takes no limit")
+                continue
+            job_limit: int | None = None
+            if "timeout-minutes" not in job:
+                problems.append(f"{where} sets no timeout-minutes")
+            elif (why := _why_not_a_limit(job["timeout-minutes"])) is not None:
+                problems.append(f"{where} sets timeout-minutes: {why}")
+            else:
+                job_limit = job["timeout-minutes"]
+            for position, step in enumerate(job.get("steps", []), start=1):
+                if "timeout-minutes" not in step:
+                    continue
+                step_where = f"{where}, step {step.get('name', position)!r}"
+                limit = step["timeout-minutes"]
+                if (why := _why_not_a_limit(limit)) is not None:
+                    problems.append(f"{step_where} sets timeout-minutes: {why}")
+                elif job_limit is not None and limit >= job_limit:
+                    problems.append(
+                        f"{step_where} sets timeout-minutes {limit}, not under its job's "
+                        f"{job_limit}: the job's clock starts first, so the step's never fires"
+                    )
+    return problems
+
+
+def test_every_job_of_every_workflow_sets_a_time_limit() -> None:
+    """No job set `timeout-minutes`, so one that hung ran until GitHub stopped it (#640).
+
+    The suite runs real GTK programs, and #118 was a hang. This reads every workflow file, not
+    ci.yml alone, so a job added to any of them is held to the rule: it needs a limit, a whole
+    number of minutes up to MOST_ALLOWED, and a step's own limit is under its job's.
+    """
+    workflows = _workflow_jobs()
+
+    assert {"ci.yml", "mutation.yml"} <= set(workflows), (
+        f"read {sorted(workflows)}: a folder with no workflows would pass every job"
+    )
+    problems = _limit_problems(workflows)
+    assert not problems, "\n".join(problems)
+
+
+def _made_up(job: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Return a workflow file of the one job *job*, in the shape `_limit_problems` takes."""
+    return {"made-up.yml": {"made-up-job": job}}
+
+
+@pytest.mark.parametrize(
+    "job",
+    [
+        pytest.param({"timeout-minutes": 40, "steps": [{"name": "s"}]}, id="a-limit"),
+        pytest.param({"timeout-minutes": 1, "steps": []}, id="the-least"),
+        pytest.param({"timeout-minutes": MOST_ALLOWED, "steps": []}, id="the-most"),
+        pytest.param(
+            {"timeout-minutes": 40, "steps": [{"name": "s", "timeout-minutes": 39}]},
+            id="a-step-one-under-its-jobs",
+        ),
+        pytest.param({"uses": "./.github/workflows/called.yml"}, id="a-reusable-call-with-none"),
+    ],
+)
+def test_a_job_within_the_rule_is_not_reported(job: dict[str, Any]) -> None:
+    """A check an off-by-one too strict would fail what the rule allows (#640).
+
+    The real workflows show some of these. A call of a reusable workflow that sets no limit is
+    right too, and GCM has no such call for the real test to show it.
+    """
+    assert _limit_problems(_made_up(job)) == []
+
+
+@pytest.mark.parametrize(
+    ("job", "reported"),
+    [
+        pytest.param({"steps": []}, "sets no timeout-minutes", id="no-limit"),
+        pytest.param({"timeout-minutes": None}, "None is not a whole number", id="a-null"),
+        pytest.param({"timeout-minutes": 0}, "0 is under 1", id="zero"),
+        pytest.param({"timeout-minutes": -5}, "-5 is under 1", id="negative"),
+        pytest.param(
+            {"timeout-minutes": MOST_ALLOWED + 1},
+            f"{MOST_ALLOWED + 1} is over {MOST_ALLOWED}",
+            id="over-the-most",
+        ),
+        pytest.param({"timeout-minutes": "40"}, "'40' is not a whole number", id="a-string"),
+        pytest.param({"timeout-minutes": True}, "True is not a whole number", id="a-boolean"),
+        pytest.param({"timeout-minutes": 40.5}, "40.5 is not a whole number", id="a-float"),
+        pytest.param(
+            {"uses": "./.github/workflows/called.yml", "timeout-minutes": 5},
+            "calls a reusable workflow, which takes no limit",
+            id="a-reusable-call-with-one",
+        ),
+        pytest.param(
+            {"timeout-minutes": 40, "steps": [{"name": "s", "timeout-minutes": 40}]},
+            "step 's' sets timeout-minutes 40, not under its job's 40",
+            id="a-step-equal-to-its-jobs",
+        ),
+        pytest.param(
+            {"timeout-minutes": 40, "steps": [{"name": "s", "timeout-minutes": 41}]},
+            "step 's' sets timeout-minutes 41, not under its job's 40",
+            id="a-step-over-its-jobs",
+        ),
+        pytest.param(
+            {"timeout-minutes": 40, "steps": [{"name": "s", "timeout-minutes": "30"}]},
+            "step 's' sets timeout-minutes: '30' is not a whole number",
+            id="a-step-with-a-string",
+        ),
+        pytest.param(
+            {"timeout-minutes": 40, "steps": [{"name": "s", "timeout-minutes": True}]},
+            "step 's' sets timeout-minutes: True is not a whole number",
+            id="a-step-with-a-boolean",
+        ),
+        pytest.param(
+            {"timeout-minutes": 40, "steps": [{"name": "s", "timeout-minutes": 0}]},
+            "step 's' sets timeout-minutes: 0 is under 1",
+            id="a-step-of-zero",
+        ),
+        pytest.param(
+            {"timeout-minutes": "40", "steps": [{"name": "s", "timeout-minutes": 30}]},
+            "job 'made-up-job' sets timeout-minutes: '40' is not a whole number",
+            id="a-step-under-a-job-with-a-string",
+        ),
+        pytest.param(
+            {"steps": [{"name": "s", "timeout-minutes": 30}]},
+            "sets no timeout-minutes",
+            id="a-step-in-a-job-with-none",
+        ),
+    ],
+)
+def test_each_way_to_break_the_rule_is_reported_once(job: dict[str, Any], reported: str) -> None:
+    """Each problem is reported, once, with the file and the job, on a workflow made up for it.
+
+    The real workflows have none of these now, so without this nothing shows that the check can
+    fail: one that read every job as fine would pass them all (#640). A step compared with a
+    job whose limit is no number must not raise, and `True` must not pass for a limit of 1.
+    """
+    problems = _limit_problems(_made_up(job))
+
+    assert len(problems) == 1, problems
+    assert reported in problems[0], problems[0]
+    assert "made-up.yml" in problems[0] and "made-up-job" in problems[0], problems[0]
+
+
+def test_a_workflow_saved_as_yaml_is_read_too(tmp_path: Path) -> None:
+    """A workflow saved as `.yaml` is one to GitHub, which a glob of `*.yml` left unread (#640)."""
+    for name in ("a.yml", "b.yaml", "notes.txt"):
+        (tmp_path / name).write_text("jobs:\n  one:\n    runs-on: x\n", encoding="utf-8")
+
+    problems = _limit_problems(_workflow_jobs(tmp_path))
+
+    assert [problem.split(":")[0] for problem in problems] == ["a.yml", "b.yaml"], problems
+
+
+# The steps that have a limit of their own, under their job's: a job's limit ends the whole job,
+# and the steps after a step that hung must still run, to report it.
+STEPS_WITH_A_LIMIT = [
+    pytest.param("daily-check.yml", "check", "Run doit code_check", id="daily-check"),
+    pytest.param("mutation.yml", "mutate", "Run mutmut", id="mutation"),
+]
+
+
+@pytest.mark.parametrize(("file", "job", "step"), STEPS_WITH_A_LIMIT)
+def test_a_step_the_later_steps_wait_on_has_a_limit_of_its_own(
+    file: str, job: str, step: str
+) -> None:
+    """A step the steps after it report on has a limit under its job's, to end alone (#640).
+
+    The job's limit cancels the whole job. The step's own limit, under the job's, is meant to
+    end the step alone, so that the steps after it, which report the run, can still run. What
+    GitHub does after each limit was not measured here.
+    """
+    found = _workflow_jobs()[file][job]
+    named = [candidate for candidate in found["steps"] if candidate.get("name") == step]
+    assert len(named) == 1, f"expected one step named {step!r} in {file}, found {len(named)}"
+
+    own, jobs = named[0].get("timeout-minutes"), found.get("timeout-minutes")
+    assert own is not None, f"{file}: {step!r} sets no timeout-minutes of its own"
+    assert _why_not_a_limit(own) is None, f"{file}: {step!r} sets {_why_not_a_limit(own)}"
+    assert _why_not_a_limit(jobs) is None, f"{file}: {job!r} sets {_why_not_a_limit(jobs)}"
+    assert own < jobs, f"{file}: {step!r} has {own}, not under its job's {jobs}"
+
+
+def test_a_hung_code_check_still_opens_its_issue() -> None:
+    """The step that opens the issue runs on `failure()`, so it must follow the check (#640).
+
+    GitHub's documentation has `failure()` true when a previous step of the job failed, and says
+    a job that hits its limit is cancelled. The check step's own limit is meant to make a hang a
+    failure of that step, which `failure()` then sees. That a step that hits its limit counts as
+    failed was not measured here. `tests/test_daily_check_workflow.py` runs the step's script,
+    and this holds the condition that lets it run.
+    """
+    steps = _workflow_jobs()["daily-check.yml"]["check"]["steps"]
+    names = [step.get("name") for step in steps]
+    assert "Run doit code_check" in names and "Open or update failure issue" in names, names
+
+    report = steps[names.index("Open or update failure issue")]
+    assert report.get("if") == "failure()", report.get("if")
+    assert names.index("Open or update failure issue") > names.index("Run doit code_check")
+
+
+# --- the packages the weekly mutation run installs -----------------------------------------
+
+# What ci.yml installs and mutation.yml does not, each with why no test mutmut runs needs it.
+# mutmut runs the tests `[tool.mutmut]` selects, and tests/test_vnc.py, the only one that needs
+# gtk-vnc, TigerVNC's server and tools, and xsetroot, is not among them. A test that skips
+# without a package cannot kill a mutant, so a package added to ci.yml is named here or
+# installed there (#624).
+LEFT_OUT = {
+    "gir1.2-gtk-vnc-2.0": "gtk-vnc's GObject bindings, which only tests/test_vnc.py needs",
+    "tigervnc-standalone-server": "Xtigervnc, the VNC server tests/test_vnc.py starts",
+    "tigervnc-tools": "tigervncpasswd, which tests/test_vnc.py runs for its server's password file",
+    "x11-xserver-utils": "xsetroot, which tests/test_vnc.py runs to colour its server's screen",
+}
+
+# The mount tests skip without sshfs and an sshd, which openssh-server gives.
+MOUNT_TESTS = "tests/test_host_files.py"
+MOUNT_PACKAGES = {"sshfs", "openssh-server"}
+VNC_TESTS = "tests/test_vnc.py"
+
+
+def _apt_packages(script: str) -> set[str]:
+    """Return the packages the one `apt-get install` of *script* names, its options left out.
+
+    A backslash at the end of a line continues the command, as the workflows write it.
+    """
+    commands = [
+        line for line in script.replace("\\\n", " ").splitlines() if "apt-get install" in line
+    ]
+    assert len(commands) == 1, (
+        f"expected one `apt-get install`, found {len(commands)} in:\n{script}"
+    )
+    words = commands[0].split("apt-get install", 1)[1].split()
+    return {word for word in words if not word.startswith("-")}
+
+
+def _install_step(steps: list[dict[str, Any]]) -> dict[str, Any]:
+    """Return the one step called `Install the GTK stack` of *steps*."""
+    named = [step for step in steps if step.get("name") == "Install the GTK stack"]
+    assert len(named) == 1, f"expected one step named 'Install the GTK stack', found {len(named)}"
+    return named[0]
+
+
+def _mutation_packages() -> set[str]:
+    """Return the packages the weekly mutation run installs, from its `Install the GTK stack`."""
+    workflow: dict[str, Any] = yaml.safe_load(MUTATION.read_text("utf-8"))
+    return _apt_packages(_install_step(workflow["jobs"]["mutate"]["steps"])["run"])
+
+
+def _ci_packages() -> set[str]:
+    """Return the packages ci.yml installs: its `SYSTEM_PACKAGES`, which its `test` job installs."""
+    workflow: dict[str, Any] = yaml.safe_load(WORKFLOW.read_text("utf-8"))
+    script: str = _install_step(workflow["jobs"]["test"]["steps"])["run"]
+    assert "$SYSTEM_PACKAGES" in script, "ci.yml's test job no longer installs $SYSTEM_PACKAGES"
+    names: str = workflow["env"]["SYSTEM_PACKAGES"]
+    return set(names.split())
+
+
+def _mutmut_selects(test_file: str) -> bool:
+    """Return True where `[tool.mutmut]` selects *test_file*, by name or by a folder above it."""
+    with (REPO / "pyproject.toml").open("rb") as f:
+        selection: list[str] = tomllib.load(f)["tool"]["mutmut"][
+            "pytest_add_cli_args_test_selection"
+        ]
+    target = REPO / test_file
+    paths = [REPO / entry.split("::")[0] for entry in selection if not entry.startswith("-")]
+    return any(target == path or path in target.parents for path in paths)
+
+
+def test_the_package_reader_joins_continued_lines_and_drops_options() -> None:
+    """A reader that stopped at the first line would read the job's list as its first words (#624).
+
+    The mutation job's `apt-get install` runs over two lines, so the packages the tests below
+    compare would be short ones, and the packages left out would seem to include its own.
+    """
+    script = "sudo apt-get update\nsudo apt-get install -y --no-install-recommends a b \\\n  c d\n"
+
+    assert _apt_packages(script) == {"a", "b", "c", "d"}
+
+
+def test_the_mutation_job_installs_nothing_that_ci_does_not() -> None:
+    """ci.yml's list says what the suite needs: one only the job installs goes unchecked (#624)."""
+    extra = _mutation_packages() - _ci_packages()
+
+    assert not extra, (
+        f"mutation.yml installs {sorted(extra)}, which ci.yml's SYSTEM_PACKAGES does not: "
+        "add it there, so that one list says what the tests need, or drop it from mutation.yml"
+    )
+
+
+def test_the_mutation_job_leaves_out_exactly_the_packages_named_in_left_out() -> None:
+    """A selected test that skips without a package cannot kill a mutant, and none was told (#624).
+
+    The weekly run's `Install the GTK stack` listed fewer packages than ci.yml's, and nothing
+    said which tests lost anything by it. Each package left out is named in LEFT_OUT with its
+    reason, so one added to ci.yml fails here until someone decides.
+    """
+    left_out = _ci_packages() - _mutation_packages()
+
+    unnamed = left_out - set(LEFT_OUT)
+    assert not unnamed, (
+        f"ci.yml installs {sorted(unnamed)}, which mutation.yml does not and LEFT_OUT does not "
+        "excuse. A selected test that skips without one cannot kill a mutant: install it in "
+        "mutation.yml's `Install the GTK stack` step, or name it in LEFT_OUT, with why no test "
+        "mutmut runs needs it"
+    )
+    stale = set(LEFT_OUT) - left_out
+    assert not stale, (
+        f"LEFT_OUT names {sorted(stale)}, which mutation.yml installs or ci.yml does not: "
+        "take it out of LEFT_OUT"
+    )
+
+
+def test_the_mutation_job_installs_what_the_mount_tests_look_for() -> None:
+    """The mount tests skip for want of sshfs and an sshd, and a skip kills no mutant (#624).
+
+    `tests/test_host_files.py` is one of the tests mutmut runs. They still skip there, for a
+    reason of mutmut's own, but a package missing is a reason that can be removed.
+    """
+    missing = MOUNT_PACKAGES - _mutation_packages() if _mutmut_selects(MOUNT_TESTS) else set()
+
+    assert not missing, (
+        f"{MOUNT_TESTS} is selected, and looks for {sorted(MOUNT_PACKAGES)} before it skips: "
+        f"install {sorted(missing)} in mutation.yml's `Install the GTK stack` step"
+    )
+
+
+def test_mutmut_does_not_run_the_tests_the_left_out_packages_are_for() -> None:
+    """The premise of LEFT_OUT: mutmut runs no test that needs the packages the job leaves out.
+
+    Were tests/test_vnc.py selected, its scenarios would skip in mutmut's stats run for want of
+    them, and kill no mutant (#624).
+    """
+    assert not _mutmut_selects(VNC_TESTS), (
+        f"{VNC_TESTS} is in [tool.mutmut]'s test selection, so the weekly run needs what it "
+        f"needs: install {sorted(LEFT_OUT)} in mutation.yml's `Install the GTK stack` step, and "
+        "empty LEFT_OUT"
+    )

@@ -309,6 +309,16 @@ sudo apt install gettext libxtst6 \
   `sftp-server`, and are skipped without them. The tests run an `sshd` of their own, as
   you, on 127.0.0.1, and look for it on `PATH`, then in `/usr/sbin` and `/sbin`.
 
+The weekly mutation run (`.github/workflows/mutation.yml`) installs the same, bar the VNC
+packages: `gir1.2-gtk-vnc-2.0`, `tigervnc-standalone-server`, `tigervnc-tools` and
+`x11-xserver-utils` are for `tests/test_vnc.py` alone, which is not among the tests mutmut
+runs. It installs `sshfs` and `openssh-server`, but the tests of
+`tests/test_host_files.py` that mount a host through a real `sshd` still skip there, as
+mutmut's process has no real `gi` (#326). So those packages remove a missing package as
+the reason for a skip, and no more. `tests/test_ci_diagnostics.py` holds that list to
+`SYSTEM_PACKAGES` and names each package left out with its reason, so a package added to
+CI's list fails it until the weekly run installs it or the test names it (#624).
+
 To run the mounts without installing an ssh server, unpack its packages and put them on
 `PATH`. The tests find `sftp-server` beside the `sshd` they run:
 
@@ -444,6 +454,16 @@ doit lang_compile    # Compile .po files
   and links of 7,000 and 8,000 characters with 500 (2026-11-11). A 302 shows only that
   GitHub took the link's length, not that its field ids are right. Put long code in a
   comment on a GCM issue, and link to it from the form.
+- **Every job sets `timeout-minutes`.** A job with none runs as long as GitHub lets it, six
+  hours by GitHub's documentation. The suite runs real GTK programs, and #118 was a hang.
+  `tests/test_ci_diagnostics.py` reads every workflow file and fails a job with no limit,
+  one over 60, one that is not a whole number, and a step whose limit is not under its
+  job's: the job's clock starts first, so a step's limit at or over it never fires. A job
+  that calls a reusable workflow with `uses:` takes none. Set a new job's limit well above
+  its slowest run, which `doit ci_timings` or
+  `gh api repos/{owner}/{repo}/actions/runs/<run>/jobs` gives, and put that time in the
+  commit message, not in the workflow, where it goes stale (#640). GCM's limits are in its
+  workflow files: the numbers in `docs/development/ci-cd-testing.md` are the template's.
 
 ## Resources
 
