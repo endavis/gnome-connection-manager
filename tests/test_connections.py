@@ -15,6 +15,8 @@ request; the tests below pin its parts.
 
 from __future__ import annotations
 
+import configparser
+import functools
 import os
 import subprocess
 import sys
@@ -22,8 +24,8 @@ from pathlib import Path
 
 import pytest
 
-from gnome_connection_manager.utils import connections
-from gnome_connection_manager.utils.hosts import Host
+from gnome_connection_manager.utils import connections, crypto
+from gnome_connection_manager.utils.hosts import Host, HostUtils
 
 REPO = Path(__file__).resolve().parents[1]
 PROGRAMS = connections.Programs(
@@ -390,6 +392,72 @@ def test_a_type_gcm_does_not_know_gives_the_script_its_own_name():
 
     assert command.argv[:2] == ["/gcm/ssh.expect", "spice"]
     assert command.environment == {"GCM_PASSWORD": "pw"}
+
+
+# -- a password GCM could not read (#598) ------------------------------------
+#
+# gcm.conf keeps what it holds for one, and the host has no password meanwhile. It is
+# connected to as a host that stores none is, and that text, which is no password, is
+# given to no program.
+
+
+@functools.cache
+def unreadable_text() -> str:
+    """A host's `pass` as gcm.conf holds it, saved under one passphrase and read under
+    another. Made once for every case below, as PBKDF2 makes each key slowly on purpose."""
+    return crypto.encrypt("the passphrase it was saved under", "s3cret")
+
+
+def loaded(ctype: str, stored: str, **options: str) -> Host:
+    """A host as HostUtils reads it from a gcm.conf holding `stored`."""
+    values = {
+        "group": "Work",
+        "name": "box",
+        "host": "example.test",
+        "user": "me",
+        "port": "2222",
+        "type": ctype,
+        "pass": stored,
+        **options,
+    }
+    config = configparser.RawConfigParser()
+    config.add_section("host 1")
+    for option, value in values.items():
+        config.set("host 1", option, value)
+    host: Host = HostUtils.load_host_from_ini(config, "host 1", "the passphrase in use")
+    return host
+
+
+@pytest.mark.parametrize(
+    ("ctype", "options"),
+    [
+        ("ssh", {}),
+        ("telnet", {}),
+        ("rdp", {}),
+        # Its line names {password}, so it is given GCM_PASSWORD: empty, where none is stored.
+        ("command", {"command.line": "connect {address} {password}"}),
+    ],
+)
+def test_a_host_whose_password_could_not_be_read_connects_as_one_with_none(
+    monkeypatch: pytest.MonkeyPatch, ctype: str, options: dict[str, str]
+) -> None:
+    """Not through ssh.expect, which would type the text at a prompt as the password, nor
+    with it in the command's environment, where the command reads it as one. A VNC viewer
+    is given none of a host's passwords, so it has no case."""
+    monkeypatch.setattr(
+        connections.shutil, "which", lambda name: name if name == "xfreerdp3" else None
+    )
+    stored = unreadable_text()
+    unread, none = loaded(ctype, stored, **options), loaded(ctype, "", **options)
+
+    # The host is one GCM could not read, and the other is one with no password.
+    assert (unread.unread_pass, none.unread_pass) == (stored, "")
+    commands = [connections.for_host(host).command(host, PROGRAMS) for host in (unread, none)]
+
+    assert commands[0] == commands[1]  # the arguments, and the environment
+    for command in commands:
+        given = [*command.argv, *(command.environment or {}).values()]
+        assert not any(stored in text for text in given)
 
 
 # -- settings of a type's own ------------------------------------------------

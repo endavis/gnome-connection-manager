@@ -131,6 +131,12 @@ it brings them along, and GCM repairs any that collide with each other, so a fil
 by hand from two exports still imports cleanly. A host whose name another host in its
 folder has is renamed, as [What a host carries](#what-a-host-carries) says.
 
+A host whose stored password GCM
+[could not read](TERMINAL-USAGE.md#a-stored-password-gcm-cannot-read) is exported without
+one, and GCM names those hosts once the file is written. An import can hold such passwords
+too, where a file was merged by hand from exports with different passwords. GCM reads the
+ones the password you give fits, keeps the others as they are, and names their hosts.
+
 ## The host dialog
 
 A host's dialog shows only the tabs its connection type uses, so the tabs change as you
@@ -155,6 +161,11 @@ A web host has no Terminal tab, since it opens no tab, and neither has a VNC hos
 GCM draws its desktop with gtk-vnc. A new host is an SSH host until you choose another
 type. On a tab every type is shown, a field the type does not use goes grey instead,
 such as a web host's user and password.
+
+A host whose stored password GCM could not read has a box under **Password**, **Keep the
+unreadable password**, which is ticked. Type a password to replace the stored one, or untick
+the box for a host without a password. See [A stored password GCM cannot
+read](TERMINAL-USAGE.md#a-stored-password-gcm-cannot-read).
 
 What a hidden tab holds stays while you choose another type and back, but for
 keep-alive, which another type turns off. Saved, a host keeps its port forwards only as

@@ -1374,12 +1374,37 @@ something that is not a directory is in the way.
 | The same section twice, from two copies merged by hand | Read. Each repeat is kept as an entry of its own, an exact duplicate is dropped, and a line on standard error says how many of each |
 | A value that cannot be read, such as `buffer-lines = lots` | That one setting stays at its default and the line is left as written. A notice lists them once the window is up |
 | A host that cannot be read, such as one with no `pass` line or a word for `backspace-key` | The host is left out of the server tree and its section stays in the file, with every option as written, after the others and under the next free number. A notice names each once the window is up. It is not in an export, and correcting it in the file with GCM closed brings it back |
+| A stored password that cannot be read, as when the key or login name it was stored under is no longer there, or its text is damaged | The host is in the server tree and connects without a stored password. Its `pass` line stays as written, and a notice names the hosts once the window is up. See [below](#a-stored-password-gcm-cannot-read) |
 | `[keys]`, or any section GCM does not know | Carried across every save untouched |
 
 A save starts from the file as it is on disk rather than from memory, which is what lets
 a `[keys]` block you wrote by hand survive. If the file cannot be read at that moment, GCM
 renames it `gcm.conf.unreadable-<YYYYMMDD-HHMMSS>` and writes a new one beside it, rather
 than writing over something it could not understand.
+
+### A stored password GCM cannot read
+
+`gcm.conf` holds each host's password encrypted, and GCM reads it with your login name and
+the key in `.gcm.key`, a hidden file beside it. A password stored under a key or login name
+that is no longer there cannot be read. That is every password in the file when it is
+copied or restored without the `.gcm.key` it was saved with, or when GCM starts under
+another login name. GCM says so once the window is up and names the hosts, the first ten
+and how many more. A host that never had a password can be among them, since GCM encrypts
+an empty one as well.
+
+Until you do something about it, GCM connects to such a host as to one without a stored
+password, and every save writes the stored text back as it was. So put the `.gcm.key` the
+file was saved with back, with GCM closed, and the next start reads the passwords stored
+under it again.
+
+If that key is gone, type the password again in the host's dialog, which has a box under
+**Password** for such a host alone: **Keep the unreadable password**. While it is ticked,
+**OK** keeps the stored text. Typing a password replaces it, and unticking the box says
+that the host has none. For many hosts at once, close GCM and empty their `pass` lines in
+`gcm.conf`, which says the same.
+
+Passwords saved by GCM 1.2.0 and 1.2.1 cannot be read by this GCM, and are kept and named
+in the same way.
 
 ### Finding out which directory is in use
 

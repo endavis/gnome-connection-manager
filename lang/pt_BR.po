@@ -1802,3 +1802,24 @@ msgstr "O GCM não está sendo executado no X11, por isso o FreeRDP mostra a ár
 
 msgid "WSLg could not open the shared memory it draws windows through, so GCM's window may stay blank, its title starting with [WARN:COPY MODE]. Run `wsl --shutdown` in Windows, then start GCM again. See docs/WSL-SETUP.md, 'When something goes wrong'."
 msgstr "O WSLg não conseguiu abrir a memória compartilhada pela qual desenha as janelas, então a janela do GCM pode ficar em branco, com um título que começa com [WARN:COPY MODE]. Execute `wsl --shutdown` no Windows e depois inicie o GCM novamente. Veja docs/WSL-SETUP.md, 'When something goes wrong'."
+
+msgid "Some stored passwords could not be read, so GCM connects to these hosts without one."
+msgstr "Algumas senhas salvas não puderam ser lidas, por isso o GCM se conecta a esses hosts sem senha."
+
+msgid "GCM reads them with your login name and the key in {file}. If either has changed or is missing, put it right and start GCM again."
+msgstr "O GCM as lê com seu nome de usuário e a chave em {file}. Se um dos dois mudou ou está faltando, corrija-o e inicie o GCM novamente."
+
+msgid "They are not encrypted with the password you gave, as where two exports were merged into one file."
+msgstr "Elas não estão criptografadas com a senha que você informou, como quando duas exportações foram unidas em um só arquivo."
+
+msgid "GCM keeps each stored password as it is until you edit the host and type the password again, or say there that it has none. Hosts that never had one can be listed too, as GCM encrypts an empty password as well."
+msgstr "O GCM mantém cada senha salva como está até que você edite o host e digite a senha novamente, ou indique ali que ele não tem senha. Hosts que nunca tiveram uma também podem aparecer, pois o GCM criptografa também uma senha vazia."
+
+msgid "The exported file has no password for these hosts, as GCM could not read the stored one."
+msgstr "O arquivo exportado não tem senha para esses hosts, pois o GCM não conseguiu ler a que estava salva."
+
+msgid "Keep the unreadable password"
+msgstr "Manter a senha ilegível"
+
+msgid "GCM could not read the stored password. Type a new one to replace it, or untick the box for a host without a password."
+msgstr "O GCM não conseguiu ler a senha salva. Digite uma nova para substituí-la ou desmarque a caixa para um host sem senha."

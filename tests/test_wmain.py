@@ -15,11 +15,13 @@ import sys
 import time
 import types
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from gnome_connection_manager.utils import logpaths, shortcuts
+from gnome_connection_manager.utils import crypto, logpaths, shortcuts
 from gnome_connection_manager.utils.folders import FolderTree
+from tests.test_config import RefusalDialog
 
 
 class FakeIter:
@@ -1188,8 +1190,7 @@ def test_importar_servidores_loads_hosts(monkeypatch, tmp_path, app_module):
     password = "secretpw"
     filename = tmp_path / "hosts.ini"
 
-    monkeypatch.setattr(app_module, "encrypt", lambda _pwd, value: value)
-    monkeypatch.setattr(app_module, "decrypt", lambda _pwd, value: value)
+    monkeypatch.setattr(app_module.conf, "VERSION", "1")
 
     exporter = object.__new__(app_module.Wmain)
     exporter.window = object()
@@ -7280,8 +7281,7 @@ def export_then_import(monkeypatch, tmp_path, app_module, exported_hosts, mangle
     `draw` stands in for the importer's updateTree, which otherwise does nothing.
     """
     filename = tmp_path / "hosts.ini"
-    monkeypatch.setattr(app_module, "encrypt", lambda _pwd, value: value)
-    monkeypatch.setattr(app_module, "decrypt", lambda _pwd, value: value)
+    monkeypatch.setattr(app_module.conf, "VERSION", "1")
     monkeypatch.setattr(app_module, "show_open_dialog", lambda **_kwargs: str(filename))
     monkeypatch.setattr(app_module, "inputbox", lambda *_args, **_kwargs: "secretpw")
     monkeypatch.setattr(
@@ -7466,6 +7466,167 @@ def test_an_import_renames_a_host_that_repeats_a_name_in_its_folder(
     ]
     assert reported == [[("10.0.0.2", "router")]]
     assert drawn == [["router", "router"], ["router", "router (2)"]]
+
+
+# -- a password GCM could not read, through an export and an import (#598) ----------------
+
+
+def host_called(
+    app_module: types.ModuleType, name: str, password: str = "", unread_pass: str = ""
+) -> Any:
+    """A host with `password`, or with the stored `unread_pass` GCM could not read."""
+    host = make_host(app_module)
+    host.name, host.password, host.unread_pass = name, password, unread_pass
+    return host
+
+
+def exported_passwords(path: Path) -> dict[str, str]:
+    """Each host's `pass` text in the file at `path`, by the host's name."""
+    config = configparser.RawConfigParser()
+    config.read(path)
+    return {
+        config.get(section, "name"): config.get(section, "pass")
+        for section in config.sections()
+        if section.startswith("host ")
+    }
+
+
+@pytest.fixture
+def exchange(app_module: types.ModuleType, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """A Wmain to export hosts from and import them into. `answer(path, password)` sets the
+    file and the password its dialogs give. What its message boxes say is in `said`, and its
+    warnings in `RefusalDialog.shown`."""
+    monkeypatch.setattr(app_module.conf, "VERSION", "1")
+    monkeypatch.setattr(RefusalDialog, "shown", [])
+    monkeypatch.setattr(app_module.Gtk, "MessageDialog", RefusalDialog)
+    monkeypatch.setattr(
+        app_module, "msgconfirm", lambda *_args, **_kwargs: app_module.Gtk.ResponseType.OK
+    )
+    wmain = object.__new__(app_module.Wmain)
+    wmain.window = wmain.wMain = object()
+    wmain.updateTree = lambda: None
+    wmain.said = []
+    monkeypatch.setattr(app_module, "msgbox", lambda text, *_args: wmain.said.append(text))
+
+    def answer(path: Path, password: str) -> None:
+        monkeypatch.setattr(app_module, "show_open_dialog", lambda **_kwargs: str(path))
+        monkeypatch.setattr(app_module, "inputbox", lambda *_args, **_kwargs: password)
+
+    wmain.answer = answer
+    return wmain
+
+
+def test_an_export_leaves_out_a_password_gcm_cannot_read_and_says_so(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, app_module: types.ModuleType, exchange: Any
+) -> None:
+    kept = crypto.encrypt("another", "topsecret")
+    hosts = [
+        host_called(app_module, "old", unread_pass=kept),
+        host_called(app_module, "new", "s3cret"),
+    ]
+    monkeypatch.setattr(app_module, "groups", {"ops/prod": hosts})
+    exchange.answer(tmp_path / "hosts.ini", "export-pw")
+
+    exchange.on_exportar_servidores1_activate(None)
+
+    written = exported_passwords(tmp_path / "hosts.ini")
+    assert written["old"] == ""
+    assert crypto.decrypt("export-pw", written["new"]) == "s3cret"
+    assert kept not in (tmp_path / "hosts.ini").read_text()
+    [dialog] = RefusalDialog.shown
+    assert "no password for these hosts" in dialog.text
+    assert dialog.detail.splitlines() == ["ops/prod/old"]
+    assert hosts[0].unread_pass == kept
+    assert exchange.said == []
+
+
+def test_an_export_with_every_password_says_nothing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, app_module: types.ModuleType, exchange: Any
+) -> None:
+    monkeypatch.setattr(
+        app_module, "groups", {"ops/prod": [host_called(app_module, "new", "s3cret")]}
+    )
+    exchange.answer(tmp_path / "hosts.ini", "export-pw")
+
+    exchange.on_exportar_servidores1_activate(None)
+
+    assert (RefusalDialog.shown, exchange.said) == ([], [])
+
+
+def test_an_export_that_cannot_be_written_says_only_that(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, app_module: types.ModuleType, exchange: Any
+) -> None:
+    monkeypatch.setattr(
+        app_module, "groups", {"ops/prod": [host_called(app_module, "old", unread_pass="kept")]}
+    )
+    exchange.answer(tmp_path / "missing" / "hosts.ini", "export-pw")
+
+    exchange.on_exportar_servidores1_activate(None)
+
+    [said] = exchange.said
+    assert said.startswith("Invalid file")
+    assert RefusalDialog.shown == []
+
+
+def test_an_import_with_another_password_changes_nothing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, app_module: types.ModuleType, exchange: Any
+) -> None:
+    """The check of the password reads a text it cannot decrypt, and says so as the wrong one."""
+    hosts = {"ops/prod": [host_called(app_module, "new", "s3cret")]}
+    monkeypatch.setattr(app_module, "groups", hosts)
+    exchange.answer(tmp_path / "hosts.ini", "export-pw")
+    exchange.on_exportar_servidores1_activate(None)
+    exchange.answer(tmp_path / "hosts.ini", "not-it")
+
+    exchange.on_importar_servidores1_activate(None)
+
+    assert exchange.said == ["Invalid password"]
+    assert app_module.groups is hosts
+
+
+def test_an_import_of_two_merged_exports_names_the_hosts_it_read_no_password_for(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, app_module: types.ModuleType, exchange: Any
+) -> None:
+    """Joined by hand, each host's password is encrypted with its own export's. The second
+    file's were read as none, and the next save lost them."""
+    first, second = tmp_path / "first.ini", tmp_path / "second.ini"
+    for path, name in ((first, "one"), (second, "two")):
+        hosts = [host_called(app_module, name, f"secret-{name}")]
+        monkeypatch.setattr(app_module, "groups", {"ops/prod": hosts})
+        exchange.answer(path, f"password-{name}")
+        exchange.on_exportar_servidores1_activate(None)
+    first.write_text(first.read_text() + "\n[host 1]" + second.read_text().split("[host 1]")[1])
+    exchange.answer(first, "password-one")
+
+    exchange.on_importar_servidores1_activate(None)
+
+    got = {
+        host.name: (host.password, host.unread_pass)
+        for filed in app_module.groups.values()
+        for host in filed
+    }
+    assert got == {"one": ("secret-one", ""), "two": ("", exported_passwords(second)["two"])}
+    [dialog] = RefusalDialog.shown
+    assert "ops/prod/two" in dialog.detail and "ops/prod/one" not in dialog.detail
+    assert "the password you gave" in dialog.detail
+    assert ".gcm.key" not in dialog.detail
+    assert exchange.said == []
+
+
+def test_an_import_whose_passwords_all_read_says_nothing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, app_module: types.ModuleType, exchange: Any
+) -> None:
+    monkeypatch.setattr(
+        app_module, "groups", {"ops/prod": [host_called(app_module, "new", "s3cret")]}
+    )
+    exchange.answer(tmp_path / "hosts.ini", "export-pw")
+    exchange.on_exportar_servidores1_activate(None)
+
+    exchange.on_importar_servidores1_activate(None)
+
+    assert (RefusalDialog.shown, exchange.said) == ([], [])
+    [[host]] = app_module.groups.values()
+    assert host.password == "s3cret"
 
 
 def drawn_tree(app_module, monkeypatch, *specs):
