@@ -2611,6 +2611,27 @@ def test_set_terminal_logger_refuses_a_log_outside_the_log_path(tmp_path, app_mo
     assert not list(tmp_path.rglob("*.log"))
 
 
+def test_the_refusal_to_log_outside_the_log_path_names_the_folder_and_not_the_host(
+    tmp_path, app_module, monkeypatch, caplog
+):
+    """A Host carries the stored password, and CodeQL taints every attribute read off one,
+    its name included. So the line says which folder and nothing of the host, as
+    loadConfig's says a count (#598). The box says the folder too."""
+    monkeypatch.setattr(app_module.conf, "LOG_PATH", str(tmp_path / "logs"))
+    monkeypatch.setattr(app_module.logpaths, "sanitize_log_name", lambda title: title)
+    monkeypatch.setattr(app_module, "msgbox", lambda text, *a, **k: None)
+    wmain = object.__new__(app_module.Wmain)
+    terminal = LoggingTerminal(LogHost(name="../secret-host"))
+
+    with caplog.at_level(logging.ERROR, logger="gnome_connection_manager"):
+        assert wmain.set_terminal_logger(terminal) is False
+
+    assert not hasattr(terminal, "log_handler_id")
+    [record] = caplog.records
+    assert str(tmp_path / "logs") in record.getMessage()
+    assert "secret-host" not in caplog.text
+
+
 # -- a session's files share one number (#200) ------------------------------
 
 

@@ -179,7 +179,6 @@ from gnome_connection_manager.utils.folders import ROOT as ROOT_FOLDER  # noqa: 
 from gnome_connection_manager.utils.hosts import Host, HostUtils, copy_name  # noqa: E402
 from gnome_connection_manager.utils.logpaths import (  # noqa: E402
     describe_log_session,
-    sanitize_log_name,
     sanitize_tab_title,
     truncate_tab_label,
 )
@@ -5251,16 +5250,19 @@ class Wmain(GladeComponent):
                     )
                 return True
             terminal.log_handler_id = terminal.connect("contents-changed", self.on_contents_changed)
-            # The host entry, not the tab label: a label is presentation, it can be
-            # renamed, and once #18 makes it track window-title-changed it stops being
-            # stable at all. terminal.host is set in addTab before any branching.
+            # The host entry, not the tab label, describes the session in the log's first
+            # line: a label is presentation, it can be renamed, and once #18 makes it track
+            # window-title-changed it stops being stable at all. terminal.host is set in
+            # addTab before any branching.
             host = getattr(terminal, "host", None)
-            title = sanitize_log_name(getattr(host, "name", "") or "")
             log_dir = Path(conf.LOG_PATH).expanduser()
             # Through session_file_for, as the recording is, so the two share a number.
             filename = session_file_for(terminal, ".log")
             if filename is None:
-                logger.error("Refusing to write a log outside %s for host %r", log_dir, title)
+                # The folder alone, nothing read off the host: a Host carries the stored
+                # password, and CodeQL taints every attribute read off one, its name
+                # included (#598). The box says which folder to the person too.
+                logger.error("Refusing to write a log outside %s", log_dir)
                 msgbox("{}\n{}".format(_("Invalid log path"), log_dir))
                 terminal.disconnect(terminal.log_handler_id)
                 del terminal.log_handler_id
