@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import types
 
 import pytest
@@ -867,6 +868,10 @@ def test_gtk_notebook_really_has_an_action_widget_slot():
     assert hasattr(Gtk.PackType, "END")
 
 
+@pytest.mark.skipif(
+    not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"),
+    reason="needs a display for real GTK",
+)
 def test_the_action_widget_stays_out_of_get_children():
     """find_notebook and the glade placeholder sweep both walk get_children()."""
     gi = pytest.importorskip("gi", reason="PyGObject not available")
@@ -883,6 +888,10 @@ def test_the_action_widget_stays_out_of_get_children():
     assert notebook.page_num(button) == -1
 
 
+@pytest.mark.skipif(
+    not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"),
+    reason="needs a display for real GTK",
+)
 def test_check_menu_item_really_draws_as_a_radio():
     gi = pytest.importorskip("gi", reason="PyGObject not available")
     gi.require_version("Gtk", "3.0")

@@ -41,10 +41,13 @@ log was not kept (#495).
   once the lock file names its process.
 - **Keep the probe off the desktop.** Give it `DISPLAY=:N` and `GDK_BACKEND=x11`, and unset
   `WAYLAND_DISPLAY`, `GDK_SCALE` and `GDK_DPI_SCALE`: GTK prefers Wayland whenever
-  `WAYLAND_DISPLAY` is set. Under WSLg, with `DISPLAY` alone set to an Xvfb's, GCM's window
-  opened on the desktop, and `xwininfo -root -tree` on the Xvfb reported `0 children` for
-  thirty seconds (#194, not run again). A probe that maps a window on the real desktop
-  takes the developer's keyboard focus, so say so before running one.
+  `WAYLAND_DISPLAY` is set. `GDK_BACKEND=x11` is not optional: measured with GTK 3.24.52,
+  with `DISPLAY`, `WAYLAND_DISPLAY` and `GDK_BACKEND` all unset, GDK 3 still connected to
+  `wayland-0` in `XDG_RUNTIME_DIR` (#603). Under WSLg, with `DISPLAY` alone set to an
+  Xvfb's, GCM's window opened on the desktop, and `xwininfo -root -tree` on the Xvfb
+  reported `0 children` for thirty seconds (#194, not run again). A probe that maps a
+  window on the real desktop takes the developer's keyboard focus, so say so before
+  running one.
 - **Give it a HOME of its own**, and unset what `UNSET` and `AGENT` in `tools/sandbox.py`
   name: `XDG_CONFIG_HOME` and the `GCM_*_DIR` variables, which point GCM at another
   configuration or checkout, and `SSH_AUTH_SOCK` and `SSH_AGENT_PID`. A shell in a GCM tab

@@ -471,6 +471,10 @@ def test_fresh_with_no_mount_below_goes_ahead(tmp_path: Path) -> None:
     assert not (home / "keep").exists()
 
 
+@pytest.mark.skipif(
+    not os.environ.get("DISPLAY"),
+    reason="needs an X display: GCM here runs under GDK_BACKEND=x11",
+)
 def test_gcm_stays_up_against_a_prepared_sandbox(tmp_path: Path) -> None:
     pytest.importorskip("gi", reason="PyGObject not available")
     home = tmp_path / "tmp" / "sandbox_cache"
