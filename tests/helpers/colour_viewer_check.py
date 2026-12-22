@@ -13,6 +13,7 @@ sys.argv = ["gcm"]
 
 import gi  # noqa: E402
 
+gi.require_version("Gdk", "3.0")
 gi.require_version("Gtk", "3.0")
 gi.require_version("Vte", "2.91")
 from gi.repository import Gtk, Pango  # noqa: E402

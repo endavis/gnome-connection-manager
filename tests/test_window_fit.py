@@ -532,7 +532,7 @@ _FIT_SCRIPT = """
 import os, sys, tempfile, time
 os.environ["HOME"] = tempfile.mkdtemp(); sys.argv = ["gcm"]
 import gi
-gi.require_version("Gtk", "3.0"); gi.require_version("Vte", "2.91")
+gi.require_version("Gtk", "3.0"); gi.require_version("Gdk", "3.0"); gi.require_version("Vte", "2.91")
 from gi.repository import Gtk, Gdk, GLib
 from gnome_connection_manager import app
 
@@ -683,7 +683,7 @@ _ONSCREEN_SCRIPT = """
 import os, sys, tempfile, time
 os.environ["HOME"] = tempfile.mkdtemp(); sys.argv = ["gcm"]
 import gi
-gi.require_version("Gtk", "3.0"); gi.require_version("Vte", "2.91")
+gi.require_version("Gtk", "3.0"); gi.require_version("Gdk", "3.0"); gi.require_version("Vte", "2.91")
 from gi.repository import Gtk, Gdk, GLib
 from gnome_connection_manager import app
 # REPORTS
@@ -765,7 +765,7 @@ _REPLACE_SCRIPT = """
 import os, sys, tempfile, time
 os.environ["HOME"] = tempfile.mkdtemp(); sys.argv = ["gcm"]
 import gi
-gi.require_version("Gtk", "3.0"); gi.require_version("Vte", "2.91")
+gi.require_version("Gtk", "3.0"); gi.require_version("Gdk", "3.0"); gi.require_version("Vte", "2.91")
 from gi.repository import Gtk, Gdk, GLib
 from gnome_connection_manager import app
 

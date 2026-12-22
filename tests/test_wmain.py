@@ -6943,7 +6943,7 @@ _VIEWER_SCRIPT = """
 import os, sys, tempfile
 os.environ["HOME"] = tempfile.mkdtemp(); sys.argv = ["gcm"]
 import gi
-gi.require_version("Gtk", "3.0"); gi.require_version("Vte", "2.91")
+gi.require_version("Gtk", "3.0"); gi.require_version("Gdk", "3.0"); gi.require_version("Vte", "2.91")
 from gi.repository import Gtk
 from gnome_connection_manager import app
 
