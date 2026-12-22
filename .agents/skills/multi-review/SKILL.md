@@ -124,8 +124,11 @@ If any agent fails or produces empty output, report the error and ask whether to
 
 ### Step 4: Post each review to the PR
 
+Write the text with the host's file tool (not a heredoc) to `tmp/agents/<host>/review-<agent>-pr-<PR_NUMBER>.md` (`<host>` is `claude`, `codex`, `copilot` or `antigravity`), post it from the file, then delete the file:
+
 ```bash
-gh pr comment <PR_NUMBER> --body "<agent review>"
+gh pr comment <PR_NUMBER> --body-file=tmp/agents/<host>/review-<agent>-pr-<PR_NUMBER>.md
+rm tmp/agents/<host>/review-<agent>-pr-<PR_NUMBER>.md
 ```
 
 Post one comment per agent.
@@ -157,8 +160,11 @@ Present the synthesis and ask for approval before posting.
 
 ### Step 7: Post the approved synthesis
 
+Write the text with the host's file tool (not a heredoc) to `tmp/agents/<host>/review-synthesis-pr-<PR_NUMBER>.md` (`<host>` is `claude`, `codex`, `copilot` or `antigravity`), post it from the file, then delete the file:
+
 ```bash
-gh pr comment <PR_NUMBER> --body "<synthesis>"
+gh pr comment <PR_NUMBER> --body-file=tmp/agents/<host>/review-synthesis-pr-<PR_NUMBER>.md
+rm tmp/agents/<host>/review-synthesis-pr-<PR_NUMBER>.md
 ```
 
 ## See also

@@ -20,7 +20,8 @@ python tools/pyproject_template/manage.py
 
 # Or use quick commands
 python tools/pyproject_template/manage.py create     # Create new project
-python tools/pyproject_template/manage.py check      # Check for updates
+python tools/pyproject_template/manage.py check      # Check for updates, grouped by who changed each file
+python tools/pyproject_template/manage.py check --no-three-way  # The plain two-way report
 python tools/pyproject_template/manage.py sync       # Mark as synced
 ```
 
@@ -34,8 +35,12 @@ Creates a new GitHub repository from the template:
 2. Configures repository settings
 3. Clones locally and configures placeholders
 4. Sets up development environment (dependencies, pre-commit hooks)
-5. Configures branch protection and other GitHub settings
-6. Saves template sync state
+5. Creates the Actions event policy the dependabot workflows need
+6. Removes the template management suite, keeping the template sync state
+   (`.config/pyproject_template/settings.toml`) in the same commit
+7. Applies the branch rules, after the last push to `main`
+
+If configuration fails, the run stops there and prints the commands to finish by hand.
 
 **When to use:** You're starting a brand new project and don't have a repository yet.
 
@@ -48,6 +53,8 @@ Re-runs the configuration script to update placeholders:
 - GitHub user/repo
 - Description
 
+Re-running it on an already configured project keeps your `CHANGELOG.md`; only the template's own changelog is reset. The `git init` next step is omitted when the directory is already a git repository.
+
 **When to use:** You cloned the template manually and need to configure it, or you want to update project metadata.
 
 ### [3] Check for template updates
@@ -55,7 +62,7 @@ Re-runs the configuration script to update placeholders:
 Compares your project against the latest template:
 
 1. Downloads the latest template
-2. Shows files that differ from the template
+2. Shows the files that differ, grouped by who changed them (see below); `--no-three-way` gives the plain list
 3. Provides diff commands for reviewing changes
 4. Shows GitHub compare URL for commit history
 5. Warns — before the drift report — if your local `template-sync` skill copy (`.agents/` or
@@ -65,6 +72,43 @@ Compares your project against the latest template:
 **When to use:** You want to see what improvements have been made to the template since you last synced.
 
 **Important:** This does NOT automatically apply changes. You must manually review and apply changes you want.
+
+#### Three-way report (the default)
+
+`check` also downloads the template at the commit your project was last synced to
+(the one in `settings.toml`) and compares three versions: that old template, the template being
+checked, and your project. It groups each file by who changed it:
+
+| Group | Meaning |
+| :-- | :-- |
+| Changed in the template only | Safe to take: your file still equals the old template |
+| Changed in both | Needs a merge; the report prints `diff` and `git merge-file -p` commands |
+| Added in the template | A file you do not have |
+| Removed or renamed in the template | The admin decides; nothing is deleted |
+| Changed in your project only | Counted, nothing to do; `--show-project-changes` lists them |
+
+It only reports, makes no GitHub API call and runs nothing it downloaded. Without a usable
+recorded commit, or when the old archive cannot be downloaded, it prints the reason and shows the
+plain report. `--no-three-way` selects the plain report on purpose, and `--three-way` states the
+default. The old tree is kept at
+`tmp/extracted/compare/old/` and is removed with the rest of `tmp/extracted` by the next check.
+
+Before comparing, both trees are configured with your project's values and given the cleanup edits
+your project went through (`cleanup --setup` or `--all`), so a placeholder your project replaced is
+not a difference. The values come from `.config/pyproject_template/configured.toml` (see
+[Configured Values File](#configured-values-file)), and each one it lacks is inferred from your
+files: `pyproject.toml`, `mkdocs.yml`, `.github/SECURITY.md` and the git remote. A value that
+cannot be found keeps the template's placeholder and the check names it. The raw download that
+you review stays unchanged; the configured trees are `tmp/extracted/compare/old/` and
+`compare/new/`. `docs/TABLE_OF_CONTENTS.md` and `.config/pyproject_template/` are never
+reported, and a path your cleanup deleted is silent when your project lacks it.
+
+**Limits:** `pyproject.toml` counts as equal when only the order of string lists and trailing
+`.0` parts of versions differ, which is what `pyproject-fmt` changes. The new-project wizard also
+runs ruff over the project, which can rewrite a few Python files, and those stay listed as
+changed in your project. A ref older than
+the recorded commit reports the changes backwards; the header names both commits. See
+[ADR-9035](../decisions/9035-the-recorded-template-commit-is-the-base-of-a-three-way-sync-check.md).
 
 #### Excluding upstream files from drift checks
 
@@ -100,7 +144,15 @@ exclude = [
   matches the hardcoded set never appears in either list.
 - This file is **separate** from `settings.toml` on purpose: `settings.toml`
   is rewritten by `manage.py sync`, which would clobber any user-managed
-  excludes. `sync-exclude.toml` is never touched by automation.
+  excludes. Only `cleanup` adds missing entries to `sync-exclude.toml`. `--all` records
+  `docs/template/*`, `tools/pyproject_template/*`, `tools/doit/template_clean.py`,
+  `bootstrap.py` and `README.template.md`; `--setup` records the four exact paths it deletes
+  (`bootstrap.py`, `tools/pyproject_template/setup_repo.py`, `docs/template/new-project.md`,
+  `docs/template/migration.md`). Both keep every other line, comment and entry, and never add
+  a duplicate. For a file the project has, the drift check ignores only the suite glob
+  `tools/pyproject_template/*` and the exact entry `tools/pyproject_template/setup_repo.py`, so a
+  stale install from `bootstrap.py --sync` is still reported; the entries for `bootstrap.py`,
+  `docs/template/new-project.md` and `docs/template/migration.md` keep meaning "skip this file".
 - Three shipped tests also read it: `tests/test_markdown_links.py`,
   `tests/test_documented_paths.py` and `tests/test_instruction_pointers.py` skip a link or
   documented-path target that matches a pattern here, so adopting a shared skill or ADR that
@@ -110,12 +162,18 @@ exclude = [
 
 ### [4] Update repository settings
 
-Configures GitHub repository settings:
+Applies the files committed in your project to GitHub:
 
-- Repository description and features
-- Branch protection rulesets
-- Labels
-- GitHub Pages
+- Repository settings and security features (`.github/repo-settings.toml`)
+- Branch protection rulesets (the same file)
+- Labels (`.github/labels.yml`)
+- The Actions event policy (derived from the dependabot workflows)
+- GitHub Pages and CodeQL default setup (the same file)
+
+Nothing is read from the live template repository (ADR-9020, ADR-9034). It fails before sending
+anything when `uv`, `.github/repo-settings.toml` or `.github/labels.yml` is missing. It does not
+change the repository description. `--dry-run` runs the same steps and prints each request
+instead of sending it.
 
 CodeQL code scanning is configured via the committed workflow file
 `.github/workflows/codeql.yml` rather than an API call, so it replicates
@@ -123,7 +181,7 @@ automatically when the template generator copies workflow files into a new
 repository. No explicit "update repository settings" step is required to
 enable it.
 
-**When to use:** You want to update GitHub settings to match the latest template configuration.
+**When to use:** You want to re-apply GitHub settings. Every value comes from the settings and labels files in your project.
 
 ### [5] Mark as synced to latest template
 
@@ -151,14 +209,19 @@ Removes template-specific files that are no longer needed after project setup:
 - `docs/template/new-project.md` - New project instructions
 - `docs/template/migration.md` - Migration guide
 
-This keeps the template update checking capability intact.
+This keeps the template update checking capability intact. It also records those four paths in
+`sync-exclude.toml`, removes only their two nav lines from `mkdocs.yml` and regenerates
+`docs/TABLE_OF_CONTENTS.md`.
 
 **All mode:** Removes all template files:
 
 - All setup files (above)
 - `tools/pyproject_template/` directory (entire)
 - `docs/template/` directory (entire)
-- `.config/pyproject_template/` directory
+
+`.config/pyproject_template/` stays: it holds your `settings.toml` (the sync point),
+`agents.local.toml` and `sync-exclude.toml`. All mode records the paths it removed in
+`sync-exclude.toml` (see [Excluding upstream files from drift checks](#excluding-upstream-files-from-drift-checks)).
 
 ⚠️ **Warning:** After removing all template files, you won't be able to check for template updates.
 
@@ -239,6 +302,28 @@ commit_date = "2025-01-15"
 ```
 
 This tracks which template commit your project was last synced with.
+
+### Configured Values File
+
+`configure` writes `.config/pyproject_template/configured.toml` the first time it configures a
+project (a later run replaces nothing, so it does not rewrite the file):
+
+```toml
+project_name = "My Tool"
+gnome_connection_manager = "my_tool"
+pypi_name = "my-tool"
+description = "..."
+author_name = "..."
+author_email = "..."
+maintainer_email = "..."
+github_user = "..."
+github_repo = "..."
+```
+
+`check` uses it to configure the template the way your project was configured. Commit
+it, and edit it by hand if you rename the project. It is a file of its own so that `settings.toml`
+is never rewritten. A missing, unreadable or partly filled file is not an error: each missing
+value is inferred from your files. Cleanup keeps the file.
 
 ## CLI Options
 

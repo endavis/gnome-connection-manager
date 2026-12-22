@@ -1,8 +1,11 @@
 """GitHub issue and PR creation doit tasks.
 
 All ``gh`` subprocess calls in this module automatically retry on transient
-failures (HTTP 5xx, network errors) via :func:`_run_gh_with_retry`.  The
-retry budget and backoff base can be tuned with the environment variables
+failures (HTTP 5xx, network errors) via :func:`_run_gh_with_retry`.  A command
+that creates something (``gh issue create``, ``gh pr create``, ``gh api`` with
+POST) is retried only when the error shows the connection was never made, since
+a 5xx or a dropped connection can follow a request the server already acted on
+(#1446).  The retry budget and backoff base can be tuned with the environment variables
 ``DOIT_GH_RETRIES`` (int, default 3) and ``DOIT_GH_BACKOFF_BASE`` (float,
 default 2.0 seconds).  Set ``DOIT_GH_RETRIES=0`` for single-attempt / no-retry
 mode (useful in fast-fail CI).
@@ -12,6 +15,7 @@ import json
 import os
 import random
 import re
+import shlex
 import subprocess  # nosec B404  # subprocess is required for doit tasks
 import sys
 import tempfile
@@ -59,9 +63,16 @@ _GH_DEFAULT_RETRIES = 3
 _GH_DEFAULT_BACKOFF_BASE = 2.0  # seconds
 _GH_BACKOFF_FACTOR = 2.5
 
-# Transient-error markers that warrant a retry.
+# Transient-error regexes that warrant a retry.  A 5xx number counts only as an
+# HTTP status: a bare ``5\d\d`` matched issue numbers and hashes (#1446).
+# Real gh text: ``HTTP 502: Bad Gateway (https://...)``.
+_TRANSIENT_REGEX_MARKERS: tuple[str, ...] = (
+    r"\bhttp 5\d\d\b",
+    r"status code:? 5\d\d\b",
+)
+
+# Transient-error substrings that warrant a retry.
 _TRANSIENT_MARKERS: tuple[str, ...] = (
-    r"5\d\d",
     "gateway timeout",
     "bad gateway",
     "service unavailable",
@@ -70,8 +81,18 @@ _TRANSIENT_MARKERS: tuple[str, ...] = (
     "connection refused",
     "connection reset",
     "could not resolve host",
+    "no such host",
     "i/o timeout",
     "context deadline exceeded",
+)
+
+# Errors that show the request never reached the server.  Only these make a
+# create safe to send again; every other transient error can follow a request
+# the server already acted on (#1446).  ``no such host`` is Go's DNS failure.
+_NEVER_CONNECTED_MARKERS: tuple[str, ...] = (
+    "could not resolve host",
+    "no such host",
+    "connection refused",
 )
 
 # PR title must follow conventional-commits format. ``release`` is allowed so
@@ -92,6 +113,8 @@ def _issue_title_pattern(issue_type: str) -> re.Pattern[str]:
 # request is part of a stack and must be merged using the asynchronous merge
 # REST API." ``doit pr_merge`` does not support stacks (#847, #853).
 _STACKED_PR_MARKER = "part of a stack"
+# GitHub's wording when --match-head-commit no longer matches the PR head (#1458).
+_HEAD_MOVED_MARKERS = ("head branch was modified", "expected head sha")
 
 
 def _is_transient_gh_error(stderr: str) -> str | None:
@@ -101,6 +124,9 @@ def _is_transient_gh_error(stderr: str) -> str | None:
     markers.  HTTP 5xx status codes are matched via a regex pattern; all other
     markers are plain substring checks.
 
+    A 5xx number counts only as an HTTP status (``HTTP 502``,
+    ``status code: 504``), so issue numbers and hashes do not match.
+
     Args:
         stderr: The stderr text from a failed ``gh`` invocation.
 
@@ -108,15 +134,31 @@ def _is_transient_gh_error(stderr: str) -> str | None:
         The matched marker string when the error is transient, ``None`` otherwise.
     """
     lowered = stderr.lower()
+    for pattern in _TRANSIENT_REGEX_MARKERS:
+        if re.search(pattern, lowered):
+            return pattern
     for marker in _TRANSIENT_MARKERS:
-        if marker.startswith(r"5"):
-            # Regex pattern for HTTP 5xx codes.
-            if re.search(marker, lowered):
-                return marker
-        else:
-            if marker in lowered:
-                return marker
+        if marker in lowered:
+            return marker
     return None
+
+
+def _is_create_command(cmd: list[str]) -> bool:
+    """Return whether *cmd* creates something on GitHub (not safe to repeat blindly).
+
+    True for ``gh issue create``, ``gh pr create`` and ``gh api`` with
+    ``--method POST`` / ``-X POST`` (also ``--method=POST`` / ``-XPOST``).
+    """
+    if cmd[1:3] in (["issue", "create"], ["pr", "create"]):
+        return True
+    if cmd[1:2] != ["api"]:
+        return False
+    for i, arg in enumerate(cmd):
+        if arg.upper() in ("--METHOD=POST", "-XPOST"):
+            return True
+        if arg in ("--method", "-X") and cmd[i + 1 : i + 2] and cmd[i + 1].upper() == "POST":
+            return True
+    return False
 
 
 def _run_gh_with_retry(
@@ -133,6 +175,12 @@ def _run_gh_with_retry(
     error-handling semantics intact (``check=True`` re-raises
     :class:`subprocess.CalledProcessError` after exhaustion; ``check=False``
     returns the :class:`subprocess.CompletedProcess` as-is).
+
+    A command that creates something (see :func:`_is_create_command`) is retried
+    only when the error is in :data:`_NEVER_CONNECTED_MARKERS`.  Any other
+    transient-looking error can follow a request the server already acted on, so
+    the create is sent once, a message tells the user to check whether it exists,
+    and check semantics apply as for a non-transient error (#1446).
 
     The helper forces ``capture_output=True, text=True`` when neither is
     already set, so it can inspect ``stderr`` for transient markers.
@@ -170,6 +218,7 @@ def _run_gh_with_retry(
 
     check: bool = subprocess_kwargs.pop("check", True)
 
+    is_create = _is_create_command(cmd)
     max_attempts = retries + 1
     last_exc: subprocess.CalledProcessError | None = None
 
@@ -183,8 +232,23 @@ def _run_gh_with_retry(
             stderr_text = (exc.stderr or "") if isinstance(exc.stderr, str) else ""
             marker = _is_transient_gh_error(stderr_text)
 
-            if marker is None:
-                # Non-transient failure — honour check semantics immediately.
+            unsafe_create = (
+                marker is not None
+                and is_create
+                and not any(m in stderr_text.lower() for m in _NEVER_CONNECTED_MARKERS)
+            )
+            if unsafe_create:
+                console.print(
+                    verbatim(
+                        f"Not retrying {' '.join(cmd[:3])} (transient: {marker}): the server may "
+                        "have created it. Check whether the issue or PR exists before "
+                        "running it again.",
+                        "yellow",
+                    )
+                )
+
+            if marker is None or unsafe_create:
+                # Non-transient or unsafe-to-repeat failure — honour check semantics immediately.
                 if check:
                     raise
                 # check=False: return a CompletedProcess reflecting the failure.
@@ -230,6 +294,64 @@ def _get_editor() -> str:
     return os.environ.get("EDITOR", os.environ.get("VISUAL", "vi"))
 
 
+_FENCE_OPEN = re.compile(r"^\s*(`{3,}(?!.*`)|~{3,})")
+
+
+def _strip_editor_comments(content: str) -> str:
+    """Drop the editor's comment lines and HTML comments, keeping fenced code intact.
+
+    Outside a fenced code block, a line starting with a single ``#`` (``##`` headers
+    stay) and every ``<!-- ... -->`` comment are removed, then blank runs collapse.
+    Inside a fence (backticks or tildes, optionally indented, closed by the same
+    character at least as long and nothing else) every line is kept as written, an
+    unclosed fence running to the end (#1458). A comment opened outside a fence runs
+    to its ``-->`` even across a fence line, as an HTML comment does in Markdown.
+
+    Args:
+        content: The text read back from the editor
+
+    Returns:
+        The text without comments, stripped
+    """
+    kept: list[str] = []
+    fence: str | None = None  # the opening fence run, while inside one
+    in_comment = False  # inside an HTML comment opened on an earlier line
+    for line in content.split("\n"):
+        if fence is not None:
+            kept.append(line)
+            close = re.match(r"^\s*(" + re.escape(fence[0]) + r"+)\s*$", line)
+            if close and len(close.group(1)) >= len(fence):
+                fence = None
+            continue
+        if in_comment:
+            end = line.find("-->")
+            if end == -1:
+                continue
+            line = line[end + 3 :]
+            in_comment = False
+        opened = _FENCE_OPEN.match(line)
+        if opened:
+            fence = opened.group(1)
+            kept.append(line)
+            continue
+        # Remove HTML comments on this line; an unclosed one runs on to later lines.
+        start = line.find("<!--")
+        while start != -1:
+            end = line.find("-->", start + len("<!--"))
+            if end == -1:
+                line = line[:start]
+                in_comment = True
+                break
+            line = line[:start] + line[end + len("-->") :]
+            start = line.find("<!--", start)
+        stripped = line.strip()
+        if stripped.startswith("#") and not stripped.startswith("##"):
+            continue  # Skip comment lines but keep ## headers
+        kept.append(line)
+
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(kept)).strip()
+
+
 def _open_editor_with_template(template: str, suffix: str = ".md") -> str | None:
     """Open editor with template and return the edited content.
 
@@ -261,23 +383,7 @@ def _open_editor_with_template(template: str, suffix: str = ".md") -> str | None
         with open(temp_path, encoding="utf-8") as f:
             content = f.read()
 
-        # Remove comment lines (starting with #) and HTML comments
-        lines = []
-        for line in content.split("\n"):
-            stripped = line.strip()
-            if stripped.startswith("#") and not stripped.startswith("##"):
-                continue  # Skip comment lines but keep ## headers
-            lines.append(line)
-
-        edited = "\n".join(lines)
-
-        # Remove HTML comments <!-- ... -->
-        edited = re.sub(r"<!--.*?-->", "", edited, flags=re.DOTALL)
-
-        # Clean up extra blank lines
-        edited = re.sub(r"\n{3,}", "\n\n", edited).strip()
-
-        return edited
+        return _strip_editor_comments(content)
 
     finally:
         # Clean up temp file
@@ -1133,7 +1239,7 @@ def _get_pr_info(pr_number: str | None, console: "ConsoleType") -> dict[str, Any
         "pr",
         "view",
         "--json",
-        "number,title,body,state,baseRefName,headRefName,isCrossRepository",
+        "number,title,body,state,baseRefName,headRefName,headRefOid,isCrossRepository",
     ]
     if pr_number:
         cmd.append(pr_number)
@@ -1188,6 +1294,9 @@ def _extract_linked_issues(body: str) -> list[str]:
     seen: set[str] = set()
     result: list[str] = []
 
+    # HTML comments hide text: the PR template's own hint is one. An unclosed
+    # `<!--` hides the rest of the body, as Markdown renders it (#1458).
+    body = re.sub(r"<!--.*?(?:-->|\Z)", "", body, flags=re.DOTALL)
     pattern = r"^Addresses\s+#(\d+)"
     for match in re.finditer(pattern, body, re.MULTILINE):
         issue = match.group(1)
@@ -1514,7 +1623,7 @@ def task_pr_merge() -> dict[str, Any]:
     Examples:
         doit pr_merge                    # Merge PR for current branch
         doit pr_merge --pr=123           # Merge specific PR
-        doit pr_merge --delete-branch    # Also delete the branch after merge
+        doit pr_merge --keep-branch      # Keep the branch (and its worktree) after merge
         doit pr_merge --pr=123 --auto-close  # Close linked issues after merge
     """
 
@@ -1596,6 +1705,11 @@ def task_pr_merge() -> dict[str, Any]:
             "--subject",
             merge_subject,
         ]
+        # Merge only the commit that was read: a push after the read must not land
+        # unreviewed (#1458). Without the oid (an older payload) the option is left out.
+        head_oid = pr_info.get("headRefOid") or ""
+        if head_oid:
+            cmd += ["--match-head-commit", head_oid]
         # gh's --delete-branch checks out the base branch in the checkout that
         # holds the PR's branch, then deletes the branch. In a linked worktree git
         # refuses that checkout while the base is checked out anywhere else, and
@@ -1644,7 +1758,16 @@ def task_pr_merge() -> dict[str, Any]:
             console.print("[red]Failed to merge PR.[/red]")
             if e.stderr:
                 console.print(verbatim(e.stderr, "red"))
-            if _STACKED_PR_MARKER in (e.stderr or "").lower():
+            stderr_lower = (e.stderr or "").lower()
+            if any(marker in stderr_lower for marker in _HEAD_MOVED_MARKERS):
+                console.print(
+                    "[yellow]The PR head moved after it was read, so nothing was merged.[/yellow]"
+                )
+                console.print(
+                    "[yellow]Look at the new commits on the PR, then run "
+                    "`doit pr_merge` again.[/yellow]"
+                )
+            if _STACKED_PR_MARKER in stderr_lower:
                 console.print(
                     "[yellow]This PR is part of a GitHub stack, which doit pr_merge does not "
                     "support.[/yellow]"
@@ -1662,6 +1785,16 @@ def task_pr_merge() -> dict[str, Any]:
 
         # Outside the try: the PR has merged, so no failure from here on may be
         # reported as a failed merge.
+        if not delete_branch:
+            # Keeping the branch keeps its worktree: removing one deletes its branch.
+            console.print(
+                verbatim(
+                    f"Kept the branch '{pr_info.get('headRefName')}' and any worktree that has it "
+                    "(--keep-branch). If the repository deletes head branches on merge, GitHub "
+                    "has deleted the remote branch anyway.",
+                    "yellow",
+                )
+            )
         if worktree is not None:
             _finish_branch_in_worktree(pr_number, pr_info["headRefName"], worktree, console)
         if base and start_branch == base:
@@ -1679,9 +1812,10 @@ def task_pr_merge() -> dict[str, Any]:
             {
                 "name": "delete_branch",
                 "long": "delete-branch",
+                "inverse": "keep-branch",
                 "type": bool,
                 "default": True,
-                "help": "Delete branch after merge (default: True)",
+                "help": "Delete the branch after merge (default); --keep-branch keeps it",
             },
             {
                 "name": "auto_close",
@@ -1835,6 +1969,11 @@ def _fetch_github_labels(console: Console) -> dict[str, dict[str, str]]:
     return labels
 
 
+def _print_would_run(cmd: list[str], console: Console) -> None:
+    """Print the command a dry run would run, as ``would run: <command>``."""
+    console.print(verbatim(f"would run: {shlex.join(cmd)}", "dim"))
+
+
 def _reconcile_labels(
     desired: list[dict[str, str]],
     current: dict[str, dict[str, str]],
@@ -1875,20 +2014,20 @@ def _reconcile_labels(
                 )
             )
             counters["created"] += 1
-            if not dry_run:
-                _run_label_cmd(
-                    [
-                        "gh",
-                        "label",
-                        "create",
-                        name,
-                        "--color",
-                        color,
-                        "--description",
-                        description,
-                    ],
-                    console,
-                )
+            create_cmd = [
+                "gh",
+                "label",
+                "create",
+                name,
+                "--color",
+                color,
+                "--description",
+                description,
+            ]
+            if dry_run:
+                _print_would_run(create_cmd, console)
+            else:
+                _run_label_cmd(create_cmd, console)
             continue
 
         if existing["color"] == color and existing["description"] == description:
@@ -1910,20 +2049,20 @@ def _reconcile_labels(
             Text.assemble(verbatim(f"~ {prefix}", "yellow"), verbatim(f" {name} ({detail})"))
         )
         counters["updated"] += 1
-        if not dry_run:
-            _run_label_cmd(
-                [
-                    "gh",
-                    "label",
-                    "edit",
-                    name,
-                    "--color",
-                    color,
-                    "--description",
-                    description,
-                ],
-                console,
-            )
+        edit_cmd = [
+            "gh",
+            "label",
+            "edit",
+            name,
+            "--color",
+            color,
+            "--description",
+            description,
+        ]
+        if dry_run:
+            _print_would_run(edit_cmd, console)
+        else:
+            _run_label_cmd(edit_cmd, console)
 
     extras = sorted(set(current) - desired_names)
     for name in extras:
@@ -1931,8 +2070,11 @@ def _reconcile_labels(
             prefix = "would delete" if dry_run else "deleted"
             console.print(Text.assemble(verbatim(f"- {prefix}", "red"), verbatim(f" {name}")))
             counters["deleted"] += 1
-            if not dry_run:
-                _run_label_cmd(["gh", "label", "delete", name, "--yes"], console)
+            delete_cmd = ["gh", "label", "delete", name, "--yes"]
+            if dry_run:
+                _print_would_run(delete_cmd, console)
+            else:
+                _run_label_cmd(delete_cmd, console)
         else:
             console.print(
                 Text.assemble(
@@ -2503,6 +2645,11 @@ def _fail_actions_policy(err: subprocess.CalledProcessError, console: Console) -
     sys.exit(1)
 
 
+def _print_would_send(method: str, endpoint: str, body: dict[str, Any], console: Console) -> None:
+    """Print the request a dry run would send, as ``would send: <METHOD> <endpoint> <json>``."""
+    console.print(verbatim(f"would send: {method} {endpoint} {json.dumps(body)}", "dim"))
+
+
 def sync_actions_policy(
     *,
     dry_run: bool = False,
@@ -2537,6 +2684,7 @@ def sync_actions_policy(
         if existing is None:
             if dry_run:
                 console.print(verbatim(f"+ would create policy '{ACTIONS_POLICY_NAME}'", "green"))
+                _print_would_send("POST", _ACTIONS_POLICIES_ENDPOINT, desired, console)
             else:
                 _create_actions_policy(desired)
                 console.print(verbatim(f"+ created policy '{ACTIONS_POLICY_NAME}'", "green"))
@@ -2546,6 +2694,9 @@ def sync_actions_policy(
             return "unchanged"
         if dry_run:
             console.print(verbatim(f"~ would update policy '{ACTIONS_POLICY_NAME}'", "yellow"))
+            _print_would_send(
+                "PUT", f"{_ACTIONS_POLICIES_ENDPOINT}/{existing['id']}", desired, console
+            )
         else:
             _update_actions_policy(existing["id"], desired)
             console.print(verbatim(f"~ updated policy '{ACTIONS_POLICY_NAME}'", "yellow"))

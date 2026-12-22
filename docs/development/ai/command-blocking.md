@@ -24,6 +24,9 @@ AI agents can sometimes attempt dangerous operations like:
 - `--no-verify` - skips pre-commit hooks
 - `git reset --hard` - loses uncommitted changes
 - `rm -rf /` or `rm -rf ~` - destructive deletions
+- `git clean -f` and `git stash clear` - discard untracked files or every stash
+- `git commit -n` and `SKIP=<hook>` before `git commit` or `git push` - skip the commit hooks
+- `gh api -X PUT .../pulls/<n>/merge` - merges a pull request around `doit pr_merge`
 - Force push to `main`/`master` - overwrites shared history
 - Deleting protected branches
 - Merge commits on protected branches - violates linear history
@@ -40,7 +43,7 @@ The hook uses Python's `shlex` module to properly parse shell quoting:
 4. **Check** for force push to protected branches (main/master) — including refspec forms (`HEAD:main`, `+main`) and commands preceded by git global options (`-C`, `-c`, `--git-dir`, …)
 5. **Check** for deletion of protected branches — also handles git global options
 6. **Check** for merge commits on protected branches (linear history)
-   - A bare `git push` and a `git merge` without `--ff-only` are judged on the branch checked out *where the command runs*: the payload's `cwd` (else the hook process's directory), with a leading `cd <path>` (joined by `&&` or `;`) and every git `-C <path>` applied in order (#1280). When that directory cannot be resolved — a `$`, backtick, glob or `~` in the path, `cd` with no path or `cd ..`, `pushd`/`popd`, a wrapper such as `env -C`, a `cd` inside a group or after `||`, `builtin cd` or `command cd`, a relative `cd` while `CDPATH` is set, `--git-dir`, `--work-tree`, `--namespace` or a `GIT_*` variable, or a directory that does not exist — the hook fails closed and blocks, since the branch is unknown. `git merge --ff-only` and a push that names its branch are not affected.
+   - A bare `git push`, a push whose refspec is `HEAD` or `@` (with or without `+` or options such as `-u`), and a `git merge` without `--ff-only` are judged on the branch checked out *where the command runs*: the payload's `cwd` (else the hook process's directory), with a leading `cd <path>` (joined by `&&` or `;`) and every git `-C <path>` applied in order (#1280). When that directory cannot be resolved — a `$`, backtick, glob or `~` in the path, `cd` with no path or `cd ..`, `pushd`/`popd`, a wrapper such as `env -C`, a `cd` inside a group or after `||`, `builtin cd` or `command cd`, a relative `cd` while `CDPATH` is set, `--git-dir`, `--work-tree`, `--namespace` or a `GIT_*` variable, a directory that does not exist or cannot be entered, or a moved directory whose branch cannot be read — the hook fails closed and blocks, since the branch is unknown. `git merge --ff-only` and a push that names its branch are not affected.
 7. **Recurse** into shell-wrapper payloads (`bash -c "..."`, `sh -c "..."`, `eval "..."`) — up to depth 3, so all checks above apply inside wrappers
 8. **Block** or **Allow** — Claude/Codex block via exit code 2; Copilot and Antigravity block via a stdout decision JSON (exit code 0)
 
@@ -84,10 +87,12 @@ Force push to a protected branch is detected regardless of refspec form:
 git push --force origin HEAD:main
 git push origin +main
 git push --force-with-lease=HEAD origin HEAD:main
+git push -u origin HEAD             # while main is checked out where the command runs
 
 # ALLOWED - destination branch is a feature branch
 git push origin main:feature        # pushes local 'main' to remote 'feature'
 git push origin HEAD:refs/heads/dev
+git push -u origin HEAD             # while a feature branch is checked out
 ```
 
 #### Key Feature: Shell-Wrapper Payload Unwrapping
@@ -229,8 +234,9 @@ git merge feature "
 
 | File | Description |
 |------|-------------|
-| [`block-dangerous-commands.py`](../../../tools/hooks/ai/block-dangerous-commands.py) | The hook script (shared by Claude, Copilot, Codex, and Antigravity) |
-| [`block-dangerous-commands.sh`](../../../tools/hooks/ai/block-dangerous-commands.sh) | Fail-closed launcher used by the stdout-contract CLIs (Copilot, Antigravity) |
+| [`block-dangerous-commands.py`](../../../tools/hooks/ai/block-dangerous-commands.py) | The hook's entry file, the one every host starts (shared by Claude, Copilot, Codex, and Antigravity). It loads the parts below and holds the rules, `check_command` and the host contracts |
+| [`command_hook/`](../../../tools/hooks/ai/command_hook/__init__.py) | The parts the entry file loads: `lexer.py` (tokens, operators, redirects, comments), `commands.py` (the shared reader of a tokenised command), `payloads.py` (wrapper, heredoc and substitution payloads) and the rule categories `env_files.py` (protected files), `git_rules.py`, `github_rules.py`, `destructive.py`, `processes.py` and `exposure.py`, and the persistence checks `persistence.py`, with the files a command writes found by `write_targets.py` and the patch files it reads by `patch_files.py`. Take the directory together with the entry file, from the same template version |
+| [`block-dangerous-commands.sh`](../../../tools/hooks/ai/block-dangerous-commands.sh) | Fail-closed launcher that starts the hook for all four hosts (Claude, Codex, Copilot, Antigravity) |
 | [`template-update-check.py`](../../../tools/hooks/ai/template-update-check.py) | Session-start hook that reports when the project is behind pyproject-template (see [Template Update Notice](#template-update-notice)) |
 | [`tests/test_hook_dangerous_command_matrix.py`](../../../tests/test_hook_dangerous_command_matrix.py) | The block/allow matrix — 134 cases plus subprocess smoke tests |
 | [`tests/test_hook_block_dangerous_commands.py`](../../../tests/test_hook_block_dangerous_commands.py) | Pytest test suite — collected by CI via `testpaths = ["tests"]` |
@@ -249,7 +255,7 @@ git merge feature "
         "hooks": [
           {
             "type": "command",
-            "command": "python3 $CLAUDE_PROJECT_DIR/tools/hooks/ai/block-dangerous-commands.py"
+            "command": "sh \"$CLAUDE_PROJECT_DIR/tools/hooks/ai/block-dangerous-commands.sh\" || exit 2"
           }
         ]
       },
@@ -258,7 +264,7 @@ git merge feature "
         "hooks": [
           {
             "type": "command",
-            "command": "python3 $CLAUDE_PROJECT_DIR/tools/hooks/ai/block-dangerous-commands.py"
+            "command": "sh \"$CLAUDE_PROJECT_DIR/tools/hooks/ai/block-dangerous-commands.sh\" || exit 2"
           }
         ]
       }
@@ -308,7 +314,7 @@ matcher = "^Bash$"
 
 [[hooks.PreToolUse.hooks]]
 type = "command"
-command = 'python3 "$(git rev-parse --show-toplevel)/tools/hooks/ai/block-dangerous-commands.py"'
+command = 'sh "$(git rev-parse --show-toplevel)/tools/hooks/ai/block-dangerous-commands.sh" || exit 2'
 timeout = 30
 statusMessage = "Checking Bash command"
 
@@ -317,7 +323,7 @@ matcher = "^apply_patch$"
 
 [[hooks.PreToolUse.hooks]]
 type = "command"
-command = 'python3 "$(git rev-parse --show-toplevel)/tools/hooks/ai/block-dangerous-commands.py"'
+command = 'sh "$(git rev-parse --show-toplevel)/tools/hooks/ai/block-dangerous-commands.sh" || exit 2'
 timeout = 30
 statusMessage = "Checking file edit"
 ```
@@ -566,15 +572,28 @@ everyone:
 | Command | Outcome |
 | :--- | :--- |
 | `env`, `printenv` (no command following) | **Blocked** — prints the whole environment |
+| `env > file`, `env >> file`, `env 2>&1`, `env &> file`, `printenv > file` | **Blocked** — a redirect does not stop the dump; the output still reaches a file or the transcript |
 | `printenv PYPI_TOKEN` | **Blocked** — secret-named variable |
 | `printenv PATH` | Allowed — not secret-shaped |
-| `env -u FORCE_COLOR doit code_check`, `env VAR=1 make` | Allowed — an *invocation*, not a dump |
+| `env -u FORCE_COLOR doit code_check`, `env VAR=1 make`, `env VAR=1 make > out.txt` | Allowed — an *invocation*, not a dump |
 | `cat ~/.pypirc`, `~/.netrc`, `~/.aws/credentials`, `~/.docker/config.json`, `gh/hosts.yml` | **Blocked** — credential stores |
 | `cat ~/.copilot/config.json`, `~/.codex/auth.json`, `~/.claude/.credentials.json`, `~/.gemini/antigravity-cli/antigravity-oauth-token` | **Blocked** — AI CLI credential stores (#1043) |
+| `cat .envrc.local`, `head -5 .envrc.local`, `grep TOKEN .envrc.local`, `cat .env`, `cat .env.local`, `cat config/.env.production` | **Blocked** — the project's local environment files, where `.github/SECURITY.md` keeps secrets. The readers are `cat`, `head`, `tail`, `grep`, `rg`, `awk`, `cp` and the other file readers the check already lists; the destination of `cp`, `mv`, `install`, `scp` and `rsync` is a write, so `cp .envrc.local.example .envrc.local` still works |
+| `cat .envrc.local.example`, `.env.example`, `.env.sample`, `.env.template`, `.env.dist`, `.envrc` | Allowed — example, template and checked-in files hold no secrets |
+| `grep -rn .env docs/`, `rg .envrc.local docs/` | Allowed — the name is the text searched for, not a file that is read |
+| `gh auth token`, `gh auth status --show-token`, `gh auth status -t` | **Blocked** — prints the GitHub CLI token |
+| `gh auth status`, `gh auth login`, `gh auth logout`, `gh auth setup-git` | Allowed — none prints the token |
 | `echo hi; cat ~/.netrc`, `echo hi` *(newline)* `cat ~/.netrc`, `true` *(newline)* `printenv` | **Blocked** — a command position after a glued `;` or an unquoted newline counts (#1011) |
 | `if true; then printenv; fi`, `while true; do env; done`, `! printenv`, `{ printenv; }`, `time printenv` | **Blocked** — a command position after a shell keyword counts (#1146) |
 | `x=$(printenv)`, `` x=`env` ``, `echo "$(printenv)"`, `(printenv)`, `diff <(printenv) /dev/null`, `x=$(cat ~/.netrc)` | **Blocked** — substitution and subshell bodies are scanned (#1146) |
 | `echo '$(printenv)'`, `echo then printenv`, `arr=(printenv)` | Allowed — quoted or argument text, not a command (#1146) |
+
+Claude Code's Read tool is covered by `permissions.deny` rules in `.claude/settings.json`:
+`Read(.envrc.local)`, `Read(.env)` and `Read(.env.*)`, with `Read(!.env.example)`, `Read(!.env.sample)`,
+`Read(!.env.template)` and `Read(!.env.dist)` carving the example files back out. A bare filename matches at
+any depth. Claude Code applies a `Read` deny rule on a best-effort basis to Grep and Glob, to `@file`
+mentions, and to the Bash file commands it recognises (`cat`, `head`, `tail`, `sed`, `tee`). It also blocks
+the Edit and Write tools on the same path.
 
 Both checks above are anchored on where a command *starts*, so they need a tokenizer that treats an
 unquoted newline and a glued `;`/`&&`/`|` as separators of their own — `shlex.split` (what
@@ -610,11 +629,12 @@ The hook uses two deny contracts, and they diverge on *failure*:
 
 | Agents | Deny contract | If the hook produces nothing |
 | :--- | :--- | :--- |
-| Claude, Codex | exit code 2 + stderr | Blocked — a failed `python3` also exits non-zero |
+| Claude, Codex | exit code 2 + stderr | Only exit 2 blocks; any other non-zero exit does **not** block |
 | Copilot, Antigravity | stdout JSON, exit 0 | **Allowed** — "no payload" means "no objection" |
 
-So for the stdout-contract CLIs, anything that stops the hook from printing its payload silently
-removes protection. Two layers close that:
+So anything that stops the hook from reaching its own deny removes protection: a crash or a
+syntax error exits `1` for Claude and Codex, which does not block, and prints nothing for Copilot
+and Antigravity, which allows. Two layers close that:
 
 **In-script** (`block-dangerous-commands.py`) — `run()` wraps `main()` so an unexpected exception
 denies instead of propagating, and unparsable stdin denies instead of returning `1` (which no CLI
@@ -622,23 +642,29 @@ treats as a block). Both paths call `_fail_closed()`, which emits *every* contra
 single JSON object carrying both `decision` and `permissionDecision`, plus exit 2 and stderr —
 because at that point the calling CLI is unknown.
 
+**Loading the parts** — the entry file loads `command_hook/` in one `try` that also binds the names
+it takes from the parts. A missing directory or file, an unreadable or broken part, and an empty or
+truncated one all end in `_fail_closed()`, whose reason names the directory and the part. Without
+the directory the hook blocks every command and edit it receives. Imported by a test, the same
+failure raises.
+
+**The hook's own files are not protected** — the entry file, the parts, the launcher and the hook
+entries in the agents' settings files can be edited like any other file, because changing the hook
+is ordinary work here. Review a change to them as a change to the hook. See
+[ADR-9019](../../decisions/9019-the-dangerous-command-hook-is-a-guardrail-not-a-security-boundary.md).
+
 **At the wiring** (`block-dangerous-commands.sh`) — a script that never starts cannot emit its own
-deny, so the stdout-contract CLIs invoke this launcher instead of the `.py` directly. It denies
-when `python3` or the hook script is unavailable.
+deny, so all four hosts start this launcher instead of the `.py` directly. Exit `0` and `2` are the
+hook's own results and pass through with its stdout and stderr. Any other exit status (a crash, a
+signal, a syntax error) or a missing `python3` or hook script makes the launcher discard partial
+stdout and emit one deny payload, a `BLOCKED` message on stderr and exit 2. Claude and Codex run it
+as `sh "<launcher>" || exit 2`, so a missing launcher also ends in exit 2.
 
-The launcher checks those preconditions rather than the hook's exit status, deliberately: the hook
-exits 2 on its own fail-closed path, which is indistinguishable from "`python3` could not find the
-file". Branching on exit status would append a second deny payload after the hook's own, putting
-two JSON objects on stdout.
+The facts source for the Claude side is the Claude Code hooks reference (checked 2026-12-20): only
+exit 2 blocks, other non-zero exits are non-blocking unless `onFailure` is `"block"` (v2.1.295+),
+and shell-form placeholders such as `$CLAUDE_PROJECT_DIR` must be double-quoted.
 
-Verified against the real CLIs — `agy`, `copilot`, and Claude Code all block on the combined
-payload, and both stdout-contract CLIs tolerate the extra key and the non-zero exit. Codex
-shares Claude's exit-2 contract.
-
-**Known gap:** a syntax error in the hook script, or a hook timeout, still yields no payload and no
-launcher precondition failure. Covering that would require the hook to emit something on every
-invocation, including allows, which is a protocol change both stdout-contract CLIs would need to
-tolerate.
+**Host timeouts:** how a hook that runs past the host's own time limit is treated is up to the host.
 
 ### Testing
 
@@ -680,6 +706,31 @@ Results: 134 passed, 0 failed
 | `rm -rf ~` | Destructive: removes home directory |
 | `sudo rm` | Privileged deletion |
 
+#### Destructive and Hook-Skipping Commands
+
+These are judged by what they do, whichever way the options are spelled. The check reads the command at the
+start of a command line (after `;`, `&&`, a pipe, `env`, `command`, `nice`, `sudo` or a `NAME=value` prefix),
+and inside `bash -c` and other wrapped payloads.
+
+| Command | Result |
+|---------|--------|
+| `rm -rf /`, `rm -fr /*`, `rm -r -f /` | BLOCKED (recursive and forced, any flag order or `--recursive --force`) |
+| `rm -rf ~`, `~/`, `~/*`, `$HOME`, `"${HOME}"`, the literal home path | BLOCKED (the home directory) |
+| `rm -rf .git`, `./.git`, `.git/`, `/path/to/repo/.git` | BLOCKED (the repository's history) |
+| `rm -rf ~/project`, `worktrees/x`, `tmp/agents`, `site`, `.github`, `.gitignore` | ALLOWED (anything else) |
+| `git clean -f`, `-fd`, `-fdx`, `--force` | BLOCKED (deletes untracked files for good) |
+| `git clean -n`, `-nfd`, `--dry-run` | ALLOWED (a dry run) |
+| `git stash clear` | BLOCKED (drops every stash) |
+| `git stash pop`, `drop`, `list`, `apply` | ALLOWED |
+| `git commit -n`, `-nm msg`, `-anm msg` | BLOCKED (`-n` is `--no-verify`) |
+| `git commit -m "-n"` | ALLOWED (the `-n` is the message) |
+| `git log -n 5`, `git push -n`, `git merge -n` | ALLOWED (`-n` means something else there) |
+| `SKIP=mypy git commit -m x`, `env SKIP=mypy git push` | BLOCKED (`SKIP` skips the named pre-commit hook) |
+| `SKIP=mypy echo hi` | ALLOWED (not a commit or push) |
+| `gh api -X PUT repos/o/r/pulls/12/merge` | BLOCKED (use `doit pr_merge`) |
+| `gh api repos/o/r/pulls/12/merge` | ALLOWED (a read) |
+| `git checkout -- .`, `git restore .` | ALLOWED |
+
 #### Protected Branch Operations
 
 Force push, delete, and merge operations are only blocked when targeting protected branches (`main`, `master`).
@@ -715,6 +766,14 @@ These commands should use `doit` wrappers or require user approval:
 | `gh pr merge` | `doit pr_merge` | Enforces merge commit format: `<type>: <subject> (merges PR #XX, addresses #YY)` |
 | `uv add` | User runs manually | Dependencies require human approval - suggest package, let user run command |
 | `doit release_create*` | User runs manually | Releases require human approval - AI can help prepare but not execute |
+| `doit release_tag` | User runs manually | Releases are for a person; tagging is part of one |
+| `git push` of a version tag (`v<digit>...`, also `refs/tags/v...`, `tag v...`), `git push --tags`, `--follow-tags`, `--mirror` | User runs manually | Releasing is for a person; ask the user to run `doit release_create` |
+| `gh release create` (alias `gh release new`) | User runs manually | Same |
+| `gh workflow run` for the release or TestPyPI workflow (file name, path or workflow name) | User runs manually | Same |
+| `cz bump` (also `uv run cz`, `python -m commitizen`), except `--get-next`, `--dry-run`, `--help` | User runs manually | Same |
+| `uv publish` (except `--dry-run`, `--help`), `twine upload`, `doit package_publish`, `doit release_bump` | User runs manually | Same |
+
+`git tag`, `git push origin <branch>`, `gh release list|view|download`, `gh workflow list|view`, `gh workflow run` of other workflows, `doit release_changelog`, `doit docs_deploy` and `doit package_build` are allowed. `doit` tasks run these tools as subprocesses, which the hook does not see, so `doit release_create` and `doit release_tag` are unaffected by the extra rules.
 
 #### Governance Labels
 
@@ -723,6 +782,14 @@ Some labels are governance controls that require human approval. AI agents are b
 | Label | Reason |
 |-------|--------|
 | `ready-to-merge` | Signals human approval that PR is ready for merge. Add manually via `gh pr edit --add-label ready-to-merge` or GitHub web UI. |
+
+The hook reads the label arguments of a command the way `gh` does, and counts a label as added in these forms:
+
+- `gh pr edit` and `gh issue edit` with `--add-label V` or `--add-label=V`.
+- `gh pr create` and `gh issue create` with `--label V`, `--label=V`, `-l V`, `-lV` or `-l=V`.
+- `gh api` with `-X POST` or `-X PUT` (or the default POST when a field is given) on `issues/<n>/labels`, with the label in a `-f`, `-F`, `--field` or `--raw-field` field such as `labels[]=V`.
+
+A value may be a comma-separated list, quoted or not, and a repeated flag adds up. Labels compare case-insensitively. Removing a label (`--remove-label`, `gh api -X DELETE`), filtering by one (`gh pr list --label`), reading labels, and adding other labels are not blocked.
 
 ##### Opt-in: `ALLOW_AI_READY_TO_MERGE`
 
@@ -782,7 +849,7 @@ The hook fires on **Edit**, **Write**, and **MultiEdit** (Claude/Codex), **write
 | `copilot-hooks.json` | Any path (Copilot's env-injection vector) | Always, whatever the content |
 | `.envrc.local` | Loaded by `.envrc` on every directory entry | Always, except the two documented Bash setup commands |
 | `.envrc.local.example` | Source of the documented `cp` to `.envrc.local` | Always, whatever the content |
-| `settings.json`, `settings.local.json` | Only when parent dir is `.claude` or `.copilot` | Only when `ALLOW_AI_READY_TO_MERGE` is literally present |
+| `settings.json`, `settings.local.json` | Only when parent dir is `.claude`, `.gemini` or `.copilot` | Only when `ALLOW_AI_READY_TO_MERGE` is literally present |
 | `config.toml` | Only when parent dir is `.codex` | Only when `ALLOW_AI_READY_TO_MERGE` is literally present |
 
 The first group — shell rc files, env files, `copilot-hooks.json` and `.envrc.local` — blocks a confirmed Bash write (redirect, `tee`/`cp`/`mv`/`dd`/`ln`/`install`/`rsync`, `sed -i`, `patch`, `git apply`, `git am`) outright, whatever it writes, rather than only when the literal `ALLOW_AI_READY_TO_MERGE` string appears. That closes a gap where the shell assembles the name at run time (`v=ALLOW_AI_; echo "export ${v}READY_TO_MERGE=1" >> ~/.bashrc`) and no token ever contains the literal name (#1037, and #1051 for `.envrc.local`). The project documents two agent-runnable writes to `.envrc.local` — `cp .envrc.local.example .envrc.local` and `echo 'export ENABLE_LSP_TOOL=1' >> .envrc.local` in [AI Agent Setup](../AI_SETUP.md) — so those stay allowed, but only as the whole top-level command. Anything run before them in the same command could change what they write, such as a shell function that shadows `echo`. So could a `bash -c` wrapper that exports such a function into its payload. `.envrc.local.example` is protected too, because it is the `cp`'s source: writing it first and then copying would carry any content into `.envrc.local`. The AI CLI settings files keep the literal-name requirement, because `cp .codex/config.toml ~/.codex/config.toml` is a documented setup step that must stay allowed. A script interpreter invoked inline (`python -c`, `perl -e`, …) whose script only *mentions* a target's basename is a "might write" heuristic rather than a confirmed write, and also keeps the literal-name requirement for every target, confirmed or not.
@@ -831,7 +898,15 @@ Edit ~/.bashrc
 
 ### Adding New Patterns
 
-Edit `tools/hooks/ai/block-dangerous-commands.py`:
+Edit `tools/hooks/ai/block-dangerous-commands.py`. Tokenising lives in
+`tools/hooks/ai/command_hook/lexer.py`, reading a command's words in `commands.py` and heredoc and
+substitution payloads in `payloads.py`. Each rule category has its own part: protected files in
+`env_files.py`, git in `git_rules.py`, GitHub in `github_rules.py`, destructive commands (and the
+flags and sequences below) in `destructive.py`, process kills in `processes.py` and secret exposure
+in `exposure.py`. The environment-variable persistence checks are in `persistence.py`, the files a
+command writes in `write_targets.py` and the patch files it reads in `patch_files.py`. The entry
+file takes their names from there. `PROTECTED_BRANCHES` is in
+`git_rules.py`.
 
 ```python
 # Add a new always-blocked flag
@@ -875,5 +950,6 @@ marker; none of the probe config was kept in tracked files.
 ## Related
 
 - [AI Enforcement Principles](enforcement-principles.md) - Why and how we enforce rules in code
+- [ADR-9019](../../decisions/9019-the-dangerous-command-hook-is-a-guardrail-not-a-security-boundary.md) - The hook's scope and its size limit (`HOOK_LINE_LIMIT`, which a test in the template repository checks)
 - [AGENTS.md — When Blocked Protocol](../../../AGENTS.md#4-when-blocked-protocol) - AI agent rules for a blocked command
 - [AI Agent Setup](../AI_SETUP.md) - Setting up AI coding assistants

@@ -70,6 +70,21 @@ def _generated(name: str, root: Path) -> Path:
     return root / ".claude" / "skills" / name / "SKILL.md"
 
 
+def missing_sources(names: tuple[str, ...] = SHARED_SKILLS, root: Path = REPO_ROOT) -> list[str]:
+    """Return the names among *names* that have no `.agents/skills/<name>/SKILL.md`."""
+    return [name for name in names if not _source(name, root).is_file()]
+
+
+def unmanaged_copies(names: tuple[str, ...] = SHARED_SKILLS, root: Path = REPO_ROOT) -> list[str]:
+    """Return the directories in `.claude/skills/` whose name is not in *names*, sorted."""
+    skills_dir = root / ".claude" / "skills"
+    if not skills_dir.is_dir():
+        return []
+    return sorted(
+        entry.name for entry in skills_dir.iterdir() if entry.is_dir() and entry.name not in names
+    )
+
+
 def drifted_skills(names: tuple[str, ...] = SHARED_SKILLS, root: Path = REPO_ROOT) -> list[str]:
     """Return the names among *names* whose generated copy is missing or stale."""
     drifted = []
@@ -122,6 +137,26 @@ def task_agent_skills_sync() -> dict[str, Any]:
         if not claude_is_wired():
             console.print(verbatim("Claude is not wired in this project; nothing to sync."))
             return
+
+        missing = missing_sources()
+        if missing:
+            console.print(
+                verbatim(
+                    f"No .agents/skills/<name>/SKILL.md source for: {', '.join(missing)}. "
+                    "Remove each from SHARED_SKILLS in tools/doit/skills.py, "
+                    "or restore its source file.",
+                    "red",
+                )
+            )
+            sys.exit(1)
+
+        unmanaged = unmanaged_copies()
+        if unmanaged:
+            console.print(
+                verbatim(
+                    f"Not managed by this task (not in SHARED_SKILLS): {', '.join(unmanaged)}."
+                )
+            )
 
         if check:
             drifted = drifted_skills()

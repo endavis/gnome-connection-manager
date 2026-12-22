@@ -56,6 +56,7 @@ file. Read the output and write the body file by hand to `tmp/agents/<host>/pr-b
 - follows the template's structure, with every section filled in
 - includes `Addresses #<n>`
 - has the checklist items checked only when they are true
+- has any pasted output cleaned first. Before posting pasted output or a log excerpt in an issue, pull request or comment, remove tokens, private paths, host names, e-mail addresses and private project names.
 - ends with the host's attribution footer, when the host defines one
 
 ### Step 5: Open the PR

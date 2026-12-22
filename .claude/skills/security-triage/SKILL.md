@@ -85,7 +85,13 @@ The reason for every `# nosec`, every accepted advisory, and every pip-audit upg
 PR description, not only in this conversation: which finding, why it is safe or fixed, whether
 Step 3 upgraded a direct or a transitive package, and what Step 2 or Step 3 ruled out. A reviewer
 should not have to re-run the scanner to find out why the project still trips a bandit test or
-still depends on a package with an open advisory.
+still depends on a package with an open advisory. Before posting pasted output or a log excerpt in an issue, pull request or comment, remove tokens, private paths, host names, e-mail addresses and private project names.
+
+The reason for a `# nosec`, or for accepting an advisory of a public package, stays in the pull
+request. A finding about this project's own code or tooling that is not fixed goes the private way,
+never a public issue or pull request: file a private draft security advisory, as
+[AGENTS.md — Contribution Workflow](../../../AGENTS.md#contribution-workflow) and
+[SECURITY.md](../../../.github/SECURITY.md) describe.
 
 When the task is done, return to the `implement-issue` run, or commit and open a PR per
 `.github/CONTRIBUTING.md` — either way, make sure the PR body carries this record.

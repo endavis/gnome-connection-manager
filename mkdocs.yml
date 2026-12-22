@@ -156,6 +156,8 @@ nav:
           - ADR-9031 Project rebuildable names: decisions/9031-a-project-adds-rebuildable-names-for-worktree-removal-in-pyprojecttoml.md
           - "ADR-9032 doit code_test divides xdist workers among the user's live test runs": decisions/9032-doit-test-divides-xdist-workers-among-the-users-live-test-runs.md
           - ADR-9033 doit task names lead with the target they act on: decisions/9033-doit-task-names-lead-with-the-target-they-act-on.md
+          - ADR-9034 Managed repository settings live in one versioned file: decisions/9034-managed-repository-settings-live-in-one-versioned-file.md
+          - ADR-9035 The recorded template commit is the base of a three-way sync check: decisions/9035-the-recorded-template-commit-is-the-base-of-a-three-way-sync-check.md
   - Contents: TABLE_OF_CONTENTS.md
   - Development:
       - Tooling roles: development/tooling-roles.md

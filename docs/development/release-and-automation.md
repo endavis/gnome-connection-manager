@@ -96,7 +96,9 @@ uv run doit release_tag
 ```
 
 Both commands must be run from `main`. `doit release_create` also needs a clean
-working tree.
+working tree, and after its `git pull` local `main` must equal `origin/main`: it stops
+before creating anything when unpushed local commits or a stale `main` would otherwise
+ship in the release PR (#1457).
 `--prerelease` and `--increment` can be combined (e.g.
 `doit release_create --prerelease=alpha --increment=minor` forces a pre-release of
 the chosen bump type — see [issue #475](https://github.com/endavis/pyproject-template/issues/475)).
@@ -108,8 +110,10 @@ commitizen has an anchor version to bump from. Without one the task refuses
 and prints guidance (see [issue #448](https://github.com/endavis/pyproject-template/issues/448)).
 
 **New projects (bootstrap flow).** `tools/pyproject_template/configure.py`
-auto-seeds a `v0.0.0` tag on the root commit, so nothing else is required —
-only push it when you're ready:
+auto-seeds a `v0.0.0` tag on the root commit, so nothing else is required. The
+tag stays local: a plain `git push` does not send tags, and pushing the tag starts
+the release workflow (`release.yml` runs on every `v[0-9]+.[0-9]+.[0-9]+` tag), so push it
+only when you want that release run:
 
 ```bash
 git push origin v0.0.0
@@ -155,7 +159,7 @@ uv run doit release_create --prerelease=rc
 2. ✅ Validates `--prerelease` (must be empty, `alpha`, `beta`, or `rc`), `--issue` (must be empty or a number) and `--increment` (must be empty, `MAJOR`, `MINOR` or `PATCH`, in any case)
 3. ✅ Checks for uncommitted changes
 4. ✅ Pulls latest changes from remote
-5. ✅ **Runs governance validations** (merge commit format, issue links)
+5. ✅ **Runs governance validations** (commit subjects, issue links)
 6. ✅ Runs all quality checks (`doit code_check`)
 7. ✅ Asks commitizen for the next version (`cz bump --get-next`)
 8. ✅ Creates a `release/vX.Y.Z` branch
@@ -163,6 +167,23 @@ uv run doit release_create --prerelease=rc
 10. ✅ Pushes the branch and opens a PR titled `release: vX.Y.Z`
 
 The PR can be reviewed, discussed, and approved like any other change.
+
+#### Commit subject check
+
+Step 5 walks the first-parent history of `main` since the last tag (the last 10 commits when
+there is no tag) and checks every subject, so a squash commit, a merge commit and a direct
+commit are all covered. A subject must be `<type>[(scope)][!]: <subject>`, with the same types
+as the PR title check (`feat`, `fix`, `refactor`, `docs`, `test`, `chore`, `ci`, `perf`,
+`release`). A subject that is not conventional blocks the release, and every such subject is
+printed in full. A conventional subject with no PR reference (`(#N)` or `(merges PR #N)`) only
+warns. GitHub's own `Merge commit from fork` is accepted with a warning that it is not in the
+changelog.
+
+Merged history on `main` cannot be edited, so rewriting it is not the answer. If the subjects
+are acceptable, run `doit release_create --accept-subjects`: the bad subjects are printed as a
+warning and the release continues. The release PR's own `release:` commit passes next time,
+because the tag is placed on the release commit and only commits after the last tag are
+checked.
 
 ### Step 2: Tag the release (`doit release_tag`)
 
@@ -178,10 +199,14 @@ uv run doit release_tag
 
 1. ✅ Verifies you're on the `main` branch
 2. ✅ Pulls latest changes
-3. ✅ Finds the most recently merged `release: vX.Y.Z` PR
+3. ✅ Finds the most recently merged `release/` PR into `main` (the latest `mergedAt` among the PRs whose head branch starts with `release/`)
 4. ✅ Extracts the version from the PR title (falls back to the branch name)
 5. ✅ Creates the git tag `vX.Y.Z` on the release PR's merge commit, saying so when `main` has moved past it
 6. ✅ Pushes the tag, which triggers the publish workflow
+
+`doit package_publish` (the local publish path) first requires a clean working tree and a
+release tag on `HEAD` that matches the project's `[tool.commitizen] tag_format`, then
+empties `dist/` before `uv build`, so a stale artifact is never uploaded (#1457).
 
 ### Pre-releases (TestPyPI)
 
@@ -304,6 +329,10 @@ point, missing `py.typed`) fails the build step rather than reaching PyPI. See
 
 ## GitHub Environments & Trusted Publishing
 
+`release.yml` runs only for a tag named `vX.Y.Z`: its first job, `guard`, fails any other run, so a manual
+run from a branch cannot publish (#1442). To run a release again, start the workflow by hand with the tag
+as its ref; a second run for a tag that already has a GitHub release fails at `gh release create`.
+
 The release and TestPyPI publish workflows (`.github/workflows/release.yml`
 and `.github/workflows/testpypi.yml`) authenticate to PyPI and TestPyPI via
 **OpenID Connect trusted publishing**. That flow requires two GitHub
@@ -317,7 +346,8 @@ succeed:
 
 The environments are created empty — no protection rules, reviewers, or
 tag patterns are applied. The release workflows already restrict
-publishing on the Git-tag level (only `v*` tags trigger them), so layered
+publishing on the Git-tag level (`release.yml` runs for `vX.Y.Z` tags, `testpypi.yml` for PEP 440
+prerelease tags), so layered
 tag-pattern protection on the environment itself is a reasonable future
 enhancement but not a blocker for publishing.
 
@@ -396,6 +426,8 @@ Once all three sides are registered, pushing a `v*` tag (via `doit
 release_create` followed by `doit release_tag`) triggers the publish workflow,
 which authenticates via OIDC and uploads the built distribution.
 
+**Pinning.** `pypa/gh-action-pypi-publish` is pinned to the commit of a released version (`# vX.Y.Z` comment) like every other action, in `release.yml` and `testpypi.yml`. Dependabot's `github-actions` ecosystem updates the pin as it does the others.
+
 **Further reading**
 
 - [PyPI docs: Trusted Publishing](https://docs.pypi.org/trusted-publishers/)
@@ -471,8 +503,10 @@ doit pr_merge
 # Merge specific PR by number
 doit pr_merge --pr=123
 
-# Keep the branch after merge (default deletes it)
-doit pr_merge --delete-branch=false
+# Keep the branch (and its worktree) after merge (default deletes it)
+doit pr_merge --keep-branch
+# (GitHub still deletes the remote branch if the repository's "Automatically delete
+# head branches" setting is on, as it is in the template.)
 
 # Automatically close linked issues after merge
 doit pr_merge --auto-close
@@ -482,7 +516,7 @@ doit pr_merge --auto-close
 
 1. **Checks the base branch** - Refuses a PR that does not target the default branch, so nothing merges into another branch
 2. **Validates PR title** - Ensures the title follows conventional commit format (`<type>: <subject>`)
-3. **Extracts linked issues** - Parses PR body for `addresses #XX`
+3. **Extracts linked issues** - Parses the PR body for `Addresses #XX` lines (see [Linking Issues in PRs](#linking-issues-in-prs))
 4. **Formats merge commit** - Creates a standardized commit message with PR and issue references
 5. **Squash merges** - Uses squash merge to maintain clean history
 6. **Deletes branch** - Removes the source branch after merge (default behavior)
@@ -507,14 +541,20 @@ refactor: extract helper functions (merges PR #105, addresses #50)
 
 ### Linking Issues in PRs
 
-In your PR body, use the `Addresses` keyword to link issues:
+In your PR body, link each issue with a line that starts with `Addresses #N`. This section is the one description of the rule; `doit pr_merge` and the Validate Issue Link check of `pr-checks.yml` apply it the same way.
 
 | Keyword | Effect | Use When |
 |---------|--------|----------|
 | `Addresses #XX` | Included as `addresses #XX` in merge commit | PR relates to the issue |
 
 > [!NOTE]
-> The `Addresses #XX` keyword is case-sensitive and must be placed at the start of a line to be correctly parsed by `doit pr_merge`. Mid-sentence references or different capitalizations are ignored to prevent misattribution.
+> The form is a line that starts with `Addresses #N`: capital A, nothing before it on the line. Write one such line per issue; a body may have several.
+>
+> - HTML comments are ignored by both `doit pr_merge` and the PR check, so the `Addresses #(issue)` placeholder in the PR template links nothing until you fill it in. An unclosed `<!--` hides the rest of the body.
+> - Text inside a code block is still matched (by design; `TestExtractLinkedIssues` records it).
+> - Other forms are not found by `doit pr_merge`: lowercase `addresses #N`, a mid-sentence `This PR Addresses #N`, a bare `#N`, `Closes`/`Fixes`/`Part of #N`, `Addresses: #N`. The PR check rejects them too, and its failure message names the near miss it sees.
+> - Only the first number on a line counts: `Addresses #1, #2` links `#1`. Put each issue on its own line.
+> - The check's only exemptions are PRs from a `release/v*` branch and PRs opened by `dependabot[bot]`.
 
 **Example PR body:**
 ```markdown
@@ -698,7 +738,7 @@ This produces two files in the `tmp/` directory:
 
 SBOMs are automatically generated and attached to every GitHub release:
 
-1. During the **build** job, `cyclonedx-py` generates both JSON and XML SBOMs
+1. During the **build** job, the built wheel is installed alone into a scratch environment and `cyclonedx-py` generates both JSON and XML SBOMs from it, so the SBOM lists the package's runtime dependencies and not the dev or security tools used to build it
 2. The SBOM files are uploaded as a separate `sbom` artifact (the `dist` artifact is wheels + sdist only, so twine in the publish jobs does not reject the SBOM files as `InvalidDistribution`)
 3. After publishing to PyPI, the **github-release** job downloads the `sbom` artifact and attaches both SBOMs to the GitHub release as downloadable assets
 
@@ -806,9 +846,8 @@ The template includes pre-commit hooks that run on every commit:
 # .pre-commit-config.yaml
 hooks:
   - ruff-format: Auto-format Python code
-  - ruff-check: Lint and auto-fix issues
-  - mypy: Type checking (strict mode)
-  - tests: Run test suite
+  - ruff: Lint and auto-fix issues
+  - mypy: Type checking (runs `doit code_type_check`)
   - check-branch-name: Enforce branch naming convention
 ```
 
@@ -876,6 +915,11 @@ BREAKING CHANGE: Plugin registration API has changed.
 Plugins must now implement the new PluginProtocol interface.
 See docs/template/migration.md for upgrade instructions."
 ```
+
+In a squash merge only the PR title is the commit subject, so a `!` on the subject of one of the
+PR's commits does not mark the release as breaking. A `BREAKING CHANGE:` footer in a commit body
+does: it stays at the start of a line in the squash body and `cz bump` reads it (see
+[CONTRIBUTING](../../.github/CONTRIBUTING.md#breaking-changes)).
 
 ## Environment Configuration
 

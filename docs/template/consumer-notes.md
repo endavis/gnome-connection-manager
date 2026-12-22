@@ -19,6 +19,29 @@ Read it after `bootstrap.py --sync` and before adopting drift. It is also linked
 
 ## Breaking
 
+### `manage.py repo` and the wizard apply the committed settings file
+
+**What changed.** Repository settings, security features, branch rules, CodeQL default setup and
+the Pages source are in `.github/repo-settings.toml`. `manage.py repo` and the setup wizard apply
+that file and no longer read the template repository's live settings or labels (#1487, ADR-9034).
+`doit repo_settings_sync` applies it on its own; `doit repo_settings_check` compares it with the
+live repository and changes nothing.
+
+**Who breaks.** A project that syncs `tools/pyproject_template/` without the new files:
+`manage.py repo` now returns 1 before sending anything when `.github/repo-settings.toml`,
+`.github/labels.yml` or `uv` is missing. It no longer changes the repository description, and the
+label step no longer falls back to the template's labels.
+
+**What to do.**
+
+1. Adopt `.github/repo-settings.toml`, `.github/labels.yml`, `tools/doit/repo_settings_file.py`,
+   `tools/doit/repo_sync.py` and `tools/doit/github.py` together.
+2. Run `doit repo_settings_check` and edit the file to keep your own values. A key you leave out is
+   not managed.
+3. Preview with `doit repo_settings_sync --dry-run`, then apply it with `doit repo_settings_sync`.
+4. Know that the wizard now applies the settings, labels and branch rules after its last push to
+   `main`, so an aborted run leaves all three unapplied until `manage.py repo` is run.
+
 ### Every doit task was renamed to `<target>_<action>`, with no aliases
 
 **What changed.** Every doit task except `default` is now named for the target it acts on, then
@@ -124,6 +147,138 @@ where an implicit trust assumption should not be extended. See
 [install-tools framework](../development/install-tools-framework.md) and ADR-9015.
 
 ## Needs a one-off action
+
+### `[security]` gains `vulnerability_alerts`
+
+`.github/repo-settings.toml` accepts `vulnerability_alerts = "enabled"` or `"disabled"` (#1505).
+`doit repo_settings_sync` turns Dependabot alerts on or off before it sets Dependabot security
+updates, and `doit repo_settings_check` compares it. A key you leave out is not managed. After
+syncing `tools/doit/repo_settings_file.py` and `tools/doit/repo_sync.py`, set the key in your own
+file or leave it out.
+
+### The dangerous-command hook is now an entry file plus a `command_hook/` directory
+
+**Who.** Every project that copies `tools/hooks/ai/block-dangerous-commands.py`.
+
+**What changed.** The hook's lexer, command reader and payload readers moved into
+`tools/hooks/ai/command_hook/` (#1489). `block-dangerous-commands.py` is still the file every host
+starts, and the launcher is unchanged.
+
+**What to do.** Take `tools/hooks/ai/command_hook/` together with `block-dangerous-commands.py`,
+from the same template version. If the directory or a file in it is missing, the hook blocks every
+command and edit it receives, and the reason names the missing part. A copy of the hook kept
+elsewhere needs the directory too. A project that changed the hook moves its changes to the module
+that now holds that code.
+
+### A package `tests/` directory needs `tests` on pytest's path and its own mypy options
+
+**Who.** Projects whose `tests/` directory holds an `__init__.py` file.
+
+**What changed.** The shipped tests import shared helpers by bare name (`from agent_roster import ...`). With an `__init__.py` in `tests/`, pytest stopped putting `tests/` on `sys.path`, so collection failed with `ModuleNotFoundError`. `pyproject.toml` now sets `pythonpath = [".", "tests"]` under `[tool.pytest.ini_options]` (#1448). The template's `[tool.mypy]` table is unchanged: a package `tests/` sets its own mypy options (#1351).
+
+**What to do.** Keep the pytest `pythonpath` setting. For mypy, add one of these to `[tool.mypy]`; each was checked with `mypy src/ tools/ tests/` on a copy of the template with an `__init__.py` in `tests/`:
+
+- `mypy_path = ["src", "tests"]` and `explicit_package_bases = true`, which resolve the helpers.
+- `mypy_path = "src"`, `explicit_package_bases = true` and `ignore_missing_imports = true`, which treat the helpers as `Any`.
+
+### `--delete-branch=false` never worked: `pr_merge` takes `--keep-branch`
+
+**Who.** Anyone who followed the docs to keep a branch after a merge.
+
+**What changed.** doit rejected `--delete-branch=false` ("must not have an argument"). `doit pr_merge`
+now takes `--keep-branch` (#1451). It also keeps the branch's worktree and local branch, and says so.
+
+**What to do.** Replace `--delete-branch=false` in your scripts and docs. If the repository setting
+"Automatically delete head branches" is on, GitHub deletes the remote branch anyway.
+
+### The dangerous-command hook now starts through a launcher on Claude and Codex
+
+**What changed.** `.claude/settings.json` and `.codex/config.toml` now start the dangerous-command
+hook through `tools/hooks/ai/block-dangerous-commands.sh`, as Copilot and Antigravity already did
+(#1429). The launcher turns an abnormal hook exit into a deny.
+
+**What to do.** Sync the launcher together with `.claude/settings.json` and `.codex/config.toml`.
+If you customised those two files, re-apply the new command by hand. In Codex, review and trust
+the changed hooks again in an interactive session: Codex stores trust per hook by hash (see
+[Codex requires hook trust](../development/ai/command-blocking.md#codex-requires-hook-trust)).
+
+### The AI guardrails treat `.envrc.local` and `.env` files as credential files
+
+**Who.** Projects whose agents read `.envrc.local`, `.env` or `.env.<name>`, or run `gh auth token`.
+
+**What changed.** `tools/hooks/ai/block-dangerous-commands.py` now blocks file readers (`cat`, `head`,
+`grep` and the others it lists) pointed at those files, and blocks `gh auth token` and
+`gh auth status --show-token`. `.envrc.local.example`, `.env.example`, `.env.sample`, `.env.template`,
+`.env.dist` and `.envrc` stay readable, and so do `cp .envrc.local.example .envrc.local` and the documented
+`echo ... >> .envrc.local` line. `.claude/settings.json` gains `permissions.deny` rules for the Read tool
+on the same files (#1428).
+
+**What to do.** Adopt the sync of both files. If you already have a `permissions` block in
+`.claude/settings.json`, merge the `deny` entries into it. An agent that needs a value from one of these
+files should ask you for it, or you can run the command yourself.
+
+### `--version` crashes when the PyPI name differs from the import name
+
+**Who.** A project configured with a PyPI name that differs from its import name, such as
+`my-tool` and `mytool`. Names that differ only in `-` and `_` are not affected.
+
+**What changed.** The shipped CLI used `@click.version_option(gnome_connection_manager="gnome_connection_manager")`, which
+configuration turned into the import name. click looks that up as an installed distribution, so
+`--version` raised `RuntimeError: 'mytool' is not installed` and `tests/test_cli.py::test_version_option`
+failed (#1419). The template now passes `version=__version__`, which needs no lookup.
+
+**What to do.** In `src/<your_package>/cli.py`, add `from <your_package> import __version__` and
+change the decorator to `@click.version_option(version=__version__)`. Adopt the sync of
+`docs/usage/cli.md` if you keep it.
+
+### `cleanup --all` now records the removed paths in `sync-exclude.toml`
+
+**Who.** Any project that already ran `cleanup --all` (or the wizard, which runs it), and so has
+no `tools/pyproject_template/`, `docs/template/` or `tools/doit/template_clean.py`.
+
+**What changed.** `cleanup --all` keeps `.config/pyproject_template/` and records the paths it
+removes in `sync-exclude.toml` (#1406). The shipped doc tests read that file: a doc may name a
+shed task such as `template_clean`, and a file deleted but not yet committed is no longer
+scanned. Before this, those tests failed in a cleaned project.
+
+**What to do.** Create or extend `.config/pyproject_template/sync-exclude.toml` with the five
+patterns `docs/template/*`, `tools/pyproject_template/*`, `tools/doit/template_clean.py`,
+`bootstrap.py` and `README.template.md`, keeping any entries you already have. Then adopt the
+updated shipped tests and helper (`tests/doc_scan.py`, `tests/test_doc_doit_commands.py`,
+`tests/test_instruction_pointers.py`, `tests/test_security_triage_skill.py`) through a normal sync.
+
+### `cleanup --setup` now records the removed paths, fixes the nav and the TOC
+
+**Who.** Any project that ran `cleanup --setup`, and so has no `bootstrap.py`,
+`tools/pyproject_template/setup_repo.py`, `docs/template/new-project.md` or
+`docs/template/migration.md`.
+
+**What changed.** `cleanup --setup` now records those four exact paths in `sync-exclude.toml`,
+removes only the two deleted pages from the `mkdocs.yml` nav and regenerates
+`docs/TABLE_OF_CONTENTS.md` (#1415). Before this, `test_documented_paths_exist` failed on the
+four paths and `mkdocs build --strict` failed on the two nav lines. In the drift check an entry is
+ignored for a file that is present only for `setup_repo.py` (and the `cleanup --all` suite glob), so
+a copy `bootstrap.py --sync` reinstalls is reported; the other three entries keep meaning "skip
+this file".
+
+**What to do.** Add the four paths to `.config/pyproject_template/sync-exclude.toml`, keeping any
+entries you have, delete the two `mkdocs.yml` nav lines for the new-project and migration pages, and run `uv run python tools/generate_doc_toc.py`. Then adopt the updated
+shipped tests through a normal sync.
+
+### `manage.py repo` now requires `ci-complete` as well as `require-label`
+
+**Who.** Any project that runs `python tools/pyproject_template/manage.py repo` after syncing.
+New projects created by the wizard already get the new rules.
+
+**What changed.** The `main` ruleset it applies is now defined in code (`MAIN_RULESET`) rather
+than copied from the template's live rulesets. It requires the `require-label` and `ci-complete`
+status checks (strict), and repository admins may bypass it on pull requests only (#1403).
+
+**What to do.** Confirm `ci-complete` exists first: your `.github/workflows/ci.yml` must have a
+`ci-complete` job (`if: always()`, `needs` every CI job) and run on `pull_request` to `main`
+with no path filter. Otherwise no PR can merge, because the required check never reports. Then
+run `manage.py repo`. The run replaces the ruleset it matches (by name, or by covering the
+default branch) with `MAIN_RULESET`, so re-add any local differences afterwards.
 
 ### `manage.py repo` now disables CodeQL default setup
 
@@ -251,7 +406,141 @@ types (`pre-commit uninstall -t post-checkout -t post-merge`, a no-op if they we
 `doit code_check` and `doit code_test` now warn instead, without failing, when `uv.lock` has drifted from the
 installed environment.
 
+### The pre-commit mypy hook runs `doit code_type_check`
+
+**Who.** Any project that ran `cleanup --setup` or `cleanup --all` and has not yet synced
+`.pre-commit-config.yaml`.
+
+**What changed.** The `mypy` hook's entry was `uv run mypy src/ tools/ tests/ bootstrap.py`.
+Cleanup deletes `bootstrap.py`, so mypy exited 2 with `bootstrap.py: error: Cannot read file`
+on every commit that included a Python file. The entry is now `uv run doit code_type_check`,
+which treats `bootstrap.py` as optional (#1407).
+
+**What to do.** Adopt the `.pre-commit-config.yaml` change from the sync. If you keep a local
+copy, replace the `mypy` hook's `entry` with `uv run doit code_type_check`.
+
 ## Behaviour you will notice
+
+### `check` groups files by who changed them
+
+**Who.** Anyone who runs `manage.py check` before a sync.
+
+**What changed.** `manage.py check` now compares three versions by default. It downloads the template at the commit your `settings.toml` records, and lists each file as changed in the template only, in both, added, removed or renamed, or changed in your project only. It makes no GitHub API call and changes nothing. Without a recorded commit, or if the old archive cannot be downloaded, it says why and shows the plain report (#1488). `--no-three-way` gives the old report, and `--show-project-changes` lists the files only your project changed. A change you skip at `sync` is not listed again: `sync` records the reviewed commit, so the skipped file is then "changed in your project only". `--no-three-way` still lists it.
+
+**What to do.** Nothing; use `--no-three-way` if a script reads the old report. Both template trees are first configured with your project's values, so a placeholder you replaced is not a difference. `configure` now records those values in `.config/pyproject_template/configured.toml` the first time it configures a project; commit it, and edit it by hand if you rename the project. A project configured earlier has no such file, and the values are inferred from `pyproject.toml`, `mkdocs.yml`, `.github/SECURITY.md` and the git remote; the check names any it cannot find.
+
+### Skill tests check commands and structure instead of wording
+
+**Who.** Any project that syncs the tests for the shared skills, or has skills of its own in `SHARED_SKILLS`.
+
+**What changed.** `tests/test_skill_structure.py` now checks every shared skill: the command hook allows each command in its code blocks, each `doit` command names a real task and real options, steps are numbered in order and each referenced step exists, each quoted section heading exists in a file that the same paragraph names, each `[tool.…]` table exists in `pyproject.toml`, and the list in `docs/development/ai/slash-commands.md` names the same skills as `SHARED_SKILLS`. The other skill tests no longer look for exact sentences. `tests/test_security_triage_skill.py` now also fails on a `# nosec` that names no test ID. The tests for docs pages and agent files follow the same rule: they compare files with each other and check the commands, files and skills that a page names. `tests/test_ai_setup_skill_sources.py` fails when the Codex or Copilot section of `AI_SETUP.md` or `slash-commands.md` names a skill that does not exist (#1486).
+
+**What to do.** Take `tests/skill_doc.py` together with the skill tests. In `slash-commands.md`, the list starts with "The workflow skills" instead of a number; keep it equal to `SHARED_SKILLS`. Add the test ID to a `# nosec` that has none. If you removed a tool table that a skill names, remove it from the skill too. Remove `/copilot-plan`, `/codex-implement` and the other plan and implement names from the two docs if you still have them: those skills were replaced by `implement-issue`.
+
+### `install_gh` finds the macOS file, and a failed download keeps the installed tool
+
+**Who.** Anyone who runs `doit install_gh`, and any project that syncs `tools/doit/install_tools.py` or calls `download_github_release_binary`, `download_and_extract_archive` or `install_tool`.
+
+**What changed.** `install_gh` now asks for `gh_<version>_linux_<arch>.tar.gz` on Linux and `gh_<version>_macOS_<arch>.zip` on macOS, for amd64 and arm64. Before, macOS asked for a file that is not published. Every download now goes to a temporary file in the install directory, is checked against the digest there, gets its executable bit, and only then replaces the final path. A failed download or digest check removes the temporary file and leaves the version installed before as it was (#1468). The rules for when a digest is required are unchanged.
+
+**What to do.** Nothing, unless a test of yours asserts that `urlretrieve` was called with the final path: it is now called with a temporary file beside it. A project with its own `install_gh` can pass `url_template` as a `{"linux": ..., "darwin": ...}` mapping.
+
+### The piped new-project command reads its answers from the terminal
+
+**Who.** Anyone who starts a new project with `curl ... bootstrap.py | python3`.
+
+**What changed.** The wizard used to stop at its first question with `EOFError`, because the script itself was on standard input. `bootstrap.py` now reads the answers from the controlling terminal. With no terminal, or on Windows, it stops before changing anything and says what to run (#1450). `--sync` is unchanged.
+
+**What to do.** Nothing at a terminal. In CI or a container without one, download the script and run it: `curl -sSLo bootstrap.py https://raw.githubusercontent.com/endavis/pyproject-template/main/bootstrap.py && python3 bootstrap.py`.
+
+### The status lines cache the GitHub login in `tmp/`
+
+**Who.** Any project that syncs `.claude/statusline-command.sh`, `tools/statusline/agy-statusline.sh`
+or `tools/doit/git.py`.
+
+**What changed.** Neither status line runs `gh api user` on every refresh any more (#1454). Both use a
+new helper, `tools/statusline/gh-login.sh`, which keeps the login in `tmp/.statusline-gh-login` for a
+day, stops a lookup after 3 seconds, and waits 5 minutes after a failed one. A missing `tmp/` is created
+only when git ignores it. Worktree removal by `doit pr_merge` treats these files as rebuildable.
+
+**What to do.** Sync the helper with the two scripts; without it the login is left out. Nothing else.
+
+### `release_create`, `release_tag` and `package_publish` check their inputs
+
+**Who.** Any project that uses these doit tasks.
+
+**What changed.** `release_create` stops when local `main` differs from `origin/main` after its pull.
+`release_tag` picks the latest merged `release/` PR into `main` instead of the first one listed.
+`package_publish` needs a clean tree and a release tag on `HEAD` matching your `tag_format`, and
+empties `dist/` before building (#1457).
+
+**What to do.** Keep no local commits on `main` when you run `release_create`; merge them through a pull
+request first. Run `package_publish` only from the checked-out release tag.
+
+### `release.yml` runs only for a `vX.Y.Z` tag
+
+**Who.** Any project that syncs `.github/workflows/release.yml`.
+
+**What changed.** A new first job, `guard`, fails unless the run is for a tag named exactly
+`vX.Y.Z`. Before, a manual run from a branch built and published that commit and created a GitHub
+release named after the branch (#1442). Every other job depends on the guard.
+
+**What to do.** Nothing for a tag push. To run a release again, start the workflow by hand and choose
+the tag as its ref. A branch is refused, even one named `v1.2.3`. A second run for a tag whose GitHub
+release exists fails at `gh release create`.
+
+### Dependabot auto-merge no longer treats an unknown update type as eligible
+
+**Who.** Any project that uses `.github/workflows/dependabot-automerge.yml`.
+
+**What changed.** A dependabot PR whose update type is empty is now skipped for human review instead of
+qualifying (#1443). When auto-merge is enabled without the App token, the sticky comment now says the
+`ready-to-merge` label was added with `GITHUB_TOKEN`, so the Merge Gate does not run again by itself.
+
+**What to do.** Adopt the workflow and its docs from the sync. Without the App token, remove and re-add
+`ready-to-merge` on the PR to start the Merge Gate.
+
+### The command hook blocks more destructive and hook-skipping commands
+
+**Who.** Any project that uses the AI command hook (`tools/hooks/ai/block-dangerous-commands.py`) and
+whose agent runs these commands.
+
+**What changed.** The hook now judges these by what they do, not by how the options are spelled. It
+blocks a recursive forced `rm` of `/`, the home directory (`~`, `$HOME`, the literal path) or the
+repository's `.git`; `git clean` with force (a dry run stays allowed); `git stash clear`;
+`git commit -n`; `SKIP=<hook>` before `git commit` or `git push`; and `gh api -X PUT` on a pull
+request's `/merge` endpoint, which points to `doit pr_merge`. `rm -rf` of any other path, `git checkout -- .`,
+`git restore .` and `git stash pop` are still allowed.
+
+**What to do.** Adopt the hook and its tests from the sync. Run a blocked command yourself when you mean it,
+for example `git clean -fd` in your own terminal, or use the `doit` task the block message names.
+
+### `doit release_create` checks every commit subject since the last tag
+
+**Who.** Any project that cuts releases with `doit release_create`.
+
+**What changed.** The governance step used to check only merge commits, so squash-merged history was
+never checked. It now checks the first-parent subject of every commit since the last tag. A subject
+without a conventional type blocks the release; a conventional subject with no PR reference warns.
+
+**What to do.** Nothing for conventional history. If the check lists subjects on `main`, which cannot
+be edited, run `doit release_create --accept-subjects` to continue with a warning.
+
+### Breaking-change detection requires a `BREAKING CHANGE:` footer in a commit
+
+The `Breaking Change Detection` workflow used to accept any mention of "breaking change" in the PR
+description. It now reads the PR's commit messages and looks for a `BREAKING CHANGE: <text>` footer, the
+form commitizen uses. A PR that passed on the old wording fails when griffe reports an API break and no
+commit carries the footer. Fix it by adding the footer, as its own paragraph and in exactly that case, to a
+commit message.
+
+### Small CI and release workflow fixes
+
+**Who.** Any project that syncs `breaking-change-detection.yml`, `release.yml`, `testpypi.yml`, `ci.yml` or `dependabot-blocked-label.yml`.
+
+**What changed.** Breaking-change detection installs griffe from `uv.lock` (`uv sync --frozen --extra dev`, griffe comes with `mkdocstrings[python]`; dependabot's uv updates move it), fails the job with its own message when griffe crashes instead of reporting a breaking change, and on a fork PR writes the result to the job summary when it cannot comment. The publish action is pinned to a commit. The release SBOM lists the package and its runtime dependencies only. `ci.yml` lists a single supported Python once. The blocked-label workflow fails on a real `gh` error (#1459).
+
+**What to do.** If you removed `mkdocstrings` from the dev extra, add griffe to a dependency group so the lock holds it. Nothing else.
 
 ### The uv cache is uv's default, no longer `tmp/.uv_cache`
 
@@ -354,6 +643,110 @@ Without `.github/workflows/release.yml`, `doit release_tag` no longer tells you 
 Actions or check TestPyPI/PyPI — it says the tag is the release, since nothing builds or publishes
 from it. If you patched this locally (as gnome-connection-manager did in endavis/gnome-connection-manager#306), drop your patch; the
 template now carries the condition.
+
+### `doit pyproject_format` adds a classifier for a Python you do not support
+
+**Who.** Any project that runs `doit pyproject_format` (the new-project wizard does).
+
+**What changed.** `pyproject-fmt` derives `Programming Language :: Python :: 3.x` classifiers from
+`requires-python` and the newest Python it knows, so it added `3.15` while the supported range ended
+at `3.14`. `tests/test_python_versions_agree.py` then failed, and so did `doit code_check` (#1418).
+The template now sets `generate_python_version_classifiers = false`, and a new test,
+`tests/test_pyproject_fmt_classifiers.py`, checks the classifiers survive `pyproject-fmt`.
+
+**What to do.** Add this to your `pyproject.toml`, and adopt the new test:
+
+```toml
+[tool.pyproject-fmt]
+generate_python_version_classifiers = false
+```
+
+If `doit pyproject_format` already added an unsupported classifier, delete that line. The task also
+reports as failed whenever it changes the file, because `pyproject-fmt` exits 1 then; that is expected.
+
+### The usage helper passes request headers to `curl` on standard input
+
+**Who.** Projects that wired in `tools/statusline/claude-usage.sh`.
+
+**What changed.** The helper now calls `curl --config -` and writes the request headers to its standard
+input, so they are not command-line arguments (#1431). Output, the 5-second limit, the cache and the `?`
+fallback are unchanged.
+
+**What to do.** Nothing, unless you edited that script: copy the new `curl` call, and adopt the updated
+`tests/test_statusline_claude_usage.py`.
+
+### Skills post generated text from a file
+
+**Who.** Projects that keep their own copies of the planning, review or merge skills.
+
+**What changed.** Skills and commands that post generated text (a plan, a review, a merge note) with
+`gh issue comment` or `gh pr comment` now write it with the host's file tool to
+`tmp/agents/<host>/<name>-<number>.md`, pass `--body-file=<path>`, then delete the file
+(#1430). `tests/test_skills_body_file.py` scans the skill,
+command and prompt files and fails on an inline `--body` or `-b` in those commands.
+
+**What to do.** If your project keeps its own copies of these skills or commands, change each
+posting step to write the text to `tmp/agents/<host>/` and use `--body-file`, then adopt the test.
+
+### The command hook covers every release command
+
+**Who.** Projects whose AI agents publish packages or start releases.
+
+**What changed.** The command hook leaves these to a person (#1427): pushing a version tag, `git push --tags`,
+`gh release create`, `gh workflow run` for the release or TestPyPI workflows, `cz bump`, `uv publish`,
+`twine upload`, `doit package_publish` and `doit release_bump`. See
+[AI Command Blocking](../development/ai/command-blocking.md#blocked-workflow-commands).
+
+**What to do.** Run those commands yourself. If you renamed `release.yml` or `testpypi.yml`, edit
+`_RELEASE_WORKFLOWS` in `tools/hooks/ai/block-dangerous-commands.py`.
+
+### A failed `gh` create is no longer repeated
+
+**Who.** Projects that run `doit issue_create`, `doit pr_create` or the Actions-policy setup.
+
+**What changed.** The `gh` retry now treats a 5xx number as a failure only when it is an HTTP status, so an
+issue number or hash in an error no longer triggers it (#1446). A create (`gh issue create`,
+`gh pr create`, `gh api` with POST) is retried only when the connection was never made (could not resolve
+host, connection refused). After an HTTP 5xx, a reset or a timeout it is sent once, because the server may
+have made it, and the task tells you to check before running it again.
+
+**What to do.** After such a message, look for the issue or PR on GitHub, then run the task again only if it is missing.
+
+### `check` lists files the template removed or renamed
+
+**Who.** Any project that runs `manage.py check` and has a recorded sync commit.
+
+**What changed.** `check` now has a section for files the template deleted or renamed since your last
+sync that your project still has, each marked as the same as or different from the template's old
+version (#1453). Before, a file the template dropped never appeared, because the check only walked the
+template's current files. It asks GitHub's compare API, and downloads the recorded commit when that
+answer cannot be trusted. When neither works, or no sync commit is recorded, it prints one note and
+carries on.
+
+**What to do.** Nothing is deleted for you. Triage each file in the sync plan; the repo admin decides
+whether to remove it. A file is listed only until your next sync.
+
+### The PR issue-link check accepts only `Addresses #N` at the start of a line
+
+**Who.** Projects whose PRs link their issue some other way, and that keep the template's `pr-checks.yml`.
+
+**What changed.** The Validate Issue Link check used to pass on `addresses #N` anywhere in the body, any bare `#N`, or a `#N` in the title, while `doit pr_merge` found only a line starting with `Addresses #N`. The check now accepts exactly what `doit pr_merge` finds, and HTML comments in the body are ignored by both (#1458). A PR that used another form, such as `addresses #N` in the middle of a line, a bare `#N` or the number in the title, now fails the check.
+
+**What to do.** Write `Addresses #N` at the start of a line in the PR body, capital A, one line per issue. See [Linking Issues in PRs](../development/release-and-automation.md#linking-issues-in-prs).
+
+### Five small tooling corrections
+
+**Who.** Any project that runs `doit code_cleanup`, `doit install_direnv`, `manage.py check` or the Claude/Codex ruff hook, or that copied `[tool.commitizen]` from the template (#1460).
+
+**What changed.**
+
+- `doit code_cleanup` deletes only `.coverage` and `.coverage.<suffix>` data files. A `.coveragerc` stays.
+- `doit install_direnv` downloads the published asset for Linux and macOS, amd64 and arm64, and no longer tries Homebrew first.
+- `manage.py check` reads the package name from the recorded settings, then `pyproject.toml`, and uses the first directory under `src/` only as a fallback. `command_exists` in the template tooling uses `shutil.which`.
+- The hook that formats an edited file runs `uv run --no-sync`, so it never changes the environment. It still does nothing when ruff or the environment is missing.
+- `bump_pattern` and `bump_map` are gone from the template's `[tool.commitizen]`. The installed commitizen produced the same next version and changelog without them in every case tried, `!` and `BREAKING CHANGE:` footers included.
+
+**What to do.** Nothing is required. If your own `pyproject.toml` still carries the two commitizen keys you may delete them, unless you rely on a custom value.
 
 ## Adding to this page
 

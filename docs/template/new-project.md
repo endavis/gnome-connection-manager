@@ -27,27 +27,46 @@ The fastest way to create a new project:
 curl -sSL https://raw.githubusercontent.com/endavis/pyproject-template/main/bootstrap.py | python3
 ```
 
+It asks its questions on the terminal. With no terminal (CI, some containers, Windows), download the script and run it: `curl -sSLo bootstrap.py https://raw.githubusercontent.com/endavis/pyproject-template/main/bootstrap.py && python3 bootstrap.py`.
+
 ### What It Does
 
 The bootstrap script (`setup_repo.py`) automates the entire setup:
 
 1. **Creates GitHub repository** from the template
-2. **Configures repository settings**:
-   - Disables wiki and projects (optional features)
-   - Enables issues and discussions
-   - Sets merge options (squash, delete branch on merge)
-3. **Sets up branch protection** for `main`:
-   - Requires PR reviews
-   - Requires status checks to pass
-   - Prevents force pushes
-4. **Replicates labels** from the template repository
-5. **Runs placeholder replacement** (`configure.py`)
-6. **Clones the repository** locally
-7. **Removes the template management suite** (`tools/pyproject_template/`,
+2. **Clones the repository** locally
+3. **Runs placeholder replacement** by calling `configure.py`'s `run_configure`, the
+   same code `manage.py configure` runs. The wizard has no replacement logic of its own.
+   If configuration fails, provisioning stops: nothing is committed, the suite stays, no
+   settings, labels or branch rules are applied, and the wizard prints the clone's path
+   and the commands to finish by hand
+4. **Installs dependencies and the pre-commit hooks**
+5. **Removes the template management suite** (`tools/pyproject_template/`,
    `docs/template/`, `bootstrap.py`) so your consumer project owns a clean
-   tree. If you later want ongoing template sync, reinstall the suite with
+   tree, and keeps `.config/pyproject_template/settings.toml`: the template commit and
+   date the project was made from, written into the same commit as the removal, together
+   with `sync-exclude.toml`, which lists the removed paths. If you
+   later want ongoing template sync, reinstall the suite with
    `bootstrap.py --sync` (see [Keeping Up to Date](updates.md)).
-8. **Prints next steps** checklist
+6. **Applies the project's committed settings**, after the last push to `main`. Every value
+   comes from the clone's own files, never from the live template repository:
+   - The repository settings and security features (`.github/repo-settings.toml`): which
+     features are on (issues, wiki, projects, discussions) and the merge options (squash,
+     delete branch on merge)
+   - The labels (`.github/labels.yml`)
+   - The Actions event policy the dependabot workflows need
+   - The branch protection for `main`, last: a pull request and squash merges only, the
+     `require-label` and `ci-complete` status checks, no force pushes; admins may bypass on
+     pull requests only, not push directly. If the run aborts before this step, the settings,
+     labels and rules stay unapplied and `main` stays unprotected until you run
+     `python tools/pyproject_template/manage.py repo`
+7. **Prints next steps** checklist, including `uv run doit repo_publish_setup`
+   (publishing uses OIDC trusted publishers, so no token secret is needed)
+
+`python tools/pyproject_template/manage.py create` runs the same sequence.
+
+The wizard seeds a local `v0.0.0` baseline tag on the root commit and does not push it:
+pushing it starts the release workflow, which runs on every `v*.*.*` tag.
 
 ### Requirements
 
@@ -206,7 +225,10 @@ uv run doit template_clean --all
 ```
 
 This deletes `tools/pyproject_template/`, `docs/template/` and `bootstrap.py` —
-the template's own management code, which a new project does not use.
+the template's own management code, which a new project does not use. The automated
+setup also leaves `.config/pyproject_template/settings.toml` (the template commit the
+project was made from) and `sync-exclude.toml` (the removed paths); `template_clean --all`
+keeps that directory and records the removed paths the same way.
 
 Keeping it costs nothing measurable: `pyproject.toml` omits
 `tools/pyproject_template/*` from the coverage gate, `docs/template/` is
@@ -248,8 +270,8 @@ Manually configure what the automated setup does automatically:
 
 2. **Branch protection** (Settings → Branches):
    - Add rule for `main`
-   - Require pull request reviews
-   - Require status checks
+   - Require pull requests
+   - Require the `require-label` and `ci-complete` status checks
 
 3. **PyPI publishing environments**:
    - Run `doit repo_publish_setup` to create the `testpypi` and `pypi`

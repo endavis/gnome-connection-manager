@@ -246,10 +246,10 @@ instruction ("identify which of the four CLIs is running this skill — that ent
 inference the model could occasionally misjudge, not a step it executed deterministically. Each
 `multi-*` skill's Step 0 now removes the host's own CLI name from the agent list before any
 delegation call is made, so what follows (own part inline, delegate to everyone the filtered list
-still names) is a filter over Step 0's parse result rather than a judgment call (#986). The sentence
-is pinned byte-identical across the three skills by
-`tests/test_cross_agent_contract.py`'s `SELF_REMOVAL_SENTENCE`, the same way
-`HEADLESS_CODEX_HOST_SENTENCE` and `READ_ONLY_SENTENCE` are.
+still names) is a filter over Step 0's parse result rather than a judgment call (#986). The three
+skills must word the rule the same: `tests/test_cross_agent_contract.py` compares them with each
+other, as it does for the headless limit, and compares the read-only constraint with the quote
+above. To reword one of these, change every file that carries it together.
 
 **Supported stance.** Codex hosts `multi-*` and `implement-issue … with <agent>` interactively, where
 it can ask the user to approve the write step or the delegation. A headless Codex host supports

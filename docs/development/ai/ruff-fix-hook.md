@@ -20,8 +20,8 @@ After every `Edit`, `Write`, or `MultiEdit` call, the hook:
 
 1. Reads the tool payload from stdin and extracts `tool_input.file_path`.
 2. Skips the file unless it's a tracked Python source path (see scope below).
-3. Runs `uv run ruff check --fix --select F401,F841,I --quiet <path>`.
-4. Runs `uv run ruff format --quiet <path>`.
+3. Runs `uv run --no-sync ruff check --fix --select F401,F841,I --quiet <path>`.
+4. Runs `uv run --no-sync ruff format --quiet <path>`.
 5. Always exits 0. Hook errors must never block tool calls.
 
 The hook is best-effort — timeouts, missing `ruff`, malformed payloads, and ruff non-zero exits are all swallowed silently. The next `doit code_check` will surface anything genuine.

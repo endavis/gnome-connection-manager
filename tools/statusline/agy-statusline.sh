@@ -92,10 +92,16 @@ fi
 python_version=$(python -c "import sys; print('.'.join(map(str, sys.version_info[:3])))" 2>/dev/null || echo "")
 
 # --- GitHub username (optional) ---
-# `gh api` writes the HTTP error body to stdout on failure (only the summary
-# line goes to stderr), so clear the capture on non-zero exit — `|| echo ""`
-# would append to the error body instead of replacing it.
-gh_user=$(gh api user --jq ".login" 2>/dev/null) || gh_user=""
+# Looked up and cached in the project's tmp/ by gh-login.sh, next to this script
+# (docs/development/ai/statusline.md#github-login-cache). Without it the login
+# is left out. The helper validates the login before it reaches the output.
+gh_user=""
+gh_self="${BASH_SOURCE[0]}"; [[ "$gh_self" == */* ]] && gh_dir="${gh_self%/*}" || gh_dir="."
+gh_helper="$gh_dir/gh-login.sh"
+if [[ -f "$gh_helper" ]]; then
+    # shellcheck source=/dev/null
+    source "$gh_helper" 2>/dev/null && gh_user=$(statusline_gh_login "$cwd" 2>/dev/null)
+fi
 
 # --- Git branch, uncommitted count, and sync status (computed locally) ---
 branch=""

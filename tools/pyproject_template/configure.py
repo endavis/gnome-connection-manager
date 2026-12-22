@@ -11,6 +11,7 @@ import argparse
 import shutil
 import subprocess  # nosec B404  # subprocess is required to run git and gh
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 # Support running as script or as module
@@ -19,12 +20,14 @@ if str(_script_dir) not in sys.path:
     sys.path.insert(0, str(_script_dir))
 
 # Import shared utilities
+from settings import write_configured_values  # noqa: E402  # sys.path is set up above
 from utils import (  # noqa: E402  # sys.path is set up above
     FILES_TO_UPDATE,
     Logger,
     get_first_author,
     get_first_maintainer,
     get_git_config,
+    is_template_changelog_state,
     load_toml_file,
     parse_github_url,
     prompt,
@@ -253,9 +256,188 @@ def seed_baseline_tag() -> None:
     )
     if result.returncode == 0:
         print(f"  ✓ Seeded baseline tag v0.0.0 on root commit {root[:7]}")
-        Logger.info("   → push with `git push origin v0.0.0` when ready")
+        Logger.info(
+            "   → local only: a plain `git push` does not send tags. Pushing it "
+            "(`git push origin v0.0.0`) starts the release workflow, which runs "
+            "on every tag matching v[0-9]+.[0-9]+.[0-9]+"
+        )
     else:
         Logger.warning(f"Could not create v0.0.0 tag: {result.stderr.strip() or 'unknown error'}")
+
+
+def build_replacements(values: dict[str, str]) -> dict[str, str]:
+    """Return the placeholder replacements for *values* (the keys of ``CONFIGURED_KEYS``)."""
+    project_name = values["project_name"]
+    package_name = values["package_name"]
+    pypi_name = values["pypi_name"]
+    description = values["description"]
+    author_name = values["author_name"]
+    author_email = values["author_email"]
+    maintainer_email = values["maintainer_email"]
+    github_user = values["github_user"]
+    github_repo = values["github_repo"]
+
+    # Define replacements
+    # IMPORTANT: Longer/Specific replacements must come before shorter substrings
+    return {
+        # Marker tokens (unambiguous, used in prose files). These take
+        # priority because ``update_file()`` treats them as blind replaces
+        # regardless of surrounding context.
+        "__PACKAGE_NAME__": package_name,
+        "__PYPI_NAME__": pypi_name,
+        "__PROJECT_NAME__": project_name,
+        "__GH_OWNER__": github_user,
+        "__AUTHOR_NAME__": author_name,
+        "__AUTHOR_EMAIL__": author_email,
+        "__DESCRIPTION__": description,
+        "__REPO_NAME__": github_repo,
+        "__REPO_URL__": f"https://github.com/{github_user}/{github_repo}",
+        "__REPO_SLUG__": f"{github_user}/{github_repo}",
+        # URLs (Specific matches first). Retained for runtime-critical files
+        # (pyproject.toml, workflows, LICENSE, mkdocs.yml, dodo.py, .envrc,
+        # .pre-commit-config.yaml) that keep literal placeholders, and for
+        # downstream consumer projects that have not yet migrated.
+        "https://github.com/username/package_name": f"https://github.com/{github_user}/{github_repo}",
+        "https://github.com/original-owner/package_name": f"https://github.com/{github_user}/{github_repo}",
+        "https://codecov.io/gh/username/package_name": f"https://codecov.io/gh/{github_user}/{github_repo}",
+        "https://codecov.io/gh/username/package_name/branch/main/graph/badge.svg": f"https://codecov.io/gh/{github_user}/{github_repo}/branch/main/graph/badge.svg",
+        "https://github.com/username/package_name/actions/workflows/ci.yml/badge.svg": f"https://github.com/{github_user}/{github_repo}/actions/workflows/ci.yml/badge.svg",
+        "https://github.com/username": f"https://github.com/{github_user}",
+        # GitHub Pages URL (mkdocs.yml)
+        "https://username.github.io/package_name": f"https://{github_user}.github.io/{github_repo}",
+        # Files and Paths
+        "package-name.svg": f"{pypi_name}.svg",
+        "package-name/": f"{pypi_name}/",
+        # Repo name pattern (mkdocs.yml) - must come before general package_name
+        "username/package_name": f"{github_user}/{github_repo}",
+        # General Placeholders (Substrings). Python files receive
+        # word-boundary protection from ``update_file()`` so identifier
+        # substrings (e.g. ``validate_package_name``) survive.
+        # [project].name is the PyPI name, not the import name (#1268). Literal
+        # so the `package-name = "package_name.cli:main"` script line, whose
+        # value continues past `package_name`, is untouched here.
+        'name = "package_name"': f'name = "{pypi_name}"',
+        "package_name": package_name,
+        "package-name": pypi_name,
+        "Package Name": project_name,
+        "A short description of your package": description,
+        "Your Name": author_name,
+        "your.email@example.com": author_email,
+        # GitHub template placeholders (for issue templates, etc.)
+        "{owner}": github_user,
+        "{repo}": github_repo,
+        # Contact email placeholders. These are the security-report address in
+        # .github/SECURITY.md, and they belong to whoever answers for the
+        # project now -- not to whoever wrote it. In an adopted or forked
+        # project the two differ, and using the author routed vulnerability
+        # reports to someone with no involvement (#787). Identical to the
+        # author's address unless [project].maintainers says otherwise.
+        "security@example.com": maintainer_email,
+        "[INSERT CONTACT EMAIL]": maintainer_email,
+        # Note: "username" is NOT replaced globally to avoid breaking code
+        # variables (e.g. in extensions.md)
+    }
+
+
+def configure_files(
+    root: Path,
+    values: dict[str, str],
+    *,
+    reset_template_changelog: bool,
+    report: Callable[[str], None] = print,
+) -> None:
+    """Replace the template's placeholders with *values* in the tree under *root*.
+
+    Only edits files under *root*: it never uses the working directory, runs no
+    subprocess and creates no tag, so it can configure a copy of the template
+    (#1488). ``run_configure`` adds the prompts, the tag and the shedding of tests.
+    """
+    replacements = build_replacements(values)
+    package_name = values["package_name"]
+    github_user = values["github_user"]
+
+    # Install the consumer README before placeholder replacement.
+    #
+    # README.md in the template is the repository's landing page: it describes
+    # the template itself and carries working badges, so browsing the repo does
+    # not show a placeholder title and four broken badge images (#697).
+    # README.template.md is the README the spawned project actually wants.
+    # Moving it into place here means it is then picked up by the
+    # FILES_TO_UPDATE pass below like any other file.
+    consumer_readme = root / Path("README.template.md")
+    if consumer_readme.exists():
+        report("  ✓ Installing README.template.md as README.md")
+        consumer_readme.replace(root / Path("README.md"))
+
+    # Start the project's own release history (#1315), but only from the
+    # template's changelog: a configured project keeps its own (#1447).
+    if reset_template_changelog:
+        report("  ✓ Resetting CHANGELOG.md")
+        reset_changelog(root)
+    else:
+        report("  ✓ Keeping CHANGELOG.md (project already configured)")
+
+    # CODEOWNERS lists the owner as `@username`. That token is replaced in this
+    # one file only: a global `username` mapping would rewrite code and prose
+    # elsewhere, such as the `username` field in examples/api.
+    codeowners_replacements = {**replacements, "@username": f"@{github_user}"}
+
+    # Update files (using shared constant from utils.py)
+    for file_path in FILES_TO_UPDATE:
+        path = root / file_path
+        if path.exists():
+            report(f"  ✓ Updating {file_path}")
+            if file_path == ".github/CODEOWNERS":
+                update_file(path, codeowners_replacements)
+            else:
+                update_file(path, replacements)
+
+    # Update docs directory
+    docs_dir = root / Path("docs")
+    if docs_dir.exists():
+        report("  ✓ Updating documentation files")
+        for md_file in docs_dir.rglob("*.md"):
+            update_file(md_file, replacements)
+
+    # Update issue/PR templates
+    issue_template_dir = root / Path(".github/ISSUE_TEMPLATE")
+    if issue_template_dir.exists():
+        report("  ✓ Updating issue templates")
+        for template_file in issue_template_dir.rglob("*"):
+            if template_file.suffix in {".md", ".yml", ".yaml"}:
+                update_file(template_file, replacements)
+
+    # Update examples directory
+    examples_dir = root / Path("examples")
+    if examples_dir.exists():
+        report("  ✓ Updating example files")
+        for example_file in examples_dir.rglob("*"):
+            if example_file.suffix in {".py", ".md"}:
+                update_file(example_file, replacements)
+
+    # Rename package directory
+    old_package_dir = root / Path("src/package_name")
+    new_package_dir = root / "src" / package_name
+
+    if old_package_dir.exists() and old_package_dir != new_package_dir:
+        if new_package_dir.exists():
+            report(f"  ⚠️  src/{package_name} already exists; skipping rename of src/package_name")
+        else:
+            report(f"  ✓ Renaming src/package_name → src/{package_name}")
+            shutil.move(str(old_package_dir), str(new_package_dir))
+    elif not old_package_dir.exists():
+        report("  ⚠️  src/package_name not found; assuming code already relocated")
+
+    # Update imports in renamed package
+    if new_package_dir.exists():
+        for py_file in new_package_dir.rglob("*.py"):
+            update_file(py_file, replacements)
+
+    # Update test files (limited replacements to preserve test data)
+    test_dir = root / Path("tests")
+    if test_dir.exists():
+        report("  ✓ Updating test files")
+        update_test_files(test_dir, package_name)
 
 
 def run_configure(
@@ -263,6 +445,7 @@ def run_configure(
     yes: bool = False,
     dry_run: bool = False,
     defaults: dict[str, str] | None = None,
+    show_next_steps: bool = True,
 ) -> int:
     """Run the configuration wizard.
 
@@ -271,6 +454,8 @@ def run_configure(
         yes: Skip confirmation prompt.
         dry_run: Show what would be done without making changes.
         defaults: Pre-loaded default values (if None, loads from pyproject.toml).
+        show_next_steps: Print the "Next Steps" list at the end. The new-project
+            wizard turns this off: it performs those steps itself.
 
     Returns:
         Exit code (0 for success, non-zero for error).
@@ -279,6 +464,9 @@ def run_configure(
     if not Path("pyproject.toml").exists():
         Logger.error("Please run this script from the project root directory.")
         return 1
+
+    # Decided before any replacement rewrites [project].name (#1447).
+    reset_template_changelog = is_template_changelog_state(Path.cwd())
 
     if defaults is None:
         defaults = load_defaults(Path("pyproject.toml"))
@@ -401,137 +589,27 @@ def run_configure(
 
     Logger.step("Configuring project...")
 
-    # Define replacements
-    # IMPORTANT: Longer/Specific replacements must come before shorter substrings
-    replacements = {
-        # Marker tokens (unambiguous, used in prose files). These take
-        # priority because ``update_file()`` treats them as blind replaces
-        # regardless of surrounding context.
-        "__PACKAGE_NAME__": package_name,
-        "__PYPI_NAME__": pypi_name,
-        "__PROJECT_NAME__": project_name,
-        "__GH_OWNER__": github_user,
-        "__AUTHOR_NAME__": author_name,
-        "__AUTHOR_EMAIL__": author_email,
-        "__DESCRIPTION__": description,
-        "__REPO_NAME__": github_repo,
-        "__REPO_URL__": f"https://github.com/{github_user}/{github_repo}",
-        "__REPO_SLUG__": f"{github_user}/{github_repo}",
-        # URLs (Specific matches first). Retained for runtime-critical files
-        # (pyproject.toml, workflows, LICENSE, mkdocs.yml, dodo.py, .envrc,
-        # .pre-commit-config.yaml) that keep literal placeholders, and for
-        # downstream consumer projects that have not yet migrated.
-        "https://github.com/username/package_name": f"https://github.com/{github_user}/{github_repo}",
-        "https://github.com/original-owner/package_name": f"https://github.com/{github_user}/{github_repo}",
-        "https://codecov.io/gh/username/package_name": f"https://codecov.io/gh/{github_user}/{github_repo}",
-        "https://codecov.io/gh/username/package_name/branch/main/graph/badge.svg": f"https://codecov.io/gh/{github_user}/{github_repo}/branch/main/graph/badge.svg",
-        "https://github.com/username/package_name/actions/workflows/ci.yml/badge.svg": f"https://github.com/{github_user}/{github_repo}/actions/workflows/ci.yml/badge.svg",
-        "https://github.com/username": f"https://github.com/{github_user}",
-        # GitHub Pages URL (mkdocs.yml)
-        "https://username.github.io/package_name": f"https://{github_user}.github.io/{github_repo}",
-        # Files and Paths
-        "package-name.svg": f"{pypi_name}.svg",
-        "package-name/": f"{pypi_name}/",
-        # Repo name pattern (mkdocs.yml) - must come before general package_name
-        "username/package_name": f"{github_user}/{github_repo}",
-        # General Placeholders (Substrings). Python files receive
-        # word-boundary protection from ``update_file()`` so identifier
-        # substrings (e.g. ``validate_package_name``) survive.
-        # [project].name is the PyPI name, not the import name (#1268). Literal
-        # so the `package-name = "package_name.cli:main"` script line, whose
-        # value continues past `package_name`, is untouched here.
-        'name = "package_name"': f'name = "{pypi_name}"',
+    values = {
+        "project_name": project_name,
         "package_name": package_name,
-        "package-name": pypi_name,
-        "Package Name": project_name,
-        "A short description of your package": description,
-        "Your Name": author_name,
-        "your.email@example.com": author_email,
-        # GitHub template placeholders (for issue templates, etc.)
-        "{owner}": github_user,
-        "{repo}": github_repo,
-        # Contact email placeholders. These are the security-report address in
-        # .github/SECURITY.md, and they belong to whoever answers for the
-        # project now -- not to whoever wrote it. In an adopted or forked
-        # project the two differ, and using the author routed vulnerability
-        # reports to someone with no involvement (#787). Identical to the
-        # author's address unless [project].maintainers says otherwise.
-        "security@example.com": maintainer_email,
-        "[INSERT CONTACT EMAIL]": maintainer_email,
-        # Note: "username" is NOT replaced globally to avoid breaking code
-        # variables (e.g. in extensions.md)
+        "pypi_name": pypi_name,
+        "description": description,
+        "author_name": author_name,
+        "author_email": author_email,
+        "maintainer_email": maintainer_email,
+        "github_user": github_user,
+        "github_repo": github_repo,
     }
-
-    # Install the consumer README before placeholder replacement.
-    #
-    # README.md in the template is the repository's landing page: it describes
-    # the template itself and carries working badges, so browsing the repo does
-    # not show a placeholder title and four broken badge images (#697).
-    # README.template.md is the README the spawned project actually wants.
-    # Moving it into place here means it is then picked up by the
-    # FILES_TO_UPDATE pass below like any other file.
-    consumer_readme = Path("README.template.md")
-    if consumer_readme.exists():
-        print("  ✓ Installing README.template.md as README.md")
-        consumer_readme.replace(Path("README.md"))
-
-    # Start the project's own release history (#1315).
-    print("  ✓ Resetting CHANGELOG.md")
-    reset_changelog(Path.cwd())
-
-    # Update files (using shared constant from utils.py)
-    for file_path in FILES_TO_UPDATE:
-        path = Path(file_path)
-        if path.exists():
-            print(f"  ✓ Updating {file_path}")
-            update_file(path, replacements)
-
-    # Update docs directory
-    docs_dir = Path("docs")
-    if docs_dir.exists():
-        print("  ✓ Updating documentation files")
-        for md_file in docs_dir.rglob("*.md"):
-            update_file(md_file, replacements)
-
-    # Update issue/PR templates
-    issue_template_dir = Path(".github/ISSUE_TEMPLATE")
-    if issue_template_dir.exists():
-        print("  ✓ Updating issue templates")
-        for template_file in issue_template_dir.rglob("*"):
-            if template_file.suffix in {".md", ".yml", ".yaml"}:
-                update_file(template_file, replacements)
-
-    # Update examples directory
-    examples_dir = Path("examples")
-    if examples_dir.exists():
-        print("  ✓ Updating example files")
-        for example_file in examples_dir.rglob("*"):
-            if example_file.suffix in {".py", ".md"}:
-                update_file(example_file, replacements)
-
-    # Rename package directory
-    old_package_dir = Path("src/package_name")
-    new_package_dir = Path(f"src/{package_name}")
-
-    if old_package_dir.exists() and old_package_dir != new_package_dir:
-        if new_package_dir.exists():
-            print(f"  ⚠️  src/{package_name} already exists; skipping rename of src/package_name")
-        else:
-            print(f"  ✓ Renaming src/package_name → src/{package_name}")
-            shutil.move(str(old_package_dir), str(new_package_dir))
-    elif not old_package_dir.exists():
-        print("  ⚠️  src/package_name not found; assuming code already relocated")
-
-    # Update imports in renamed package
-    if new_package_dir.exists():
-        for py_file in new_package_dir.rglob("*.py"):
-            update_file(py_file, replacements)
-
-    # Update test files (limited replacements to preserve test data)
-    test_dir = Path("tests")
-    if test_dir.exists():
-        print("  ✓ Updating test files")
-        update_test_files(test_dir, package_name)
+    configure_files(
+        Path.cwd(),
+        values,
+        reset_template_changelog=reset_template_changelog,
+    )
+    # The first configuration records its answers, so a later check can configure a
+    # copy of the template the same way (#1488). A later run replaces nothing, so
+    # its answers may not match the files and are not recorded.
+    if reset_template_changelog:
+        write_configured_values(Path.cwd(), values)
 
     # Shed template-only tests. This must shed exactly what `cleanup --setup`
     # sheds — ADR-9017 makes TEMPLATE_OWNED_TEST_FILES the single authoritative
@@ -552,23 +630,30 @@ def run_configure(
     seed_baseline_tag()
 
     Logger.success("Configuration complete!")
-    Logger.header("Next Steps")
-    print("1. Review the changes: git diff")
-    print("2. Initialize git repository: git init")
-    print("3. Install dependencies: uv sync --all-extras --dev")
-    print("4. Install pre-commit hooks: uv run doit pre_commit_install")
-    # The bootstrap wizard (setup_repo.py) runs this automatically. The manual
-    # route has to be told, or the project keeps a template management suite it
-    # does not use (#731).
-    print("5. Remove the template suite: uv run doit template_clean --all")
-    print("6. Run tests: uv run pytest")
-    print("7. Cut a prerelease (if desired): uv run doit release_create --prerelease=alpha")
-    print("8. Start coding!")
-    print("━" * 60)
-
-    if find_backup_pyproject() is not None:
-        print_migration_next_steps()
+    if show_next_steps:
+        Logger.header("Next Steps")
+        steps = ["Review the changes: git diff"]
+        # A `.git` file (worktree) counts as a repository too (#1447).
+        if not Path(".git").exists():
+            steps.append("Initialize git repository: git init")
+        steps += [
+            "Install dependencies: uv sync --all-extras --dev",
+            "Install pre-commit hooks: uv run doit pre_commit_install",
+            # The bootstrap wizard (setup_repo.py) runs this automatically. The manual
+            # route has to be told, or the project keeps a template management suite it
+            # does not use (#731).
+            "Remove the template suite: uv run doit template_clean --all",
+            "Run tests: uv run pytest",
+            "Cut a prerelease (if desired): uv run doit release_create --prerelease=alpha",
+            "Start coding!",
+        ]
+        for number, step in enumerate(steps, start=1):
+            print(f"{number}. {step}")
         print("━" * 60)
+
+        if find_backup_pyproject() is not None:
+            print_migration_next_steps()
+            print("━" * 60)
 
     return 0
 

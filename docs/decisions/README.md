@@ -147,6 +147,8 @@ The Issue contains the full discussion; the ADR summarizes the outcome.
 | [9031](9031-a-project-adds-rebuildable-names-for-worktree-removal-in-pyprojecttoml.md) | A project adds rebuildable names for worktree removal in pyproject.toml | Accepted |
 | [9032](9032-doit-test-divides-xdist-workers-among-the-users-live-test-runs.md) | doit code_test divides xdist workers among the user's live test runs | Accepted |
 | [9033](9033-doit-task-names-lead-with-the-target-they-act-on.md) | doit task names lead with the target they act on | Accepted |
+| [9034](9034-managed-repository-settings-live-in-one-versioned-file.md) | Managed repository settings live in one versioned file | Accepted |
+| [9035](9035-the-recorded-template-commit-is-the-base-of-a-three-way-sync-check.md) | The recorded template commit is the base of a three-way sync check | Accepted |
 
 ### Project-level ADRs (0001+)
 

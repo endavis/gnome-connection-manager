@@ -129,15 +129,11 @@ def test_matrix_doc_exists() -> None:
 
 MATRIX_DOC = REPO_ROOT / "docs" / "development" / "ai" / "cross-agent-delegation.md"
 
-# `The 4 sources \u00d7 4 targets \u00d7 4 actions = 64 cells (including self-action).
-#  Cross-agent delegation is 4 \u00d7 3 \u00d7 4 = 48 cells, across **40 distinct files**`
-MATRIX_SENTENCE = re.compile(
-    r"The (?P<sources>\d+) sources \u00d7 (?P<targets>\d+) targets \u00d7 (?P<actions>\d+) actions "
-    r"= (?P<total>\d+) cells.*?"
-    r"Cross-agent delegation is \d+ \u00d7 \d+ \u00d7 \d+ = (?P<cross>\d+) cells, "
-    r"across \*\*(?P<files>\d+) distinct files\*\*",
-    re.DOTALL,
+# `4 sources \u00d7 4 targets \u00d7 2 actions = 32 cells`, with or without the words.
+_PRODUCT = re.compile(
+    r"(\d+)(?: \w+)? \u00d7 (\d+)(?: \w+)? \u00d7 (\d+)(?: \w+)? = (\d+) cells", re.IGNORECASE
 )
+_DISTINCT_FILES = re.compile(r"(\d+) distinct files")
 
 # Files that must describe the matrix structurally rather than by number, so
 # there is only one copy of the count to keep true.
@@ -160,39 +156,34 @@ _COUNT_IN_PROSE = re.compile(
 )
 
 
-def _derived_counts() -> dict[str, int]:
-    """The matrix size, computed the same way :func:`test_total_file_count` does."""
-    cross = len(AGENTS) * max(len(AGENTS) - 1, 0) * len(ACTIONS)
+Counts = tuple[set[tuple[int, ...]], set[int]]
+
+
+def _derived_counts() -> Counts:
+    """The whole matrix, the cross-agent part and its file count, from the wired agents."""
+    sources, actions = len(AGENTS), len(ACTIONS)
+    cross = sources * max(sources - 1, 0) * actions
     both_share = "codex" in AGENTS and "antigravity" in AGENTS
     shared = (
-        len([t for t in AGENTS if t not in ("codex", "antigravity")]) * len(ACTIONS)
-        if both_share
-        else 0
+        len([t for t in AGENTS if t not in ("codex", "antigravity")]) * actions if both_share else 0
     )
-    return {
-        "sources": len(AGENTS),
-        "targets": len(AGENTS),
-        "actions": len(ACTIONS),
-        "total": len(AGENTS) * len(AGENTS) * len(ACTIONS),
-        "cross": cross,
-        "files": cross - shared,
+    products: set[tuple[int, ...]] = {
+        (sources, sources, actions, sources * sources * actions),
+        (sources, sources - 1, actions, cross),
     }
+    return products, {cross - shared}
 
 
-def _stated_counts(text: str) -> dict[str, int] | None:
-    match = MATRIX_SENTENCE.search(text)
-    return {k: int(v) for k, v in match.groupdict().items()} if match else None
+def _stated_counts(text: str) -> Counts:
+    """Every matrix size that *text* writes out, whatever the sentence around it says."""
+    products = {tuple(int(n) for n in found) for found in _PRODUCT.findall(text)}
+    return products, {int(n) for n in _DISTINCT_FILES.findall(text)}
 
 
 @pytest.mark.skipif(len(present_agents()) < 2, reason="no cross-agent matrix to size")
 def test_matrix_doc_states_the_derived_counts() -> None:
     """A number in prose that no test reads is a number that will be wrong."""
     stated = _stated_counts(MATRIX_DOC.read_text(encoding="utf-8"))
-    assert stated is not None, (
-        f"{MATRIX_DOC.name} no longer states the matrix size in the form this test reads. "
-        "If the sentence was reworded, update MATRIX_SENTENCE — dropping the assertion "
-        "silently is how the eight stale copies happened (#754)."
-    )
     assert stated == _derived_counts(), (
         f"{MATRIX_DOC.name} states {stated}, but the wired agents "
         f"{AGENTS} \u00d7 {ACTIONS} give {_derived_counts()}."

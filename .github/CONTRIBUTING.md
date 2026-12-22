@@ -381,6 +381,18 @@ BREAKING CHANGE: All public methods are now async.
 Update calling code to use `await`.
 ```
 
+When griffe reports an API break, CI looks for that footer in the commit messages of the PR. The
+PR description and the "Breaking change" checkbox do not count. The footer must start a line, in
+exactly the case `BREAKING CHANGE:`, followed by text; the `BREAKING-CHANGE:` hyphen form is not
+accepted.
+
+A squash merge builds the commit body from the PR's commit messages, one `* <subject>` entry
+each, so a footer lands in the middle of the body. `cz bump` still sees it: it reads every line
+that starts with `BREAKING CHANGE:`. It does not see an indented or lower-case footer, or one
+behind the entry's `* `. A `!` on a commit subject other than the PR title (the squash subject)
+does not count either, so put the footer in a commit body
+(`tests/test_squash_breaking_footer.py`).
+
 ### Signed Commits
 
 Commits merged into `main` must have a verified signature: the `main` ruleset requires it (see
@@ -822,9 +834,13 @@ doit pr_merge
 # Merge specific PR
 doit pr_merge --pr=123
 
-# Keep branch after merge (default deletes it)
-doit pr_merge --delete-branch=false
+# Keep the branch (and its worktree) after merge (default deletes it)
+doit pr_merge --keep-branch
 ```
+
+`--keep-branch` only stops the task from deleting the branch. Repository setup copies the template's
+"Automatically delete head branches" setting, which is on, so GitHub still deletes the remote
+branch on merge unless you turn that setting off in the repository settings.
 
 The task:
 - Fetches PR title, number, and linked issues from GitHub

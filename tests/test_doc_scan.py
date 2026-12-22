@@ -96,3 +96,16 @@ class TestCommittedMarkdownFiles:
     def test_outside_a_git_repo_raises(self, tmp_path: Path) -> None:
         with pytest.raises(subprocess.CalledProcessError):
             committed_markdown_files(tmp_path)
+
+
+class TestCommittedMarkdownFilesDeletions:
+    def test_tracked_file_deleted_from_the_tree_is_skipped(self, tmp_path: Path) -> None:
+        """`git ls-files --cached` lists a deleted file until the deletion is committed (#1406)."""
+        _init_repo(tmp_path)
+        (tmp_path / "gone.md").write_text("# Gone\n", encoding="utf-8")
+        (tmp_path / "kept.md").write_text("# Kept\n", encoding="utf-8")
+        _git(["add", "."], tmp_path)
+        _git(["commit", "--quiet", "-m", "add"], tmp_path)
+        (tmp_path / "gone.md").unlink()
+
+        assert committed_markdown_files(tmp_path) == [tmp_path / "kept.md"]

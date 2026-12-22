@@ -40,7 +40,7 @@ recorded commit, say so and ask the user before going on.
 ### Step 2: Reproduce it
 
 Reproduce the failure and keep the exact command and its output. A claim without pasted output is
-inference; say so or go measure it (the `verified-claims` rule).
+inference; say so or go measure it (the `verified-claims` rule). Before posting pasted output or a log excerpt in an issue, pull request or comment, remove tokens, private paths, host names, e-mail addresses and private project names.
 
 ### Step 3: Check the template version
 

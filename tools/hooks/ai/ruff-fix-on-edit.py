@@ -52,6 +52,9 @@ def _is_in_scope(rel_path: str) -> bool:
 def run_ruff(path: Path) -> None:
     """Run ``ruff check --fix`` then ``ruff format`` on *path*.
 
+    Uses ``uv run --no-sync`` so the hook never changes the environment; if ruff or the
+    environment is missing the call just fails and is swallowed.
+
     Best-effort: every exception is swallowed. This function must never raise.
     """
     with contextlib.suppress(Exception):  # hook must never raise; errors would block tool calls
@@ -59,6 +62,7 @@ def run_ruff(path: Path) -> None:
             [
                 "uv",
                 "run",
+                "--no-sync",
                 "ruff",
                 "check",
                 "--fix",
@@ -74,7 +78,7 @@ def run_ruff(path: Path) -> None:
 
     with contextlib.suppress(Exception):  # hook must never raise; errors would block tool calls
         subprocess.run(
-            ["uv", "run", "ruff", "format", "--quiet", str(path)],
+            ["uv", "run", "--no-sync", "ruff", "format", "--quiet", str(path)],
             capture_output=True,
             timeout=RUFF_TIMEOUT_SECONDS,
             check=False,

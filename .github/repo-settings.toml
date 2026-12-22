@@ -1,0 +1,98 @@
+# Managed repository settings, kept in version control.
+#
+# This file holds the settings of the GitHub repository that a project
+# manages: general settings, security features, branch rules, code scanning
+# and the Pages source. Labels are in `.github/labels.yml`, and the Actions
+# event policy is derived from the dependabot workflow files.
+#
+# A key or table left out of this file is not managed: it is not compared and
+# not sent. The visibility, name, description and home page of a repository
+# belong to one project and never go here.
+#
+# `doit repo_settings_check` compares this file with the live repository and
+# changes nothing. See docs/development/github-repository-settings.md.
+
+[repository]
+has_issues = true
+has_wiki = false
+has_projects = true
+has_discussions = false
+allow_squash_merge = true
+allow_merge_commit = false
+allow_rebase_merge = false
+allow_auto_merge = true
+allow_update_branch = false
+delete_branch_on_merge = true
+squash_merge_commit_title = "PR_TITLE"
+squash_merge_commit_message = "COMMIT_MESSAGES"
+merge_commit_title = "MERGE_MESSAGE"
+merge_commit_message = "PR_TITLE"
+web_commit_signoff_required = false
+# Compared and sent only when the repository belongs to an organization.
+allow_forking = true
+
+[security]
+# Dependabot alerts; GitHub requires them before security updates can run.
+vulnerability_alerts = "enabled"
+
+[code_scanning]
+# The only accepted value: the default setup is off, because CodeQL runs from a workflow.
+default_setup = "not-configured"
+
+[[rulesets]]
+name = "main"
+target = "branch"
+enforcement = "active"
+# Repository admins (role id 5) may bypass on pull requests only.
+bypass_actors = [{ actor_id = 5, actor_type = "RepositoryRole", bypass_mode = "always" }]
+conditions = { ref_name = { include = ["~DEFAULT_BRANCH"], exclude = [] } }
+
+[[rulesets.rules]]
+type = "deletion"
+
+[[rulesets.rules]]
+type = "non_fast_forward"
+
+[[rulesets.rules]]
+type = "creation"
+
+[[rulesets.rules]]
+type = "required_linear_history"
+
+[[rulesets.rules]]
+type = "required_signatures"
+
+[[rulesets.rules]]
+type = "pull_request"
+
+[rulesets.rules.parameters]
+allowed_merge_methods = ["squash"]
+dismiss_stale_reviews_on_push = true
+require_code_owner_review = false
+require_extra_approval_for_unattributed_changes = true
+require_last_push_approval = false
+required_approving_review_count = 0
+required_review_thread_resolution = true
+required_reviewers = []
+
+[[rulesets.rules]]
+type = "code_scanning"
+
+[rulesets.rules.parameters]
+code_scanning_tools = [
+  { tool = "CodeQL", alerts_threshold = "errors", security_alerts_threshold = "high_or_higher" },
+]
+
+[[rulesets.rules]]
+type = "code_quality"
+
+[rulesets.rules.parameters]
+severity = "errors"
+
+[[rulesets.rules]]
+type = "required_status_checks"
+
+[rulesets.rules.parameters]
+required_status_checks = [{ context = "require-label" }]
+strict_required_status_checks_policy = true
+do_not_enforce_on_create = false

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import subprocess
 import sys
 import types
@@ -18,7 +19,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
-
 from hook_loader import (
     DANGEROUS_HOOK_PATH,
     load_hook,
@@ -791,12 +791,11 @@ def test_script_denies_malformed_input_as_a_subprocess() -> None:
 # --- Launcher fail-closed behaviour (issue #680) ---------------------------
 #
 # `block-dangerous-commands.sh` exists because the in-script guards from #679
-# cannot cover a script that never starts. It checks preconditions rather than
-# the hook's exit status: the hook exits 2 on its own fail-closed path, which
-# is indistinguishable from "python3 could not find the file", so branching on
-# exit status would append a second deny payload to the hook's own.
+# cannot cover a script that never starts. Exit 0 and 2 are the hook's own
+# results and pass through; any other exit status is an abnormal end, and the
+# launcher then emits one deny payload and exits 2.
 
-LAUNCHER_PATH = HOOK_PATH.with_suffix(".sh")
+LAUNCHER_PATH: Path = HOOK_PATH.with_suffix(".sh")
 
 requires_posix_sh = pytest.mark.skipif(
     sys.platform == "win32",
@@ -844,8 +843,8 @@ def test_launcher_passes_through_an_allow() -> None:
 def test_launcher_emits_exactly_one_payload_on_fail_closed() -> None:
     """Regression: the launcher must not append a payload to the hook's own.
 
-    Both "hook fail-closed" and "hook missing" exit 2. A launcher that keyed
-    off the exit status would emit two JSON objects on stdout here.
+    The hook's own fail-closed path exits 2, and the launcher passes that exit
+    through without adding a second JSON object to stdout.
     """
     proc = _run_launcher("not json")
     assert proc.returncode == 2
@@ -874,6 +873,97 @@ def test_launcher_resolves_the_hook_independently_of_cwd(tmp_path: Path) -> None
     proc = _run_launcher(_agy_payload(DANGEROUS), cwd=tmp_path)
     assert proc.returncode == 0
     assert json.loads(proc.stdout)["decision"] == "deny"
+
+
+def _stub_launcher(tmp_path: Path, hook_source: str) -> Path:
+    """Copy the launcher beside a stub hook script; return the launcher copy."""
+    launcher = tmp_path / LAUNCHER_PATH.name
+    launcher.write_text(LAUNCHER_PATH.read_text(encoding="utf-8"), encoding="utf-8")
+    (tmp_path / HOOK_PATH.name).write_text(hook_source, encoding="utf-8")
+    return launcher
+
+
+def _assert_single_deny(proc: subprocess.CompletedProcess[str]) -> None:
+    """Exactly one JSON deny object on stdout, exit 2, BLOCKED on stderr."""
+    assert proc.returncode == 2
+    lines = [ln for ln in proc.stdout.splitlines() if ln.strip()]
+    assert len(lines) == 1, f"expected one JSON object, got {len(lines)}"
+    payload = json.loads(lines[0])
+    assert payload["decision"] == "deny"
+    assert payload["permissionDecision"] == "deny"
+    assert "BLOCKED" in proc.stderr
+
+
+@requires_posix_sh
+def test_launcher_denies_when_the_hook_has_a_syntax_error(tmp_path: Path) -> None:
+    """A hook that cannot be compiled ends abnormally and is denied."""
+    launcher = _stub_launcher(tmp_path, "def broken(:\n")
+    _assert_single_deny(_run_launcher(_bash_payload("git status"), script=launcher))
+
+
+@requires_posix_sh
+@pytest.mark.parametrize(
+    "body",
+    [
+        "import sys\nsys.exit(1)\n",
+        "import sys\nsys.exit(3)\n",
+        "import sys\nsys.exit(127)\n",
+        "import os, signal\nos.kill(os.getpid(), signal.SIGKILL)\n",
+    ],
+    ids=["exit1", "exit3", "exit127", "sigkill"],
+)
+def test_launcher_denies_on_an_abnormal_hook_exit(tmp_path: Path, body: str) -> None:
+    """Any exit status other than 0 or 2 becomes one deny payload."""
+    launcher = _stub_launcher(tmp_path, body)
+    _assert_single_deny(_run_launcher(_bash_payload("git status"), script=launcher))
+
+
+@requires_posix_sh
+def test_launcher_discards_partial_stdout_when_the_hook_fails(tmp_path: Path) -> None:
+    """Output printed before a failure is dropped; only the launcher payload remains."""
+    body = "import sys\nprint('{\"partial\": true}')\nsys.exit(1)\n"
+    launcher = _stub_launcher(tmp_path, body)
+    proc = _run_launcher(_bash_payload("git status"), script=launcher)
+    _assert_single_deny(proc)
+    assert "partial" not in proc.stdout
+
+
+@requires_posix_sh
+@pytest.mark.parametrize(
+    ("body", "code", "stdout"),
+    [
+        ("pass\n", 0, ""),
+        ("print('hello')\n", 0, "hello\n"),
+        (
+            "import sys\nprint('{\"x\": 1}')\nsys.stderr.write('why\\n')\nsys.exit(2)\n",
+            2,
+            '{"x": 1}\n',
+        ),
+        ("import sys\nsys.stderr.write('why\\n')\nsys.exit(2)\n", 2, ""),
+    ],
+    ids=["allow-silent", "allow-with-output", "deny-with-output", "deny-silent"],
+)
+def test_launcher_passes_through_exit_zero_and_two(
+    tmp_path: Path, body: str, code: int, stdout: str
+) -> None:
+    """Exit 0 and 2 keep the hook's own stdout, stderr and status."""
+    launcher = _stub_launcher(tmp_path, body)
+    proc = _run_launcher(_bash_payload("git status"), script=launcher)
+    assert proc.returncode == code
+    assert proc.stdout == stdout
+    if code == 2:
+        assert proc.stderr == "why\n"
+    else:
+        assert proc.stderr == ""
+
+
+@requires_posix_sh
+def test_launcher_passes_through_the_real_hooks_bash_deny() -> None:
+    """The real hook's deny on a blocked Bash payload is exit 2 with its own stderr."""
+    proc = _run_launcher(_bash_payload(DANGEROUS))
+    assert proc.returncode == 2
+    assert proc.stdout == ""
+    assert "BLOCKED" in proc.stderr
 
 
 # ---------------------------------------------------------------------------
@@ -3627,3 +3717,88 @@ def test_multi_cd_leading_chain_is_followed(branch_repos: tuple[Path, Path]) -> 
     repo, wt = branch_repos
     assert _hook_exit(f"cd {repo.as_posix()} && cd {wt.as_posix()} && git push", repo) == 0
     assert _hook_exit(f"cd {wt.as_posix()}; cd {repo.as_posix()}; git push", wt) == 2
+
+
+# --- a push of HEAD or @ is judged on the branch where the command runs (#1425) ---
+
+
+def test_head_push_from_main_checkout_blocks(branch_repos: tuple[Path, Path]) -> None:
+    repo, _wt = branch_repos
+    for form in ("git push -u origin HEAD", "git push origin +HEAD", "git push origin @"):
+        assert _hook_exit(form, repo) == 2, form
+
+
+def test_head_push_from_feature_worktree_passes(branch_repos: tuple[Path, Path]) -> None:
+    _repo, wt = branch_repos
+    assert _hook_exit("git push -u origin HEAD", wt) == 0
+
+
+def test_head_push_with_explicit_feature_destination_passes(
+    branch_repos: tuple[Path, Path],
+) -> None:
+    repo, _wt = branch_repos
+    assert _hook_exit("git push -u origin HEAD:refs/heads/feature", repo) == 0
+
+
+def test_head_push_cd_to_worktree_from_main_passes(branch_repos: tuple[Path, Path]) -> None:
+    repo, wt = branch_repos
+    assert _hook_exit(f"cd {wt.as_posix()} && git push -u origin HEAD", repo) == 0
+
+
+def test_head_push_cd_to_main_from_worktree_blocks(branch_repos: tuple[Path, Path]) -> None:
+    repo, wt = branch_repos
+    assert _hook_exit(f"cd {repo.as_posix()} && git push -u origin HEAD", wt) == 2
+
+
+def test_head_push_wrapped_forms_from_main_block(branch_repos: tuple[Path, Path]) -> None:
+    repo, _wt = branch_repos
+    assert _hook_exit('bash -c "git push -u origin HEAD"', repo) == 2
+    assert _hook_exit("git status && git push -u origin HEAD", repo) == 2
+
+
+def test_head_push_detached_head_passes(branch_repos: tuple[Path, Path]) -> None:
+    repo, _wt = branch_repos
+    subprocess.run(
+        ["git", "-C", str(repo), "checkout", "-q", "--detach"], check=True, capture_output=True
+    )
+    assert _hook_exit("git push -u origin HEAD", repo) == 0
+
+
+_POSIX_ONLY_MODE = pytest.mark.skipif(
+    sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+    reason="directory permission bits are POSIX-only and ignored for root",
+)
+
+
+@_POSIX_ONLY_MODE
+@pytest.mark.parametrize("joiner", [";", "&&"])
+def test_push_after_cd_into_directory_without_exec_permission_blocks(
+    branch_repos: tuple[Path, Path], tmp_path: Path, joiner: str
+) -> None:
+    repo, _wt = branch_repos
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    locked.chmod(0o000)
+    try:
+        assert _hook_exit(f"cd {locked.as_posix()} {joiner} git push", repo) == 2
+    finally:
+        locked.chmod(0o700)
+
+
+def test_cd_target_that_cannot_be_entered_is_unresolved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hook = load_hook(HOOK_PATH, "block_dangerous_commands_1425")
+    monkeypatch.setattr(hook, "_PAYLOAD_CWD", None)
+    monkeypatch.setattr(hook.os, "access", lambda *_a, **_k: False)
+    tokens = ["cd", tmp_path.as_posix(), "&&", "git", "push"]
+    assert hook._git_command_dir(tokens, 3, 4) == (None, True)
+
+
+def test_push_after_cd_into_non_repo_directory_blocks(
+    branch_repos: tuple[Path, Path], tmp_path: Path
+) -> None:
+    repo, _wt = branch_repos
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    assert _hook_exit(f"cd {plain.as_posix()} && git push", repo) == 2

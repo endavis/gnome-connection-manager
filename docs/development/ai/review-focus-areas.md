@@ -74,11 +74,11 @@ would actually catch a regression.
 
 ## types
 
-A strict-mypy project gains from reviewing new types for the invariants and encapsulation they
+A project that requires annotations gains from reviewing new types for the invariants and encapsulation they
 should carry, not only for having an annotation at all.
 
 - Do new or changed parameters, returns, and module-level names carry complete, non-`Any`
-  annotations so mypy strict mode actually checks them?
+  annotations so mypy (configured in `[tool.mypy]`) actually checks them?
 - Do new types encode the invariant they are meant to hold (a frozen dataclass, an enum instead of
   a raw string) rather than leaving validation to scattered runtime checks?
 - Is `| None` used only where `None` is a genuine, handled state, not as a stand-in for "not sure

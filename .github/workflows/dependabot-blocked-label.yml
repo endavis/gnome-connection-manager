@@ -22,22 +22,53 @@ jobs:
       PR_NUMBER: ${{ github.event.pull_request.number }}
       LABEL_NAME: ${{ github.event.label.name }}
     steps:
+      # Each step asks first, so "nothing to disable" and "label not present" are
+      # not failures, and a real gh error (permissions, API) fails the step
+      # instead of being hidden by `|| true` (#1459).
       - name: Disable auto-merge
-        run: gh pr merge --disable-auto "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" || true
+        id: disable
+        shell: bash
+        run: |
+          enabled=$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json autoMergeRequest --jq '.autoMergeRequest != null')
+          if [[ "$enabled" == "true" ]]; then
+            gh pr merge --disable-auto "$PR_NUMBER" --repo "$GITHUB_REPOSITORY"
+          else
+            echo "Auto-merge is not enabled on #$PR_NUMBER; nothing to disable."
+          fi
 
       - name: Remove ready-to-merge label
-        run: gh pr edit "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --remove-label ready-to-merge || true
+        id: unlabel
+        if: always()
+        shell: bash
+        run: |
+          present=$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json labels --jq '[.labels[].name] | index("ready-to-merge") != null')
+          if [[ "$present" == "true" ]]; then
+            gh pr edit "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --remove-label ready-to-merge
+          else
+            echo "Label ready-to-merge is not on #$PR_NUMBER; nothing to remove."
+          fi
 
       - name: Post sticky blocked comment
+        if: always()
+        env:
+          DISABLE_OUTCOME: ${{ steps.disable.outcome }}
+          UNLABEL_OUTCOME: ${{ steps.unlabel.outcome }}
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
             const prNumber = Number(process.env.PR_NUMBER);
             const label = process.env.LABEL_NAME;
             const marker = '<!-- dependabot-automerge:status -->';
-            const body =
-              marker +
-              `\n🛑 **Auto-merge disabled** by \`${label}\` label.`;
+            // Every step above is attempted even when an earlier one fails, so the
+            // comment says what happened rather than assuming it all worked (#1459).
+            const failed = [];
+            if (process.env.DISABLE_OUTCOME !== 'success') failed.push('disable auto-merge');
+            if (process.env.UNLABEL_OUTCOME !== 'success') failed.push('remove the `ready-to-merge` label');
+            const body = failed.length === 0
+              ? marker + `\n🛑 **Auto-merge disabled** by \`${label}\` label.`
+              : marker +
+                `\n⚠️ The \`${label}\` label was added, but the workflow could not ` +
+                `${failed.join(' or ')}. Check the workflow run and do it by hand.`;
 
             const { data: comments } = await github.rest.issues.listComments({
               owner: context.repo.owner,

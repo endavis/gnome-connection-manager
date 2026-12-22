@@ -18,15 +18,31 @@ if TYPE_CHECKING:
     from rich.console import Console as ConsoleType
 
 
-def validate_merge_commits(console: "ConsoleType") -> bool:
-    """Validate that all merge commits follow the required format.
+_CONVENTIONAL_SUBJECT = re.compile(
+    r"^(feat|fix|refactor|docs|test|chore|ci|perf|release)(\([^)]+\))?!?: .+"
+)
+_PR_REFERENCE = re.compile(r"\(merges PR #\d+|\(#\d+\)")
+# GitHub's own subject for a commit merged from a private fork; it cannot be edited.
+_FORK_MERGE_SUBJECT = "Merge commit from fork"
+
+
+def validate_merge_commits(console: "ConsoleType", accept_subjects: bool = False) -> bool:
+    """Validate that every commit on main since the last tag has a conventional subject.
+
+    Walks the first-parent history, so a squash commit, a merge commit and a direct commit
+    are all checked. A subject must start with a conventional type (the same list as the
+    PR title check in ``.github/workflows/pr-checks.yml``). A conventional subject with no
+    PR reference only warns. ``Merge commit from fork`` is accepted with a warning.
+
+    Args:
+        console: Console to print to.
+        accept_subjects: Print the bad subjects as a warning and return True.
 
     Returns:
-        bool: True if all merge commits are valid, False otherwise.
+        bool: True if the subjects are valid (or accepted), False otherwise.
     """
-    console.print("\n[cyan]Validating merge commit format...[/cyan]")
+    console.print("\n[cyan]Validating commit subjects...[/cyan]")
 
-    # Get merge commits since last tag (or all if no tags)
     try:
         result = subprocess.run(
             ["git", "describe", "--tags", "--abbrev=0"],
@@ -35,48 +51,69 @@ def validate_merge_commits(console: "ConsoleType") -> bool:
         )
         last_tag = result.stdout.strip() if result.returncode == 0 else ""
         # When no tag exists yet (first release), bound the walk to the last
-        # 10 commits — matches validate_issue_links below. Walking full HEAD
-        # can surface merges from unrelated pre-project history.
+        # 10 commits — matches validate_issue_links below.
         range_spec = f"{last_tag}..HEAD" if last_tag else "HEAD~10..HEAD"
 
-        result = subprocess.run(
-            ["git", "log", "--merges", "--pretty=format:%h %s", range_spec],
-            capture_output=True,
-            text=True,
-        )
-        merge_commits = result.stdout.strip().split("\n") if result.stdout.strip() else []
+        log_cmd = ["git", "log", "--first-parent", "--pretty=format:%h %s"]
+        result = subprocess.run([*log_cmd, range_spec], capture_output=True, text=True)
+        if result.returncode != 0 and not last_tag:
+            # A history of 10 commits or fewer has no HEAD~10; check all of it.
+            result = subprocess.run([*log_cmd, "HEAD"], capture_output=True, text=True)
+        commits = [c for c in result.stdout.strip().split("\n") if c] if result.stdout else []
 
     except Exception as e:
-        console.print(verbatim(f"⚠ Could not check merge commits: {e}", "yellow"))
+        console.print(verbatim(f"⚠ Could not check commit subjects: {e}", "yellow"))
         return True  # Don't block on this check
 
-    if not merge_commits or merge_commits == [""]:
-        console.print("[green]✓ No merge commits to validate.[/green]")
+    if not commits:
+        console.print("[green]✓ No commits to validate.[/green]")
         return True
 
-    # Pattern: <type>: <subject> (merges PR #XX, addresses #YY) or (merges PR #XX).
-    # `release` is an allowed type so release-PR merges (e.g. "release: v0.1.0a0
-    # (merges PR #652)") pass governance validation on the next release cut.
-    merge_pattern = re.compile(
-        r"^[a-f0-9]+\s+(feat|fix|refactor|docs|test|chore|ci|perf|release):\s.+\s"
-        r"\(merges PR #\d+(?:, addresses #\d+(?:, #\d+)*)?\)$"
-    )
+    invalid: list[str] = []
+    fork_merges: list[str] = []
+    no_pr_reference: list[str] = []
+    for commit in commits:
+        subject = commit.split(" ", 1)[1] if " " in commit else ""
+        if subject == _FORK_MERGE_SUBJECT:
+            fork_merges.append(commit)
+        elif not _CONVENTIONAL_SUBJECT.match(subject):
+            invalid.append(commit)
+        elif not _PR_REFERENCE.search(subject):
+            no_pr_reference.append(commit)
 
-    invalid_commits = []
-    for commit in merge_commits:
-        if commit and not merge_pattern.match(commit):
-            invalid_commits.append(commit)
+    def print_limited(lines: list[str]) -> None:
+        for line in lines[:5]:
+            console.print(verbatim(f"  {line}", "yellow"))
+        if len(lines) > 5:
+            console.print(f"  [dim]...and {len(lines) - 5} more[/dim]")
 
-    if invalid_commits:
-        console.print("[bold red]❌ Invalid merge commit format found:[/bold red]")
-        for commit in invalid_commits:
+    if fork_merges:
+        console.print(
+            "[bold yellow]⚠ Warning: 'Merge commit from fork' is not in the changelog:"
+            "[/bold yellow]"
+        )
+        print_limited(fork_merges)
+    if no_pr_reference:
+        console.print("[bold yellow]⚠ Warning: Some subjects have no PR reference:[/bold yellow]")
+        print_limited(no_pr_reference)
+
+    if invalid:
+        if accept_subjects:
+            console.print(
+                "[bold yellow]⚠ Accepting subjects that are not conventional "
+                "(--accept-subjects):[/bold yellow]"
+            )
+            for commit in invalid:
+                console.print(verbatim(f"  {commit}", "yellow"))
+            return True
+        console.print("[bold red]❌ Commit subjects that are not conventional:[/bold red]")
+        for commit in invalid:
             console.print(verbatim(f"  {commit}", "red"))
         console.print("\n[yellow]Expected format:[/yellow]")
-        console.print("  <type>: <subject> (merges PR #XX, addresses #YY)")
-        console.print("  <type>: <subject> (merges PR #XX)")
+        console.print("  <type>[(scope)][!]: <subject> (#PR) or (merges PR #XX, addresses #YY)")
         return False
 
-    console.print("[green]✓ All merge commits follow required format.[/green]")
+    console.print("[green]✓ All commit subjects are conventional.[/green]")
     return True
 
 
@@ -181,6 +218,36 @@ def _extract_version_from_release_pr(pr_title: str, branch_name: str) -> str | N
     if match:
         return match.group(1)
     return None
+
+
+def _latest_release_prs(prs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Keep PRs whose head branch starts with ``release/``, latest ``mergedAt`` first.
+
+    ISO-8601 UTC timestamps sort lexicographically; an entry without ``mergedAt``
+    sorts last.
+    """
+    release_prs = [
+        pr
+        for pr in prs
+        if isinstance(pr, dict) and str(pr.get("headRefName", "")).startswith("release/")
+    ]
+    return sorted(release_prs, key=lambda pr: str(pr.get("mergedAt") or ""), reverse=True)
+
+
+def _main_matches_origin() -> bool:
+    """Return True when ``main`` and ``origin/main`` resolve to the same commit."""
+    oids: list[str] = []
+    for ref in ("main", "origin/main"):
+        result = subprocess.run(
+            ["git", "rev-parse", ref],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if result.returncode != 0:
+            return False
+        oids.append(result.stdout.strip())
+    return oids[0] == oids[1]
 
 
 def _build_cz_get_next_cmd(increment: str, prerelease: str) -> list[str]:
@@ -486,7 +553,12 @@ def task_release_create() -> dict[str, Any]:
     was wrong.
     """
 
-    def create_release_pr(increment: str = "", prerelease: str = "", issue: str = "") -> None:
+    def create_release_pr(
+        increment: str = "",
+        prerelease: str = "",
+        issue: str = "",
+        accept_subjects: bool = False,
+    ) -> None:
         console = Console()
         console.print("=" * 70)
         console.print("[bold green]Starting PR-based release process...[/bold green]")
@@ -585,14 +657,41 @@ def task_release_create() -> dict[str, Any]:
             console.print("[bold red]❌ Error pulling latest changes.[/bold red]")
             sys.exit(1)
 
+        # The release branch is cut from local main, so it must equal origin/main
+        # (#1457): unpushed local commits would ship in the release PR.
+        if not _main_matches_origin():
+            console.print(
+                "[bold red]❌ Error: local main differs from origin/main "
+                "(unpushed local commits, or main is behind).[/bold red]"
+            )
+            console.print(
+                "[yellow]Move local commits to a branch and merge them through a pull request, "
+                "then make main equal origin/main again.[/yellow]"
+            )
+            sys.exit(1)
+
         # Governance validation
         console.print("\n[bold cyan]Running governance validations...[/bold cyan]")
 
-        # Validate merge commit format (blocking)
-        if not validate_merge_commits(console):
-            console.print("\n[bold red]❌ Merge commit validation failed![/bold red]")
-            console.print("[yellow]Please ensure all merge commits follow the format:[/yellow]")
-            console.print("[yellow]  <type>: <subject> (merges PR #XX, addresses #YY)[/yellow]")
+        # Validate commit subjects (blocking)
+        # The flag is passed only when set, so the default call keeps the one-argument shape.
+        subjects_ok = (
+            validate_merge_commits(console, accept_subjects=True)
+            if accept_subjects
+            else validate_merge_commits(console)
+        )
+        if not subjects_ok:
+            console.print("\n[bold red]❌ Commit subject validation failed![/bold red]")
+            console.print(
+                "[yellow]Merged history on main cannot be edited, so rewriting it is not "
+                "the answer. If these subjects are acceptable, run again with "
+                "--accept-subjects.[/yellow]"
+            )
+            console.print(
+                "[yellow]The release PR's own 'release:' commit passes next time: the tag "
+                "is placed on the release commit, and only commits after the last tag are "
+                "checked.[/yellow]"
+            )
             sys.exit(1)
 
         # Validate issue links (warning only)
@@ -864,6 +963,13 @@ After this PR is merged, run `doit release_tag` {after_merge}
                 "default": "",
                 "help": "Release issue number, written into the PR body as 'Addresses #N'.",
             },
+            {
+                "name": "accept_subjects",
+                "long": "accept-subjects",
+                "type": bool,
+                "default": False,
+                "help": "Warn about, instead of failing on, non-conventional commit subjects.",
+            },
         ],
         "title": title_with_actions,
     }
@@ -924,8 +1030,10 @@ def task_release_tag() -> dict[str, Any]:
                     "merged",
                     "--search",
                     "head:release/",
+                    "--base",
+                    "main",
                     "--limit",
-                    "1",
+                    "30",
                     "--json",
                     "title,mergedAt,headRefName,mergeCommit",
                 ],
@@ -933,7 +1041,9 @@ def task_release_tag() -> dict[str, Any]:
                 capture_output=True,
                 text=True,
             )
-            prs = json.loads(result.stdout)
+            # The search is not an exact prefix match, so keep only real
+            # ``release/`` heads and take the most recently merged of them (#1457).
+            prs = _latest_release_prs(json.loads(result.stdout))
             if not prs:
                 console.print("[bold red]❌ No merged release PR found.[/bold red]")
                 console.print(

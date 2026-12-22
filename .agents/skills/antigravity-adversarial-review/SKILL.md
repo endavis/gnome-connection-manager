@@ -70,4 +70,11 @@ The user may include focus text.
    ```bash
    gh pr view --json number,headRefName 2>/dev/null
    ```
-   If yes: `gh pr comment <PR_NUMBER> --body "<adversarial review>"`
+   If yes:
+
+   Write the text with the host's file tool (not a heredoc) to `tmp/agents/<host>/adversarial-review-pr-<PR_NUMBER>.md` (`<host>` is `claude`, `codex`, `copilot` or `antigravity`), post it from the file, then delete the file:
+
+   ```bash
+   gh pr comment <PR_NUMBER> --body-file=tmp/agents/<host>/adversarial-review-pr-<PR_NUMBER>.md
+   rm tmp/agents/<host>/adversarial-review-pr-<PR_NUMBER>.md
+   ```

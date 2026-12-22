@@ -23,7 +23,8 @@ import tomllib
 import types
 from pathlib import Path
 
-from agent_roster import skip_if_absent
+from agent_roster import present_agents, skip_if_absent
+from skill_doc import section
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 HOOK_PATH = REPO_ROOT / "tools" / "hooks" / "ai" / "block-dangerous-commands.py"
@@ -140,11 +141,11 @@ def test_documentation_records_per_agent_coverage() -> None:
 
     #682's point was that silence about the gap is worse than the gap: a reader
     should not have to diff four configs to learn Claude has no env allowlist.
+    So the table has a row for each wired agent, and only Codex's row names the policy.
     """
-    doc = (REPO_ROOT / "docs" / "development" / "ai" / "command-blocking.md").read_text(
-        encoding="utf-8"
-    )
-    assert "shell_environment_policy" in doc
-    assert re.search(r"no native environment allowlist", doc, re.I), (
-        "command-blocking.md must state which agents cannot restrict the environment"
-    )
+    doc = REPO_ROOT / "docs" / "development" / "ai" / "command-blocking.md"
+    table = section(doc.read_text(encoding="utf-8"), "### Secret exposure")
+    rows = dict(re.findall(r"^\| (\w+) \| (.+) \|$", table, re.MULTILINE))
+    assert [agent for agent in present_agents() if agent.capitalize() not in rows] == []
+    covered = [agent for agent, row in rows.items() if "shell_environment_policy" in row]
+    assert covered == (["Codex"] if "Codex" in rows else [])

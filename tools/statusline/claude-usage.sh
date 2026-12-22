@@ -113,11 +113,20 @@ if [[ -z "$token" ]]; then
     exit 0
 fi
 
-# Fetch fresh data
-response=$(curl -sf --max-time 5 \
-    -H "Authorization: Bearer $token" \
-    -H "anthropic-beta: oauth-2025-04-20" \
-    "https://api.anthropic.com/api/oauth/usage" 2>/dev/null)
+# Fetch fresh data. The request headers go to curl as a config on standard input
+# (printf is a shell builtin), so the token is never part of a command line.
+# Values in curl's config syntax are double-quoted; escape backslash and quote.
+_cfg_quote() {
+    local v="${1//\\/\\\\}"
+    v="${v//\"/\\\"}"
+    v="${v//$'\n'/\\n}"
+    v="${v//$'\r'/\\r}"
+    printf '%s' "$v"
+}
+auth_header=$(_cfg_quote "Authorization: Bearer $token")
+response=$(printf 'header = "%s"\nheader = "anthropic-beta: oauth-2025-04-20"\n' "$auth_header" |
+    curl -sf --max-time 5 --config - \
+        "https://api.anthropic.com/api/oauth/usage" 2>/dev/null)
 if [[ -z "$response" ]]; then
     echo "?"
     exit 0

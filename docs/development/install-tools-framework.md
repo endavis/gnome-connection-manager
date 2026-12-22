@@ -38,7 +38,7 @@ The framework supports three release shapes:
 | :--- | :--- |
 | `get_latest_github_release(repo)` | Query the GitHub API for the latest release tag (strips leading `v`). Honors `GITHUB_TOKEN`. |
 | `get_install_dir()` | Return `~/.local/bin`, creating it if missing. |
-| `download_github_release_binary(repo, version, asset_pattern, dest_name)` | Download a single binary from a GitHub release and chmod 755. |
+| `download_github_release_binary(repo, version, asset_pattern, dest_name)` | Download a single binary from a GitHub release, verify it, chmod 755 and move it into place. |
 | `download_and_extract_archive(url, extract_binaries, dest_dir)` | Download a `.tar.gz`/`.tgz`/`.zip` and extract the requested binaries by basename. |
 | `install_tool(name, repo, asset_patterns, ...)` | High-level installer: skip-if-installed, fetch latest, download, extract. |
 | `create_install_task(name, repo, asset_patterns, ...)` | Factory returning a doit task dict that calls `install_tool`. |
@@ -120,10 +120,10 @@ def task_install_gh():
         name="gh",
         repo="cli/cli",
         asset_patterns={},
-        url_template=(
-            "https://github.com/cli/cli/releases/download/v{version}/"
-            "gh_{version}_{os}_{arch}.tar.gz"
-        ),
+        url_template={
+            "linux": "https://github.com/cli/cli/releases/download/v{version}/gh_{version}_linux_{arch}.tar.gz",
+            "darwin": "https://github.com/cli/cli/releases/download/v{version}/gh_{version}_macOS_{arch}.zip",
+        },
         extract_binaries=["gh"],
         version_cmd=["gh", "--version"],
         prefer_brew=False,
@@ -133,6 +133,8 @@ def task_install_gh():
 When the release URL itself is on GitHub but includes architecture-specific
 filenames (e.g., `gh_2.45.0_linux_amd64.tar.gz`), `url_template` is the
 right choice because `asset_patterns` does not support `{arch}` placeholders.
+gh names its macOS files `gh_<version>_macOS_<arch>.zip`, so the template is a
+per-platform mapping rather than one string with `{os}`.
 
 ### Zip from a non-GitHub URL (terraform)
 
@@ -225,6 +227,12 @@ the download path on every OS.
 - **Zip archives** additionally do a `Path.resolve()` zip-slip check as
   defense in depth.
 - Extracted binaries are chmod'd to `0o755`.
+- **Nothing is overwritten before it is verified.** A download goes to a temporary
+  file in the destination's own directory, is checked against the digest there, gets
+  its executable bit, and only then replaces the final path with `os.replace`. For an
+  archive, each extracted binary is staged the same way and replaced only after every
+  requested binary was found. On any failure the temporary files are removed and the
+  version installed before is untouched (#1468).
 
 ### Integrity: what is and is not verified
 

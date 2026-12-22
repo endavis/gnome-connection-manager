@@ -110,13 +110,21 @@ python tools/pyproject_template/manage.py --yes check --template-version <sha>
 
 Always pass the full SHA resolved in Step 2, whether or not the user named a ref.
 
-The template is left extracted for diffing. **Locate it by glob, not by a fixed name** — the
-directory is named for the resolved commit:
+The report compares the template at the commit recorded at the last sync, the template at the
+target and the project, and groups each file by who changed it. It only reads. The template is left
+extracted for diffing. **Locate it by glob, not by a fixed name** — the directory is named for the
+resolved commit:
 
 ```bash
 TEMPLATE_DIR=$(ls -d tmp/extracted/pyproject-template-*/ | head -1)
 diff <file> "$TEMPLATE_DIR/<file>"
 ```
+
+The two configured trees the groups come from are `tmp/extracted/compare/old/` and
+`tmp/extracted/compare/new/`, and the report prints the `diff` and `git merge-file -p` commands for
+a file changed on both sides. If no commit is recorded, or the old archive cannot be downloaded,
+the check says so and prints the plain report; sort that one by hand (Modified, Missing, Extra,
+Removed upstream), and `--no-three-way` selects it.
 
 If the project keeps a `.config/pyproject_template/sync-exclude.toml`, run
 `manage.py --yes check --show-excluded` once to see what it is suppressing. An exclusion added for
@@ -124,13 +132,15 @@ a good reason two syncs ago may now be hiding a change you want.
 
 ### Step 5: Triage the diff — and ask about what you cannot settle
 
-Sort every reported file into adopt / skip / merge by hand.
+Each group of the report has a default action:
 
-| Category | Meaning | Default |
+| Group | Meaning | Default |
 | :--- | :--- | :--- |
-| **Modified** | Exists in both, content differs | Review the diff; merge selectively |
-| **Missing** | New upstream file | Adopt if it applies to this project |
-| **Extra** | Project-specific | Keep as-is; never delete |
+| **Changed in the template only** | Your file still equals the old template | Adopt if it applies to this project |
+| **Changed in both** | You and the template changed it | Merge by hand; list under **Merge by hand** |
+| **Added in the template** | A file the project lacks | Adopt if it applies to this project |
+| **Removed or renamed in the template** | The template deleted or renamed it, and the project still has it | List under **Remove (admin decides)** in the Step 6 plan; never delete it yourself. Record a file you keep under **Skip** |
+| **Changed in your project only** | Nothing in the template changed | Nothing to do; never delete |
 
 Order the work so configuration lands before the code that depends on it: `pyproject.toml` tool
 sections and dev-dependencies, then `.github/workflows/`, then `tools/doit/` and `tools/hooks/`,
@@ -207,8 +217,11 @@ Include, in this order:
   `https://github.com/endavis/pyproject-template/compare/<old>...<new>`.
 - **Adopt** — every file, grouped by area, one line each on what the change does and why it applies
   here.
+- **Remove (admin decides)** — each file the check reported as removed or renamed upstream, with
+  whether it matches the template's old version. Never deleted before the admin approves.
 - **Skip** — every file and the reason. This list is the one that hides mistakes; make it explicit,
-  not a count.
+  not a count. It is also the last time a skipped change is listed: after Step 9 the check reports
+  it as changed in your project only, and `--no-three-way` still shows it.
 - **Merge by hand** — files with local customizations that need line-level judgment, and what the
   conflict is.
 - **Consumer notes that apply** — from `docs/template/consumer-notes.md`, with the one-off action
@@ -296,9 +309,12 @@ Syncs the following template improvements:
   to hide things in.
 - Small and frequent beats large and rare. A project two hundred commits behind produces a triage
   no one reviews honestly.
-- `sync-exclude.toml` is hand-managed and never rewritten by automation, unlike `settings.toml`.
-  That separation is deliberate; keep it.
+- `sync-exclude.toml` is hand-managed, unlike `settings.toml`. The one automated write is
+  `cleanup --setup` or `--all`, which adds only their missing entries and keeps every line you wrote. That
+  separation is deliberate; keep it.
 - Do not delete files merely because the template lacks them. **Extra** is the expected category for
-  everything this project actually does.
+  everything this project actually does. The check does name files the template deleted or renamed
+  (**Removed upstream**), but only reports them, and only until the next sync; removal is proposed
+  in the plan, never done on your own.
 - Write scratch files to `tmp/agents/<agent>/` with the issue number in the name, and delete them
   when the task is done.
