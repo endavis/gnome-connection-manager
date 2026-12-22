@@ -18,6 +18,12 @@ the git log.
   file is replaced only after a run that exited 0 in time, printed no traceback and wrote a
   1180x700 PNG, and `--out` writes it elsewhere. The steps were a script on
   `docs/PROBING.md` to run by hand (#494, #546).
+- **CI now leaves what `doit ci_timings` and the `ci-triage` skill read.** For developers only.
+  The `test`, `lint` and `docs` jobs each log `uv cache hit: true`, `false` or `unknown` after
+  `setup-uv`, so a slow install can be told from a cold cache. The `test` job writes a JUnit
+  report, lists the failed and the slowest tests on the run's page, and uploads the report as
+  the `junit-test` artifact, kept 14 days, whether the tests passed or not. So
+  `doit ci_timings --run=<new> --compare=<old> --tests` has per-test times for GCM's runs (#608).
 
 ### Changed
 - **Every doit task is renamed `<target>_<action>`**, with no aliases, as pyproject-template's

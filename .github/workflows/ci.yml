@@ -73,13 +73,24 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends $SYSTEM_PACKAGES
 
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - id: setup-uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "latest"
           enable-cache: true
           cache-dependency-glob: uv.lock
 
+      # Logs whether the uv cache was restored, so a slow install can be told from a cold cache
+      # (#608). No `uv run` here: the next step builds the environment from the system
+      # interpreter, and nothing may touch .venv before it. The lint and docs jobs do the same.
+      - name: Log the uv cache result
+        shell: bash
+        env:
+          CACHE_HIT: ${{ steps.setup-uv.outputs.cache-hit }}
+        run: 'echo "uv cache hit: ${CACHE_HIT:-unknown}"'
+
       - name: Create the environment
+        id: install
         run: |
           uv venv --system-site-packages --python /usr/bin/python3
           uv sync --all-extras --dev
@@ -107,10 +118,12 @@ jobs:
         # The one test left out is deselected, not skipped: it has Codex itself read the rules
         # .codex/rules/gh.rules gives a delegated Codex run, and there is no codex CLI here.
         # `doit code_check` runs it wherever codex is installed (#324).
+        # --junitxml writes the report the next two steps read (#608).
         run: |
           set -o pipefail
           mkdir -p tmp
           uv run pytest -n auto -q -rs --cov --cov-report=xml:tmp/coverage.xml \
+            --junitxml=tmp/junit.xml \
             --deselect tests/template/test_ai_agent_assets.py::test_codex_gh_rules_parse_and_match \
             | tee tmp/pytest.log
           if grep -qE "^SKIPPED|[0-9]+ skipped" tmp/pytest.log; then
@@ -118,6 +131,23 @@ jobs:
             grep -E "^SKIPPED" tmp/pytest.log || true
             exit 1
           fi
+
+      # Both of these run after a failed test run too, which is when the report is read.
+      # Neither can fail the job over the report: the summary exits 0 whatever the report
+      # holds, and an upload that finds no file only warns (#608).
+      - name: Summarize the test results
+        if: ${{ always() && steps.install.outcome == 'success' }}
+        run: uv run python tools/junit_summary.py tmp/junit.xml --title "Tests"
+
+      - name: Upload the JUnit report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-test
+          path: tmp/junit.xml
+          if-no-files-found: warn
+          retention-days: 14
+          overwrite: true
 
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
@@ -140,11 +170,19 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends $SYSTEM_PACKAGES
 
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - id: setup-uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "latest"
           enable-cache: true
           cache-dependency-glob: uv.lock
+
+      # As in the test job (#608): no `uv run` before the environment is built.
+      - name: Log the uv cache result
+        shell: bash
+        env:
+          CACHE_HIT: ${{ steps.setup-uv.outputs.cache-hit }}
+        run: 'echo "uv cache hit: ${CACHE_HIT:-unknown}"'
 
       - name: Create the environment
         id: install
@@ -194,11 +232,19 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - id: setup-uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "latest"
           enable-cache: true
           cache-dependency-glob: uv.lock
+
+      # As in the test job (#608): no `uv run` before the environment is built.
+      - name: Log the uv cache result
+        shell: bash
+        env:
+          CACHE_HIT: ${{ steps.setup-uv.outputs.cache-hit }}
+        run: 'echo "uv cache hit: ${CACHE_HIT:-unknown}"'
 
       - name: Create the environment
         run: |

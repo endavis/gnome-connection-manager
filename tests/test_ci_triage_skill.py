@@ -1,104 +1,57 @@
-"""The two `ci-triage` bodies must agree and carry the triage procedure (#1330).
+"""The `ci-triage` skill reads the log first, or measures first, then hands over the fix (#1330).
 
-Two surfaces carry it: `.agents/skills/` for Codex, Antigravity and Copilot, and `.claude/skills/`
-for Claude, generated from the former by `doit agent_skills_sync`. Scoped to the agents a project
-wires, per `tests/agent_roster.py` (#690).
+`test_skill_structure.py` checks the steps, commands and pointers.
 """
 
 from __future__ import annotations
 
 import re
-from pathlib import Path
 
 import pytest
-from agent_roster import agent_is_present
+from skill_doc import REPO_ROOT, code_spans, position, section, shell_lines, skill_text
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
+NAME = "ci-triage"
+CI_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "ci.yml"
 
-CLAUDE_COMMAND = REPO_ROOT / ".claude" / "skills" / "ci-triage" / "SKILL.md"
-SHARED_SKILL = REPO_ROOT / ".agents" / "skills" / "ci-triage" / "SKILL.md"
 
-CONTRACT: tuple[tuple[str, str], ...] = (
-    ("find the failing PR checks", "gh pr checks"),
-    ("read the failed log", "gh run view <run-id> --log-failed"),
-    ("read one job's log", "gh run view <run-id> --log --job <job-id>"),
-    ("the raw logs endpoint redirects", "returns a redirect"),
-    ("reproduce on the failing Python", "UV_PYTHON=<version>"),
-    ("hand the fix over", "`implement-issue`"),
-    ("measure with the helper", "doit ci_timings --run=<new> --compare=<old>"),
-    ("the per-test diff", "doit ci_timings --run=<new> --compare=<old> --tests"),
-    ("the cache log line", "Log the uv cache result"),
-    ("the cache values", "`true`, `false` or `unknown`"),
-    ("package slowdowns go to perf-change", "`perf-change`"),
-    ("verified claims", "`verified-claims`"),
-    ("never edit a failing test", "Never edit a test to make it pass."),
-    ("never re-run for green", "Never re-run CI just to get a green result."),
+def test_a_failure_is_read_before_it_is_reproduced() -> None:
+    commands = shell_lines(section(skill_text(NAME), "### Failure mode"))
+    order = ["gh pr checks", "gh run view <run-id> --log-failed", "UV_PYTHON=<version> uv run doit"]
+    positions = [position(commands, part) for part in order]
+    assert positions == sorted(positions)
+
+
+def test_a_slowdown_is_measured_first() -> None:
+    commands = shell_lines(section(skill_text(NAME), "### Performance mode"))
+    assert commands[0].startswith("doit ci_timings --run=")
+    assert "--compare=" in commands[0]
+    assert any("--tests" in c for c in commands)
+
+
+@pytest.mark.parametrize(
+    ("mode", "skills"),
+    [
+        ("### Failure mode", {"implement-issue"}),
+        ("### Performance mode", {"implement-issue", "perf-change"}),
+    ],
 )
-
-MODES: tuple[str, ...] = ("### Failure mode", "### Performance mode", "## Never")
-
-
-def _normalized(text: str) -> str:
-    return re.sub(r"\s+", " ", text)
+def test_the_fix_is_handed_over(mode: str, skills: set[str]) -> None:
+    last_step = section(section(skill_text(NAME), mode), "#### Step 4:")
+    assert skills <= set(code_spans(last_step))
 
 
-def _wired_bodies() -> list[tuple[str, Path]]:
-    bodies: list[tuple[str, Path]] = []
-    if agent_is_present("claude"):
-        bodies.append(("claude", CLAUDE_COMMAND))
-    if any(agent_is_present(a) for a in ("codex", "antigravity", "copilot")):
-        bodies.append(("shared", SHARED_SKILL))
-    return bodies
+def test_the_named_log_line_and_artifacts_are_in_the_workflow() -> None:
+    """The skill sends the reader to these names, which `ci.yml` defines."""
+    workflow = CI_WORKFLOW.read_text(encoding="utf-8")
+    spans = code_spans(section(skill_text(NAME), "### Performance mode"))
+    for named, defined in (
+        ("Log the uv cache result", "name: Log the uv cache result"),
+        ("junit-*", "name: junit-"),
+    ):
+        assert named in spans
+        assert defined in workflow
 
 
-def _existing_bodies() -> list[tuple[str, str]]:
-    return [
-        (surface, _normalized(path.read_text(encoding="utf-8")))
-        for surface, path in _wired_bodies()
-        if path.is_file()
-    ]
-
-
-def _violations(surface: str, text: str) -> list[str]:
-    return [
-        f"{surface} is missing {label} ({needle!r})"
-        for label, needle in CONTRACT
-        if needle not in text
-    ]
-
-
-def test_every_wired_surface_has_a_body() -> None:
-    if not _wired_bodies():
-        pytest.skip("no AI agent is wired in this project")
-    missing = [str(p.relative_to(REPO_ROOT)) for _, p in _wired_bodies() if not p.is_file()]
-    assert not missing, f"ci-triage is missing on wired surfaces: {missing}"
-
-
-def test_both_bodies_carry_the_contract() -> None:
-    missing: list[str] = []
-    for surface, text in _existing_bodies():
-        missing += _violations(surface, text)
-    assert not missing, "ci-triage contract violations:\n  " + "\n  ".join(missing)
-
-
-def test_the_contract_scanner_detects_a_violation() -> None:
-    assert _violations("synthetic", "a body that says none of the required things")
-
-
-def test_the_modes_run_in_order_on_every_surface() -> None:
-    bad = []
-    for surface, text in _existing_bodies():
-        positions = [text.find(m) for m in MODES]
-        if -1 in positions or positions != sorted(positions):
-            bad.append(f"{surface}: {positions}")
-    assert not bad, "ci-triage modes missing or out of order: " + "; ".join(bad)
-
-
-def test_shared_skill_declares_the_frontmatter_agents_activate_on() -> None:
-    if not SHARED_SKILL.is_file():
-        pytest.skip("the shared ci-triage skill is not wired in this project")
-    frontmatter = SHARED_SKILL.read_text(encoding="utf-8").split("---", 2)[1]
-    assert "name: ci-triage" in frontmatter
-    assert "description:" in frontmatter
-    for phrase in ("ci run fails", "slower", "ci_timings"):
-        assert phrase in frontmatter.lower(), f"description never mentions {phrase!r}"
+def test_the_never_section_covers_a_run_repeated_for_green() -> None:
+    """Nothing else enforces this: a repeated run that passes looks like a fix."""
+    assert re.search(r"\bre-?run\b", section(skill_text(NAME), "## Never"), re.IGNORECASE)
