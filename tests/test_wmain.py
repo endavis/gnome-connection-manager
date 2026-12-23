@@ -680,13 +680,39 @@ def test_an_action_that_raises_leaves_no_context(app_module):
     wmain._context_tab_widget = types.SimpleNamespace(get_children=lambda: [object()])
     wmain._context_terminal = None
 
-    def fail(*_args):
+    def fail():
         raise RuntimeError("the action failed")
 
-    wmain.on_popupmenu = fail
     with pytest.raises(RuntimeError):
-        wmain.trigger_popup_action("RS2", "RS")
+        wmain.trigger_tab_action(fail)
 
+    assert wmain._context_tab_widget is None
+    assert wmain._context_terminal is None
+
+
+@pytest.mark.parametrize("opened", ["the tab's menu", "its terminal's menu", "no menu", "no tab"])
+def test_a_tab_action_runs_for_one_tab_and_then_forgets_it(app_module, opened):
+    """The tab whose menu is open, or whose terminal's is, else the tab in use (#219, #221).
+    It stays the tab while the action runs, whichever comes into use. No tab, no action."""
+    wmain = object.__new__(app_module.Wmain)
+    wmain.sync_console_log_action = lambda terminal: None
+    terminal = app_module.Vte.Terminal()
+    page = types.SimpleNamespace(get_children=lambda: [terminal], get_parent=lambda: object())
+    terminal.get_parent = lambda: page
+    another = types.SimpleNamespace(get_children=lambda: [app_module.Vte.Terminal()])
+    wmain._context_tab_widget = page if opened == "the tab's menu" else None
+    wmain._context_terminal = terminal if opened == "its terminal's menu" else None
+    in_use = {"no menu": page, "no tab": None}.get(opened, another)
+    wmain.page_in_use = lambda: in_use
+    acted_on = []
+
+    def action():
+        wmain.page_in_use = lambda: another
+        acted_on.append((wmain.get_context_tab_widget(), wmain.get_target_terminal()))
+
+    wmain.trigger_tab_action(action)
+
+    assert acted_on == ([] if opened == "no tab" else [(page, terminal)])
     assert wmain._context_tab_widget is None
     assert wmain._context_terminal is None
 
@@ -4067,7 +4093,7 @@ def test_rename_offers_the_tab_name_not_the_cut_label(app_module, monkeypatch):
     wmain.get_context_tab_label = lambda: tab
     wmain.window = None
 
-    app_module.Wmain.on_popupmenu(wmain, None, "R")
+    wmain.rename_console()
 
     assert offered == ["prod-db-eu-west-1a"]
 

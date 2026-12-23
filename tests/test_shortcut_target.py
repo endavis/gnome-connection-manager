@@ -87,9 +87,7 @@ def open_terminal_menu_of(name):
 
     The keyboard stays where it was, measured: the click does not reach the terminal.
     """
-    terminal = page_of(name).get_children()[0]
-    w.set_context_terminal(terminal)
-    w.popupMenu.terminal = terminal
+    w.set_context_terminal(page_of(name).get_children()[0])
 
 def dismiss_menu(menu=None):
     """Escape, or a click elsewhere: GTK hides the menu, emitting hide, and nothing is chosen."""

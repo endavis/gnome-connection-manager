@@ -90,8 +90,31 @@ class ControllerStub:
     def on_btnDonate_clicked(self, arg):
         self.calls.append(("donate", arg))
 
-    def trigger_popup_action(self, terminal_code, tab_code=None):
-        self.calls.append(("popup", (terminal_code, tab_code)))
+    # The tab actions: the wrapper, and what it is given to run for the tab.
+    def trigger_tab_action(self, action):
+        self.calls.append(("tab-action", None))
+        action()
+
+    def reset_console(self):
+        self.calls.append(("reset", None))
+
+    def reset_and_clear_console(self):
+        self.calls.append(("reset-and-clear", None))
+
+    def clone_console(self):
+        self.calls.append(("clone", None))
+
+    def rename_console(self):
+        self.calls.append(("rename", None))
+
+    def reconnect_console(self):
+        self.calls.append(("reconnect", None))
+
+    def close_console(self):
+        self.calls.append(("close", None))
+
+    def move_console(self):
+        self.calls.append(("move", None))
 
 
 def test_application_cluster_action_invokes_controller(app_module):
@@ -242,6 +265,27 @@ def test_controller_stub_move_all_matches_the_real_signature(app_module):
     assert list(real) == list(stub)
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        "trigger_tab_action",
+        "reset_console",
+        "reset_and_clear_console",
+        "clone_console",
+        "rename_console",
+        "reconnect_console",
+        "close_console",
+        "move_console",
+    ],
+)
+def test_controller_stub_tab_actions_match_the_real_signatures(app_module, name):
+    """The stub's wrapper and tab actions take what the real ones take (#621)."""
+    real = inspect.signature(getattr(app_module.Wmain, name)).parameters
+    stub = inspect.signature(getattr(ControllerStub, name)).parameters
+
+    assert list(real) == list(stub)
+
+
 def test_application_search_and_donate_actions(app_module):
     app = app_module.GcmApplication()
     controller = ControllerStub()
@@ -256,20 +300,26 @@ def test_application_search_and_donate_actions(app_module):
     assert ("donate", None) in controller.calls
 
 
-def test_application_console_actions(app_module):
+@pytest.mark.parametrize(
+    ("handler", "ran"),
+    [
+        ("_on_action_console_reset", "reset"),
+        ("_on_action_console_reset_clear", "reset-and-clear"),
+        ("_on_action_console_clone", "clone"),
+        ("_on_action_console_rename", "rename"),
+        ("_on_action_console_reconnect", "reconnect"),
+        ("_on_action_console_window", "move"),
+    ],
+)
+def test_application_console_actions(app_module, handler, ran):
+    """Each runs its own method, and only through the wrapper, which picks the tab."""
     app = app_module.GcmApplication()
     controller = ControllerStub()
     app._controller = controller
 
-    app._on_action_console_reset(None, None)
-    app._on_action_console_reset_clear(None, None)
-    app._on_action_console_clone(None, None)
-    app._on_action_console_rename(None, None)
+    getattr(app, handler)(None, None)
 
-    assert ("popup", ("RS2", "RS")) in controller.calls
-    assert ("popup", ("RC2", "RC")) in controller.calls
-    assert ("popup", ("CC2", "CC")) in controller.calls
-    assert ("popup", ("R", "R")) in controller.calls
+    assert controller.calls == [("tab-action", None), (ran, None)]
 
 
 def test_terminal_actions_carry_no_hardcoded_accelerator(app_module, monkeypatch):
@@ -665,7 +715,7 @@ def test_closing_a_console_is_a_tab_action(app_module):
 
     app._on_action_console_close(None, None)
 
-    assert ("popup", ("X", "X")) in controller.calls
+    assert controller.calls == [("tab-action", None), ("close", None)]
 
 
 class ClosingNotebook:
@@ -691,12 +741,11 @@ class ClosingPage(types.SimpleNamespace):
 def test_closing_a_console_closes_the_tab_in_use_through_the_real_wiring(app_module):
     """The real wiring, not just the call shape.
 
-    "X" read `popupMenu.terminal`, which only the terminal branch of
-    trigger_popup_action set. Sent down the tab branch it was unset, so Ctrl+W raised
-    AttributeError and the console stayed open (#95). It now reads the context tab,
-    which the tab branch sets, and needs no terminal at all (#223). The page is
-    destroyed too, which ends its session: only taken out of its notebook, it lived on,
-    and its session with it.
+    Close console once closed the tab of the terminal whose menu was last opened. Until some
+    terminal's menu had been opened, Ctrl+W raised AttributeError and the console stayed
+    open (#95). It now closes the context tab, which trigger_tab_action sets, and needs no
+    terminal at all (#223). The page is destroyed too, which ends its session: only taken out
+    of its notebook, it lived on, and its session with it.
     """
     controller = app_module.Wmain.__new__(app_module.Wmain)
     controller._context_tab_widget = None
