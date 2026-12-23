@@ -1332,6 +1332,13 @@ def build_editor_command(path, line, col):
     return ["xdg-open", path]
 
 
+# The Donate button's saved PayPal button, as the link PayPal's Button Manager guide gives for
+# one (developer.paypal.com/archive/button-manager/integration-guide): the same `cmd` and
+# `hosted_button_id` that the form GCM once wrote to a temporary file posted to this address
+# (#617).
+DONATE_URL = "https://www.paypal.com/cgi-bin/webscr?cmd=_s-xclick&hosted_button_id=10257762"
+
+
 def open_in_browser(url):
     """Open `url` through xdg-open, in the browser, or the mail client for mailto: (#231, #232).
 
@@ -5875,7 +5882,14 @@ class Wmain(GladeComponent):
                     if folder
                     else ""
                 )
-                text = f"<span><b>{host.name}</b>\n{host.type}:{host.user}@{host.host}\n{mounted}</span><span size='smaller'>{host.description}</span>"
+                # Each as typed, as the mount line is: a `&` or a `<` in one made the markup
+                # invalid, and GTK drew nothing (#620). str(): a Host with no description,
+                # address or user holds None, which markup_escape_text refuses.
+                name, kind, user, address, description = (
+                    GLib.markup_escape_text(str(field), -1)
+                    for field in (host.name, host.type, host.user, host.host, host.description)
+                )
+                text = f"<span><b>{name}</b>\n{kind}:{user}@{address}\n{mounted}</span><span size='smaller'>{description}</span>"
                 tooltip.set_markup(text)
                 return True
         return False
@@ -9098,28 +9112,9 @@ class Wmain(GladeComponent):
 
     # -- Wmain.on_btnDonate_clicked {
     def on_btnDonate_clicked(self, widget, *args):
-        with tempfile.NamedTemporaryFile(suffix=".html", delete=False) as f:
-            f.write(
-                b'<html> \
-                     <body onload="document.forms[0].submit()"> \
-                     <form action="https://www.paypal.com/cgi-bin/webscr" method="post"> \
-                     <input type="hidden" name="cmd" value="_s-xclick"> \
-                     <input type="hidden" name="hosted_button_id" value="10257762"> \
-                     </form> \
-                     </body> \
-                     </html>'
-            )
-            f.flush()
-            if os.name == "nt":
-                # os.startfile, not os.filestart -- the latter has never existed. Dead on
-                # a Linux-only target, but it would have been an AttributeError for anyone
-                # attempting a port.
-                os.startfile(f.name)  # noqa: S606  # type: ignore[attr-defined]  # nt-only
-            elif os.name == "posix":
-                # A list, not os.system with an interpolated name: the argument is a
-                # tempfile path rather than user input, so this was not exploitable, but
-                # the shell has no business being involved either way (bandit B605).
-                subprocess.run(["/usr/bin/xdg-open", f.name], check=False)  # noqa: S603
+        """Open PayPal's page for the Donate button as a link in a console opens: without
+        waiting for it, and with a message where xdg-open is missing or fails (#617)."""
+        open_in_browser(DONATE_URL)
 
     # -- Wmain.on_btnDonate_clicked }
 

@@ -1105,7 +1105,7 @@ def test_the_tooltip_says_where_a_host_is_mounted(app_module, monkeypatch):
     assert wmain.on_treeServers_tooltip(Tree(row), 5, 5, False, tooltip)
 
     assert "\nMounted at /home/x/mnt/R&amp;D\n" in tooltip.text
-    assert escaped == ["Mounted at /home/x/mnt/R&D"]
+    assert "Mounted at /home/x/mnt/R&D" in escaped
     row[5] = ""
     wmain.on_treeServers_tooltip(Tree(row), 5, 5, False, tooltip)
     assert "Mounted" not in tooltip.text
