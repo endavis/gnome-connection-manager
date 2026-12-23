@@ -367,7 +367,7 @@ A cross-platform tabbed terminal connection manager built with Qt 6 and PySide6.
 | Ctrl+= | Zoom in |
 | Ctrl+- | Zoom out |
 | Ctrl+0 | Normal size |
-| Ctrl+Shift+K | Reset and clear |
+| Ctrl+Shift+K | Reset |
 | Ctrl+Shift+D | Clone connection |
 | Ctrl+Shift+N | New local terminal |
 | Ctrl+R | Refresh |

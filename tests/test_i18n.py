@@ -39,10 +39,12 @@ REPO = Path(__file__).resolve().parents[1]
 PACKAGE = REPO / "src" / "gnome_connection_manager"
 APP = PACKAGE / "app.py"
 # The modules that hold user-visible strings. A connection type marks its messages with
-# N_ where it is defined, and app.py translates them where it shows them (#228).
+# N_ where it is defined, and app.py translates them where it shows them (#228). So does
+# `host_from_dialog` for the two checks of its own (#630).
 SOURCES = (
     APP,
     PACKAGE / "utils" / "connections.py",
+    PACKAGE / "utils" / "hosts.py",
     PACKAGE / "utils" / "wslg.py",
 )
 PO_DIR = REPO / "lang"

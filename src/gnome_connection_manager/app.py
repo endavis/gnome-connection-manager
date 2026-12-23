@@ -187,7 +187,15 @@ from gnome_connection_manager.utils.folders import (  # noqa: E402  # gi pins
     place,
 )
 from gnome_connection_manager.utils.folders import ROOT as ROOT_FOLDER  # noqa: E402  # gi pins
-from gnome_connection_manager.utils.hosts import Host, HostUtils, copy_name  # noqa: E402  # gi pins
+from gnome_connection_manager.utils.hosts import (  # noqa: E402  # gi pins
+    DialogValues,
+    EditedHost,
+    Host,
+    HostUtils,
+    copy_name,
+    host_from_dialog,
+    typed_password,
+)
 from gnome_connection_manager.utils.logpaths import (  # noqa: E402  # gi pins
     describe_log_session,
     sanitize_tab_title,
@@ -9310,9 +9318,10 @@ class Whost(GladeComponent):
     # every other host, and a dialog built without new(), as tests build one: none.
     keep_password: Gtk.CheckButton | None = None
     old_unread_pass = ""  # nosec B105  # empty: only a host with an unread password has such a text
-    # What fill records of the host being edited, for OK to keep what the dialog does not show
-    # (#635): its type, the settings it stored and the options this GCM does not know. For a
-    # new host, and a dialog built without fill: none.
+    # What fill records of the host being edited, for OK to give `host_from_dialog` as an
+    # `EditedHost`, which keeps what the dialog does not show (#635): its type, the settings it
+    # stored and the options this GCM does not know. For a new host, and a dialog built without
+    # fill: none.
     old_type = ""
     old_type_settings: Mapping[str, str] = {}
     old_unknown_options: Mapping[str, str] = {}
@@ -9657,22 +9666,56 @@ class Whost(GladeComponent):
 
         def typed(_entry: Gtk.Entry) -> None:
             # Read as OK reads it, so that the two agree: spaces alone are a password (#634).
-            nothing = not self.typed_password()
+            nothing = not typed_password(self.txtPass.get_text())
             box.set_active(nothing)
             box.set_sensitive(nothing)
 
         self.txtPass.connect("changed", typed)
 
-    def typed_password(self) -> str:
-        """The password as it was typed (#634), which OK saves and the box that keeps an
-        unreadable one goes by.
-
-        Spaces at its ends are the password's own, and so are spaces alone: the login is given
-        them as they are. Only a line end at either end is left out: a pasted line brings its
-        own into the field, and Enter typed there adds none, measured with GTK 3.24.52.
-        """
-        text: str = self.txtPass.get_text()
-        return text.strip("\r\n")
+    def dialog_values(self) -> DialogValues:
+        """What the widgets hold, as they hold it, for `host_from_dialog` to check and make a
+        host of (#630). Nothing is stripped or checked here. Of the type pages only the chosen
+        type's is read, which is why a blank type is settled here: it is SSH."""
+        ctype = self.cmbType.get_active_text().strip()
+        if ctype == "":
+            ctype = "ssh"
+        buf = self.txtCommands.get_buffer()
+        own_colors = not self.get_widget("chkDefaultColors").get_active()
+        return DialogValues(
+            group=self.cmbGroup.get_active_text(),
+            name=self.txtName.get_text(),
+            description=self.txtDescription.get_text(),
+            host=self.txtHost.get_text(),
+            type=ctype,
+            type_values=self.type_page_values(connections.named(ctype)),
+            user=self.txtUser.get_text(),
+            password=self.txtPass.get_text(),
+            keep_unread_pass=self.keep_password is not None and self.keep_password.get_active(),
+            private_key=self.txtPrivateKey.get_text(),
+            port=self.txtPort.get_text(),
+            tunnels=tuple(row[3] for row in self.treeModel),
+            commands=buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False),
+            commands_enabled=self.chkCommands.get_active(),
+            keep_alive=self.txtKeepAlive.get_text(),
+            font_color=color_to_hex(self.btnFColor.get_rgba()) if own_colors else "",
+            back_color=color_to_hex(self.btnBColor.get_rgba()) if own_colors else "",
+            x11=self.chkX11.get_active(),
+            agent=self.chkAgent.get_active(),
+            compression=self.chkCompression.get_active(),
+            compression_level=self.txtCompressionLevel.get_text(),
+            extra_params=self.txtExtraParams.get_text(),
+            log=self.chkLogging.get_active(),
+            backspace_key=self.cmbBackspace.get_active(),
+            delete_key=self.cmbDelete.get_active(),
+            term=self.txtTerm.get_text(),
+            before_command=self.txtBeforeCommand.get_text(),
+            after_command=self.txtAfterCommand.get_text(),
+            tab_name=self.txtTabName.get_text(),
+            tab_color=(
+                color_to_hex(self.btnTabColor.get_rgba()) if self.chkTabColor.get_active() else ""
+            ),
+            prefix_keys=self.txtPrefixKeys.get_text(),
+        )
 
     def update_texttags(self, *args):
         buf = self.txtCommands.get_buffer()
@@ -9700,120 +9743,25 @@ class Whost(GladeComponent):
 
     # -- Whost.on_okbutton1_clicked {
     def on_okbutton1_clicked(self, widget, *args):
-        group = self.cmbGroup.get_active_text().strip()
-        name = self.txtName.get_text().strip()
-        description = self.txtDescription.get_text().strip()
-        host = self.txtHost.get_text().strip()
-        ctype = self.cmbType.get_active_text().strip()
-        user = self.txtUser.get_text().strip()
-        password = self.typed_password()
-        private_key = self.txtPrivateKey.get_text().strip()
-        port = self.txtPort.get_text().strip()
-        buf = self.txtCommands.get_buffer()
-        commands = buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False).strip()
-        commands_enabled = self.chkCommands.get_active()
-        keepalive = self.txtKeepAlive.get_text().strip()
-        if self.get_widget("chkDefaultColors").get_active():
-            fcolor = ""
-            bcolor = ""
-        else:
-            fcolor = color_to_hex(self.btnFColor.get_rgba())
-            bcolor = color_to_hex(self.btnBColor.get_rgba())
-
-        x11 = self.chkX11.get_active()
-        agent = self.chkAgent.get_active()
-        compression = self.chkCompression.get_active()
-        compressionLevel = self.txtCompressionLevel.get_text().strip()
-        extra_params = self.txtExtraParams.get_text()
-        log = self.chkLogging.get_active()
-        backspace_key = self.cmbBackspace.get_active()
-        delete_key = self.cmbDelete.get_active()
-
-        if ctype == "":
-            ctype = "ssh"
-        kind = connections.named(ctype)
-        tunnel = ""
-
-        if kind.ssh_options:
-            for x in self.treeModel:
-                tunnel = f"{x[3]},{tunnel}"
-            tunnel = tunnel[:-1]
-
-        # Validar datos
-        needs_address = kind.remote and not kind.runs_without_address
-        if group == "" or name == "" or (host == "" and needs_address):
-            msgbox(_("Fields group, name and host are required"))
+        edited = (
+            None
+            if self.isNew
+            else EditedHost(
+                id=self.oldId,
+                group=self.oldGroup,
+                position=self.oldPosition,
+                type=self.old_type,
+                type_settings=self.old_type_settings,
+                unknown_options=self.old_unknown_options,
+                unread_pass=self.old_unread_pass,
+            )
+        )
+        # The new host, or the msgid of the first thing wrong with the values, shown translated.
+        host = host_from_dialog(self.dialog_values(), connection_programs(), edited)
+        if isinstance(host, str):
+            msgbox(_(host))
             return
-        type_values = self.type_page_values(kind)
-        # A greyed setting is checked as if it held its default: only a hand edit gives it
-        # a value this refuses, and greyed, it could not be corrected here (#285).
-        ignored = kind.ignores(connection_programs())
-        problem = kind.invalid(
-            {
-                setting.key: setting.default if setting.key in ignored else type_values[setting.key]
-                for setting in kind.settings
-            }
-        )
-        if problem:
-            msgbox(_(problem))
-            return
-
-        if not (port and port.isdigit() and 1 <= int(port) <= 65535):
-            msgbox(_("Invalid port"))
-            return
-
-        term = self.txtTerm.get_text()
-
-        host = Host(
-            group,
-            name,
-            description,
-            host,
-            user,
-            password,
-            private_key,
-            port,
-            tunnel,
-            ctype,
-            commands,
-            keepalive,
-            fcolor,
-            bcolor,
-            x11,
-            agent,
-            compression,
-            compressionLevel,
-            extra_params,
-            log,
-            backspace_key,
-            delete_key,
-            term,
-            commands_enabled,
-            "" if self.isNew else self.oldId,
-        )
-        # The chosen type's page replaces the settings of that type and of the type the host
-        # had, and no others (#635): another type's page is hidden, and whatever it held is not
-        # saved with this host, as Port forwarding is not for a type without it. What the
-        # dialog does not show stays, as `edited_settings` says, whatever the type.
-        host.type_settings = connections.edited_settings(
-            self.old_type_settings, connections.named(self.old_type), kind, type_values
-        )
-        host.unknown_options = dict(self.old_unknown_options)
-        host.before_command = self.txtBeforeCommand.get_text().strip()
-        host.after_command = self.txtAfterCommand.get_text().strip() if kind.opens_tab else ""
-        host.tab_name = self.txtTabName.get_text().strip() if kind.opens_tab else ""
-        # Saved whatever the type, as `term` is: a hidden page keeps what it holds (#277).
-        host.prefix_keys = format_prefix_keys(parse_prefix_keys(self.txtPrefixKeys.get_text()))
-        host.tab_color = (
-            color_to_hex(self.btnTabColor.get_rgba())
-            if kind.opens_tab and self.chkTabColor.get_active()
-            else ""
-        )
-        if self.keep_password is not None and self.keep_password.get_active():
-            host.unread_pass = self.old_unread_pass
-        if not self.isNew and group == self.oldGroup:
-            # Only while it stays in the same folder: a position means nothing elsewhere.
-            host.position = self.oldPosition
+        group, name = host.group, host.name
 
         try:
             # Guardar

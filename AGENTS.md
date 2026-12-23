@@ -352,14 +352,11 @@ flakiness unless asked.
   terminal overrides, clipboard/logging flags, colors, command sequences, commands to run on
   this computer before connecting and after disconnecting, a tab name and a tab colour of
   its own, and SSH options.
-  Keep `Host.clone`, `host_record`, `load_host_from_ini`, the `Whost` dialogs and import/export
-  in sync. The dialog rebuilds the record rather than mutating it, so an edit carries the id
-  across in `Whost.oldId` -- dropping that would make every edit look like a new host --
-  and the position in `Whost.oldPosition`, while the host stays in the same folder.
-  The first three live in `src/gnome_connection_manager/utils/hosts.py` and the dialogs
-  in `app.py`, so adding an attribute crosses both files. A setting of one connection
-  type's own is not an attribute: it goes in the type's `settings`, and all of those
-  carry it already (#228).
+  Keep `Host.clone`, `host_record`, `load_host_from_ini` and `host_from_dialog`, all in
+  `src/gnome_connection_manager/utils/hosts.py`, in sync with the `Whost` dialog in `app.py`.
+  An edit makes a new record, and `host_from_dialog` decides what it keeps of the old one
+  (#630). A setting of one connection type's own is not an attribute: it goes in the type's
+  `settings`, and all of those carry it already (#228).
 - `Whost` shows a type only the tabs it uses, on purpose (#277): `on_cmbType_changed`
   shows the SSH page, `sshGrid`, and Port forwarding, `tunnelGrid`, for a type with
   `ssh_options`, which only SSH has, and the Terminal page, `terminalPage`, where

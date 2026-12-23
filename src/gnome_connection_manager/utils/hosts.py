@@ -11,12 +11,17 @@ derives from a module global, and whether a stored value predates the v2 format,
 for gcm.conf is `conf.VERSION`. An export says it for itself, by its own texts, and
 `load_host_from_export` reads a host out of one (#601).
 
-Keep `Host.clone`, `host_record`, `load_host_from_ini` and the `Whost` dialogs in step:
-adding an attribute means touching all four. Import and export go through `host_record` and
-`load_host_from_ini`, so they follow. A connection type's own settings touch none of them:
-all four carry `type_settings`, which holds each under the type's prefix (#228). So do the
-options of a host's section that this GCM does not know, such as one a newer GCM wrote: all
-four carry `unknown_options`, which `HOST_OPTIONS` tells from the host's own (#635).
+Keep `Host.clone`, `host_record`, `load_host_from_ini`, `host_from_dialog` and the `Whost`
+dialogs in step: adding an attribute means touching all five. Import and export go through
+`host_record` and `load_host_from_ini`, so they follow. A connection type's own settings touch
+none of them: all five carry `type_settings`, which holds each under the type's prefix (#228).
+So do the options of a host's section that this GCM does not know, such as one a newer GCM
+wrote: all five carry `unknown_options`, which `HOST_OPTIONS` tells from the host's own (#635).
+
+The host dialog's OK is data first too (#630). `Whost` only reads its widgets, into
+`DialogValues`, and shows what `host_from_dialog` gives back: the new `Host`, or the first
+thing wrong with the values. What a host is made of, what an edit carries over from the host it
+edits, and what is refused are decided here, so that each is tested without GTK.
 
 A save is data first and text second (#629). `host_record` gives what people set as the
 options a host's section holds, `kept_pass` says whether its `pass` text is written as it is,
@@ -36,10 +41,12 @@ import configparser
 import contextlib
 import json
 import secrets
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from gnome_connection_manager.utils import crypto
+from gnome_connection_manager.utils import connections, crypto
 from gnome_connection_manager.utils.folders import parse_position
+from gnome_connection_manager.utils.shortcuts import format_prefix_keys, parse_prefix_keys
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -177,7 +184,7 @@ class Host:
         self.folder = ""
         self.position: int | None = None
         # The settings of a connection type's own, by the option name each is saved
-        # under, as text (#228). Not an argument: the dialog, a read and a clone set it.
+        # under, as text (#228). Not an argument: `host_from_dialog`, a read and a clone set it.
         self.type_settings: dict[str, str] = {}
         # The options of the host's section that this GCM does not know and that have no dot,
         # such as one a newer GCM wrote, as the file has them (#635): kept as they are by an
@@ -302,6 +309,182 @@ class Host:
         copy.tab_color = self.tab_color
         copy.unread_pass = self.unread_pass
         return copy
+
+
+def typed_password(text: str) -> str:
+    """The password as it was typed (#634) into a field that holds `text`, which OK saves and
+    the box that keeps an unreadable one goes by.
+
+    Spaces at its ends are the password's own, and so are spaces alone: the login is given
+    them as they are. Only a line end at either end is left out: a pasted line brings its
+    own into the field, and Enter typed there adds none, measured with GTK 3.24.52.
+    """
+    return text.strip("\r\n")
+
+
+@dataclass(frozen=True)
+class DialogValues:
+    """What the host dialog's widgets hold when OK is pressed, as they hold it (#630): no text
+    is stripped and nothing is checked, which `host_from_dialog` does.
+
+    There is a field for each attribute of a host that a widget shows, and none has a default,
+    so that a field added here is given wherever a `DialogValues` is made. An attribute the
+    dialog does not show is not here: `EditedHost` carries it over from the host being edited.
+
+    `type` is the one chosen, a blank one settled as ssh, since the dialog must know it to read
+    that type's page, whose settings are `type_values`, by key. A colour is "" where its box
+    says the host has none of its own. `tunnels` is each row of Port forwarding as its text,
+    in the order of the rows. `keep_unread_pass` is whether the box that keeps a password GCM
+    could not read is ticked, and False for a host that has none (#598).
+    """
+
+    group: str
+    name: str
+    description: str
+    host: str
+    type: str
+    type_values: dict[str, str | bool]
+    user: str
+    password: str
+    keep_unread_pass: bool
+    private_key: str
+    port: str
+    tunnels: tuple[str, ...]
+    commands: str
+    commands_enabled: bool
+    keep_alive: str
+    font_color: str
+    back_color: str
+    x11: bool
+    agent: bool
+    compression: bool
+    compression_level: str
+    extra_params: str
+    log: bool
+    backspace_key: int
+    delete_key: int
+    term: str
+    before_command: str
+    after_command: str
+    tab_name: str
+    tab_color: str
+    prefix_keys: str
+
+
+@dataclass(frozen=True)
+class EditedHost:
+    """What `host_from_dialog` keeps of the host the dialog edits (#630).
+
+    OK makes a new `Host` and does not change the old one, so whatever no widget shows is lost
+    unless it is carried over from here, as `DialogValues` carries what one does: the id, which
+    an edit keeps or it would look like a new host (ADR-0001); the place among the folder's
+    hosts, kept while the host stays in the folder `group` names; the host's type and the
+    settings it kept, which `connections.edited_settings` replaces in part; the options this
+    GCM does not know (#635); and the text of a password that could not be read (#598), kept
+    while `DialogValues.keep_unread_pass` says so.
+
+    The two mappings are the dialog's own copies, made as it was filled: the host made takes
+    copies of its own, and these are not changed.
+    """
+
+    id: str
+    group: str
+    position: int | None
+    type: str
+    type_settings: Mapping[str, str]
+    unknown_options: Mapping[str, str]
+    unread_pass: str
+
+
+def host_from_dialog(
+    values: DialogValues, programs: connections.Programs, edited: EditedHost | None
+) -> Host | str:
+    """The host the dialog's OK makes of `values`, or what is wrong with them (#630).
+
+    A message comes back as its msgid, marked with N_ as a connection type's `invalid` marks
+    its own, which the dialog translates and shows. Only the first is told, and in this order:
+    a blank group, name or address, then the connection type's own settings, then the port.
+
+    `programs` says what the host would open in, and so which of its settings are greyed.
+    `edited` is the host being edited, or None for a new one, which has an id of its own, no
+    place among its folder's hosts yet, and only the settings its type's page holds.
+    """
+    group = values.group.strip()
+    name = values.name.strip()
+    address = values.host.strip()
+    kind = connections.named(values.type)
+    needs_address = kind.remote and not kind.runs_without_address
+    if group == "" or name == "" or (address == "" and needs_address):
+        return connections.N_("Fields group, name and host are required")
+    # A greyed setting is checked as if it held its default: only a hand edit gives it
+    # a value this refuses, and greyed, it could not be corrected here (#285).
+    ignored = kind.ignores(programs)
+    problem = kind.invalid(
+        {
+            setting.key: setting.default
+            if setting.key in ignored
+            else values.type_values[setting.key]
+            for setting in kind.settings
+        }
+    )
+    if problem:
+        return problem
+    port = values.port.strip()
+    if not (port.isdigit() and 1 <= int(port) <= 65535):
+        return connections.N_("Invalid port")
+
+    host = Host(
+        group,
+        name,
+        values.description.strip(),
+        address,
+        values.user.strip(),
+        typed_password(values.password),
+        values.private_key.strip(),
+        port,
+        # Only SSH has port forwarding: the page is hidden for the others, and whatever it held
+        # is not saved with them. The last row comes first.
+        ",".join(reversed(values.tunnels)) if kind.ssh_options else "",
+        values.type,
+        values.commands.strip(),
+        values.keep_alive.strip(),
+        values.font_color,
+        values.back_color,
+        values.x11,
+        values.agent,
+        values.compression,
+        values.compression_level.strip(),
+        values.extra_params,
+        values.log,
+        values.backspace_key,
+        values.delete_key,
+        values.term,
+        values.commands_enabled,
+        "" if edited is None else edited.id,
+    )
+    host.before_command = values.before_command.strip()
+    host.after_command = values.after_command.strip() if kind.opens_tab else ""
+    host.tab_name = values.tab_name.strip() if kind.opens_tab else ""
+    # Saved whatever the type, as `term` is: a hidden page keeps what it holds (#277).
+    host.prefix_keys = format_prefix_keys(parse_prefix_keys(values.prefix_keys))
+    host.tab_color = values.tab_color if kind.opens_tab else ""
+    if edited is None:
+        host.type_settings = kind.stored_settings(values.type_values)
+    else:
+        # The chosen type's page replaces the settings of that type and of the type the host
+        # had, and no others (#635): another type's page is hidden, and whatever it held is not
+        # saved with this host, as Port forwarding is not for a type without it. What the
+        # dialog does not show stays, as `edited_settings` says, whatever the type.
+        host.type_settings = connections.edited_settings(
+            edited.type_settings, connections.named(edited.type), kind, values.type_values
+        )
+        host.unknown_options = dict(edited.unknown_options)
+        if values.keep_unread_pass:
+            host.unread_pass = edited.unread_pass
+        if group == edited.group:
+            # Only while it stays in the same folder: a position means nothing elsewhere.
+            host.position = edited.position
+    return host
 
 
 class NotAWholeNumber(ValueError):  # noqa: N818  # named for what is wrong, as the log and tests show it
