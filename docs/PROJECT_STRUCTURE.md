@@ -75,7 +75,7 @@ gnome-connection-manager/
 ### Tools & Configuration
 
 **Package Manager:** uv (modern, fast Python package manager)
-- Virtual environment with `--system-site-packages` for GTK
+- Virtual environment built from `/usr/bin/python3` with `--system-site-packages`, for GTK
 - Development dependencies: ruff, mypy, pytest
 
 **Code Quality:**
@@ -90,11 +90,9 @@ gnome-connection-manager/
 
 ### Quick Start
 
-```bash
-# Create environment
-uv venv --system-site-packages
-uv sync --extra dev
+Build the environment as [Setup Development Environment](DEVELOPING.md#setup-development-environment) says, then:
 
+```bash
 # Run application
 uv run python -m gnome_connection_manager
 

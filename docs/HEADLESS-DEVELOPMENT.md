@@ -193,7 +193,9 @@ reads it, and git ignores it, but it applies only in shells that direnv has load
 
 ### 6. Clone and build the environment (Both)
 
-Build it as CI does. If `.venv` already exists from a `uv sync` without `UV_PYTHON`, remove
+Build it as CI does, with the commands of
+[the Development Guide](DEVELOPING.md#setup-development-environment), which step 5's
+variable makes work. If `.venv` already exists from a `uv sync` without `UV_PYTHON`, remove
 it first:
 
 ```bash

@@ -68,16 +68,48 @@ gnome-connection-manager/
 
 ### Setup Development Environment
 
-```bash
-# Create virtual environment with system site packages (for GTK)
-uv venv --system-site-packages
+GCM reaches GTK and VTE through PyGObject, which the system's packages (Prerequisites, above)
+install for the system's own `python3`. So the environment is built from `/usr/bin/python3`,
+with that Python's site packages in reach, as CI builds it. From a clone:
 
-# Install development dependencies
-uv sync --extra dev
+```bash
+# Keep uv on the system's Python, here and in every later shell (see below)
+export UV_PYTHON=/usr/bin/python3
+
+# Create the virtual environment, with the system's site packages (for GTK)
+uv venv --system-site-packages --python /usr/bin/python3 --clear
+
+# Install the development dependencies, the security tools among them
+uv sync --all-extras --dev
+
+# Check that PyGObject is in reach: this prints nothing
+uv run python -c "import gi"
 
 # Activate environment
 source .venv/bin/activate
 ```
+
+- **`--clear`** replaces a `.venv` that is there, which `uv venv` otherwise refuses to
+  (`A virtual environment already exists`), so the same lines build it again.
+- **Why `UV_PYTHON`.** `.python-version` pins 3.12.3, the Python of Ubuntu 24.04, which CI
+  runs on, and uv follows that pin over the `.venv` that is there, in any `uv sync` or
+  `uv run` in a shell without `UV_PYTHON`. Where `python3` is another version, as Ubuntu
+  26.04's 3.14.4, it removes `.venv` and makes one on a Python of its own, which cannot see
+  the system's packages, so `import gi` fails with `ModuleNotFoundError: No module named 'gi'`.
+  Measured on 26.04 with uv 0.13.10, a `uv run` in a `.venv` built as above, without the
+  variable, printed `Removed virtual environment at: .venv` and left one on uv's CPython
+  3.12.3, with `include-system-site-packages = false` and no `doit`. `doit install_dev`,
+  which `doit deps_check` tells you to run, is a plain `uv sync` and did the same. So set the
+  variable where every shell sees it: in `~/.bashrc`, above the lines that return early for a
+  shell that is not interactive, so that an agent's shell has it too, or, with direnv, in
+  `.envrc.local`, which git ignores. On Ubuntu 24.04 it changes nothing.
+- **`doit install_venv`** runs the same two commands, both with `UV_PYTHON` named, and then
+  checks `include-system-site-packages = true` in `.venv/pyvenv.cfg` and a working
+  `import gi`; where either fails it says what is wrong and the commands to run, and exits 1.
+  It needs a `doit` that runs, so it is for a `.venv` that has `doit` and no `gi`. In a fresh
+  clone, or after a `uv run` has replaced `.venv`, run the commands above.
+- A machine with no screen, such as an Ubuntu 26.04 container, needs more: see
+  [Developing without a screen](HEADLESS-DEVELOPMENT.md).
 
 ## Development Workflow
 
