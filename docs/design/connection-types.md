@@ -11,10 +11,11 @@ tags:
 
 # Connection Types
 
-Design notes for `src/gnome_connection_manager/utils/connections.py`, the module, and for the
-code in `src/gnome_connection_manager/app.py` that opens each kind of host: why each choice
-was made, what was measured and with which versions, and what was rejected. They were moved
-here from `AGENTS.md` (#430). Read the section for a type before changing it.
+Design notes for `src/gnome_connection_manager/utils/connections.py`, the module, for the
+code in `src/gnome_connection_manager/app.py` that opens each kind of host, and for
+`data/scripts/ssh.expect`, which types a stored password at a host's questions: why each
+choice was made, what was measured and with which versions, and what was rejected. They
+were moved here from `AGENTS.md` (#430). Read the section for a type before changing it.
 
 ## The registry
 
@@ -96,6 +97,59 @@ never enters GCM's own environment, as TERM does. So `terminal.command` is
 the same way (#314). Nothing is typed at a command host's prompts.
 `tests/test_connections.py` gives a type of its own settings, as
 `tests/test_tab_pages.py` opens a page of its own.
+
+## What ssh.expect answers
+
+`data/scripts/ssh.expect` types a host's stored password, and for Telnet its user name, at
+the program's own questions (#677, #678). A question is answered only while the program
+is really asking it, once, and a value of the host's is typed with `send --`, since
+Expect's `send` takes a word that begins with a dash for an option of its own, and a
+password such as `-made-up-pw` stopped the script with `bad flag`. Each of the three
+blocks lists its patterns most specific first: with several matching the same text Expect
+takes the first listed, not the one that matches earliest, measured.
+
+**ssh.** `login:` is never answered: ssh has the user from `-l`, and sshd's `Last login:`
+line holds the word. A password prompt is answered when it is the last line that has
+arrived, `assword: *$`, `ssh_terminal` says ssh reads with echo off, and `ssh_asks` says
+that the ssh the script started is the one reading. ssh switches echo off before it writes
+the prompt (`readpassphrase`), so the first two hold together at the prompt. Where a look
+says the session has started, the terminal is the user's at once. A look is a program,
+`stty`, 2 ms measured, so it is made not at every chunk but at each chunk of complete
+lines that comes after a pause of 2 ms, or 100 ms after the last look, and the one-second
+look of #313 stays for a session that prints no line. Measured, five runs each, with the
+machine at a load of 1 to 4: a greeting is handed over 5 to 6 ms after it arrives, and 4
+to 5 ms after a 4,000-line banner, where the one-second look alone took 1,001 to
+1,010 ms. A fixed 20 ms between looks was tried and rejected: after a 4,000-line banner it
+skipped the greeting's chunk and left the handover to the one-second look, 1,003 to
+1,005 ms. A look at every chunk was rejected too: a 40,000-line banner took 0.79 to 0.87 s
+in all, where this takes 0.11 to 0.13 s, and where the time before was 0.11 to 0.18 s. The
+password is typed 5 to 6 ms after its question, where it was 3 ms.
+
+**A jump host.** ssh asks for a jump host's password on the same terminal, first, through
+a program it starts, a second ssh, and `ssh_terminal` says "secret" for it as for the
+host's own question. The words of a question do not settle whose it is: the name in it
+follows the configuration, a host name or a host key alias given there, and a question can
+have more than one line. So `ssh_asks` asks which program is reading. While ssh reads a
+password it has `/dev/tty` open, since `readpassphrase` opens it before it writes the
+question, and `/proc/<pid>/fd` of the process the script started shows it. A jump host's
+second ssh opens it in its own process, and the question is then handed to the user until
+Enter, as the host key question is, and the script goes on to the host's own. Where `/proc`
+cannot be read, `ssh_asks` says that ssh is asking and the question is answered, and a
+`catch` keeps the error of `glob` out of the tab. Measured with a real ssh, OpenSSH 9.6 and
+10.2, through a jump host that asks for a password: its question was the user's, and the
+host's own, after it, was answered once with the stored password.
+
+**Telnet.** Its terminal shows a password being read only where the server negotiates
+echo, `IAC WILL ECHO`, and then as ssh's does, canonical with echo off; a device that
+only prints `Password:` leaves it canonical with echo on, measured with GNU inetutils
+telnet 2.7. So the state cannot be asked for, and each question is anchored to the end of
+what has arrived and answered once, independently: the user name at `login:` or
+`Username:`, the password at `Password:`, so a device that asks for the password alone
+still logs in. A second question for the user name is the user's.
+
+**FreeRDP.** It reads its password with echo off too, so the same check fits: measured
+with FreeRDP 3.33.1, whose terminal says `-echo` at the `Password:` question it asks before
+it connects when it is given `/from-stdin:force`, with no server to connect to.
 
 ## RDP: FreeRDP's settings
 

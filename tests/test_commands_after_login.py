@@ -66,9 +66,12 @@ for step, *arg in json.load(open(%(plan)r)):
         os.write(1, arg.encode())
         note("answer", os.read(0, 1024).decode())
     elif step == "secret":
+        # As ssh's readpassphrase does: it opens the terminal itself before it asks.
+        terminal = os.open("/dev/tty", os.O_RDWR)
         modes(0, termios.ECHO)
         os.write(1, arg.encode())
-        secret = os.read(0, 1024).decode()
+        secret = os.read(terminal, 1024).decode()
+        os.close(terminal)
         modes(termios.ECHO, 0)
         os.write(1, b"\n")
         note("secret", secret)

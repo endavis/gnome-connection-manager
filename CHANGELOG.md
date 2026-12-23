@@ -52,6 +52,24 @@ the git log.
   whole number, and a step whose limit is not under its job's (#640).
 
 ### Fixed
+- **A host with a stored password no longer has its user name typed into the session after a
+  login with a key.** When ssh logged in with a key or through an agent, GCM's login script
+  took sshd's `Last login:` line for a question, and typed the user name and Enter into the
+  session. It now answers a question only while the program is really asking it. For ssh it
+  never types the user name, which ssh has from the host's **User**, and it types the password
+  once, where ssh asks for it and hides what is typed; the tab is the user's as soon as the
+  session prints its first line. For Telnet, the user name and the password are each typed
+  once, at a question that ends what has arrived, and a device that asks for the password
+  alone still gets it. For an RDP host, the stored password is typed only where FreeRDP asks
+  for it. With a jump host (`ProxyJump`) that asks for a password, ssh asks that question
+  first. It is yours to answer, and GCM types the stored password at the host's own question
+  after it. If you had stored the jump host's password for such a host, you are now asked for
+  it at each login: a key for the jump host avoids that (#677).
+- **A stored password, or a Telnet user name, that begins with a dash now logs in.** Expect's
+  `send` took a word that begins with `-` for an option of its own, so the script stopped with
+  a Tcl error (`bad flag`) and the connection failed, for SSH, Telnet and RDP hosts alike. The
+  script now types the password and the user name as they are. Mounting a host's files does not
+  go through the script and was never affected (#678).
 - **A console of a host with a stored password no longer freezes for good when its window is
   resized while a program prints.** Such a host runs through GCM's Expect script, and
   dragging the window's edge while a build or `find /` printed in the tab could stop the

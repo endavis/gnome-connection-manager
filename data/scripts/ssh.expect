@@ -23,6 +23,7 @@ if { [info exists env(GCM_PASSWORD)] } {
 
 set connection [ lindex $argv 0 ]
 
+set user ""
 set i 0
 foreach {arg} $argv {
    set i [ expr $i+1 ];
@@ -34,33 +35,46 @@ foreach {arg} $argv {
 if { $connection == "telnet" } {
     set timeout 20
     set cmd "/usr/bin/telnet"
-    set reg "assword:"
 } elseif { $connection == "rdp" } {
     # FreeRDP's client is xfreerdp3 or xfreerdp, whichever is installed, so GCM names it
     # as the first of the arguments below.
     set timeout -1
     set cmd ""
-    set reg "assword:"
 } else {
-    # Not -1, which waited for ever. Each second without a pattern matched, the block
-    # below looks at what ssh is doing, as it may never ask for the password (#313).
-    # expect's timeout is whole seconds, measured: 0.25 times out at once, and output that
-    # matches nothing does not restart it.
+    # Not -1, which waited for ever. Each second, the block below looks at what ssh is
+    # doing, as it may never ask for the password (#313). expect's timeout is whole
+    # seconds, measured: 0.25 times out at once. A line that arrives does not restart it,
+    # as the action for a line says so, and output that matches nothing does not either.
     set timeout 1
     set cmd "/usr/bin/ssh"
-    set reg "assword:"
 }
 
 # What ssh's own terminal, the pty it was spawned on, says it is doing: "session" once its
 # session has started, which puts the terminal in raw mode, "secret" while it reads with
 # echo off, and "" while it connects or asks about a host key, which it does in canonical
 # mode with echo. Measured with OpenSSH 9.6 (#313). The pty is gone once ssh has exited.
+# FreeRDP reads its password with echo off too, measured with 3.33.1, so its block asks as
+# well (#677).
 proc ssh_terminal {} {
     global spawn_out
     if { [catch { exec stty -a < $spawn_out(slave,name) } modes] } { return "" }
     if { [regexp {(^|\s)-icanon(\s|$)} $modes] } { return "session" }
     if { [regexp {(^|\s)-echo(\s|$)} $modes] } { return "secret" }
     return ""
+}
+
+# Whether ssh itself is asking. ssh opens /dev/tty to read a password, before it writes the
+# question, measured with OpenSSH 9.6 and 10.2. So the question is ssh's own where ssh has
+# /dev/tty open, and the question of a program ssh started on the same terminal, a jump host's
+# ssh for one, where it has not: /proc shows the files each process has open. Where /proc
+# cannot be read for ssh, the question is answered.
+proc ssh_asks {} {
+    global spawn_id
+    if { [catch { glob /proc/[exp_pid -i $spawn_id]/fd/* } files] } { return 1 }
+    foreach file $files {
+        if { ![catch { file readlink $file } name] && $name eq "/dev/tty" } { return 1 }
+    }
+    return 0
 }
 
 
@@ -113,53 +127,139 @@ log_user 1
 # exp_continue fails there with a Tcl traceback in the tab. Each of these was measured, and
 # each is a test.
 #
+# The script answers a question only while the program is really asking it. A question is
+# told by where it stands: it ends what has arrived, and it is answered once. Where several
+# patterns match the same text Expect takes the first one listed, not the one that matches
+# earliest, measured, so each block lists its most specific first. What is typed of the
+# host's, its password and a Telnet user name, is typed with send --: send reads a word that
+# begins with a dash as an option of its own, and the password -made-up-pw stopped the
+# script with "bad flag" (#678). No comments inside the blocks: there a # line is read as a
+# pattern.
+#
 # ssh need not ask for the password at all. It tries public keys first, and logs in with
 # one the server accepts, and it can ask something the script does not answer, such as a
 # key's passphrase. The block used to wait for the password for ever then, and the tab
 # took no input (#313). So once ssh's session has started, the terminal is the user's, and
-# so it is when ssh has read with echo off at two looks running, a second apart, with no
-# pattern matched between them: the password prompt matches long before the second. A
-# question that echoes is not told from connecting, and still waits. Telnet hands over
-# after its timeout, as it always has.
-# No comments inside the block: there a # line is read as a pattern.
+# so it is when ssh has read with echo off at two looks running, a second apart: the
+# password prompt is answered at once, long before the second. A question that echoes is
+# not told from connecting, and still waits. Telnet hands over after its timeout.
+#
+# The user name is never typed for ssh, which has it from -l: after a login with a key the
+# script typed it, and Enter, into the session, as sshd's greeting, Last login:, holds
+# login:. ssh's password question is the last line that has arrived, and ssh reads with echo
+# off, which it sets before it writes the question, measured, so both hold together at the
+# question. The password is typed then, once, when ssh itself asks, and interact follows, so
+# a second question after a wrong password is the user's.
+#
+# A complete line that arrives once the session has started hands the terminal over at
+# once, which is the greeting's first line: ssh puts its terminal in raw mode before the
+# server's greeting can arrive, so the terminal need not wait for the next one-second look.
+# A look is a program, stty, 2 ms measured, so it is not made at every chunk of a long
+# banner. It is made at a chunk that comes 2 ms or more after the last action ended, which
+# is the first line after a pause, and 100 ms after the last look at the latest. Measured,
+# five runs each, at a load of 1 to 4: a greeting is handed over 5 to 6 ms after it arrives,
+# and 4 to 5 ms after a banner of 4,000 lines, where the one-second look alone takes a
+# second; a banner of 40,000 lines takes 0.11 to 0.13 s in all, where a look at every chunk
+# takes 0.79 to 0.87 s. A line is matched up to the last newline that has arrived, and a
+# question, which has none, is left for its own pattern.
+#
+# A question of a program ssh started, such as a jump host's ssh (ProxyJump), is the user's:
+# it asks on the same terminal, and ssh itself has no /dev/tty open then (ssh_asks). It is
+# handed over until Enter, as the host key question is, and the script goes on to ssh's own
+# question, where it types the password.
 #
 # FreeRDP's certificate question is handed over the same way. FreeRDP 3 asks for a
 # domain before the password, and gets an empty one: a domain goes in the user field as
-# DOMAIN\user, and then it does not ask. FreeRDP 2 asks for the password only. FreeRDP has
-# an expect block of its own, so that its Domain: pattern never meets an ssh banner.
+# DOMAIN\user, and then it does not ask. FreeRDP 2 asks for the password only. The password
+# is typed only where FreeRDP asks for it with what is typed hidden: its question ends what
+# has arrived and its terminal has echo off. Each program has an expect block of its own, so
+# that FreeRDP's Domain: pattern never meets an ssh banner.
+#
+# Telnet's questions are told by their words and where they stand: a server that negotiates
+# echo turns the client's echo off at its password question, and a device that only prints
+# Password: leaves the terminal as it was, measured with GNU inetutils telnet 2.7. Each
+# question ends what has arrived, with only spaces and the terminal control sequences a
+# device may send after the word, which are allowed for and were not measured with a real
+# device. The user name and the password are each answered once, whichever question comes
+# first, so a device that asks for the password alone gets it. A second question for the
+# user name is the user's.
 if { $connection == "rdp" } {
     expect {
           -re {Domain: *$} { send "\n"; exp_continue; }
-          $reg { send "$pass\n"; interact; }
+          -re {assword: *$} {
+              if { [ssh_terminal] == "secret" } {
+                  send -- "$pass\n"
+                  interact
+              } else {
+                  exp_continue
+              }
+          }
           -re {\(Y/T/N\) $} {
               set answered 0
               interact -nobuffer -re "\r|\n" { set answered 1; return; }
               if { $answered } { exp_continue; }
           }
        }
+} elseif { $connection == "telnet" } {
+    set named 0
+    expect {
+          -re {(login|sername): *(\e\[[0-9;?]*[A-Za-z] *)*$} {
+              if { $named } {
+                  interact
+              } else {
+                  set named 1
+                  send -- "$user\n"
+                  exp_continue
+              }
+          }
+          -re {assword: *(\e\[[0-9;?]*[A-Za-z] *)*$} { send -- "$pass\n"; interact; }
+          timeout { interact }
+       }
 } else {
     set asking 0
+    set looked 0
+    set acted 0
     expect {
-          -re "login:|sername:" { send "$user\n"; exp_continue; }
-          $reg { send "$pass\n"; interact; }
           -re "Are you sure you want to continue connecting|Please type 'yes'" {
               set answered 0
               interact -nobuffer -re "\r|\n" { set answered 1; return; }
               if { $answered } { exp_continue; }
           }
-          timeout {
-              if { $connection == "telnet" } {
+          -re {assword: *$} {
+              set now [ssh_terminal]
+              if { $now == "session" } {
+                  interact
+              } elseif { $now != "secret" } {
+                  exp_continue
+              } elseif { [ssh_asks] } {
+                  send -- "$pass\n"
                   interact
               } else {
-                  set now [ssh_terminal]
-                  if { $now == "session" } {
-                      interact
-                  } elseif { $now == "secret" && $asking } {
-                      interact
-                  } else {
-                      set asking [expr { $now == "secret" }]
-                      exp_continue
-                  }
+                  set answered 0
+                  interact -nobuffer -re "\r|\n" { set answered 1; return; }
+                  if { $answered } { exp_continue; }
+              }
+          }
+          -re {.*\n} {
+              set now [clock milliseconds]
+              set in_a_burst [expr { $now - $acted < 2 && $now - $looked < 100 }]
+              if { !$in_a_burst } { set looked $now }
+              if { !$in_a_burst && [ssh_terminal] == "session" } {
+                  interact
+              } else {
+                  set acted [clock milliseconds]
+                  exp_continue -continue_timer
+              }
+          }
+          timeout {
+              set now [ssh_terminal]
+              if { $now == "session" } {
+                  interact
+              } elseif { $now == "secret" && $asking } {
+                  interact
+              } else {
+                  set asking [expr { $now == "secret" }]
+                  exp_continue
               }
           }
        }

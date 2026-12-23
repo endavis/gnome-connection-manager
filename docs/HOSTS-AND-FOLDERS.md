@@ -342,7 +342,8 @@ The port is 3389 unless you change it, and the rest of the host goes to FreeRDP:
 - **User**: give a domain account as `DOMAIN\user`. Given a user alone, FreeRDP 3 asks
   for a domain, which GCM answers with none for a host with a stored password.
 - **Password**: GCM types a stored password at FreeRDP's prompt and never puts it on
-  FreeRDP's command line. Without one, FreeRDP asks in the tab.
+  FreeRDP's command line. It types it once, where FreeRDP asks for it and hides what is
+  typed. Without a stored password, FreeRDP asks in the tab.
 - **Extra arguments**: FreeRDP's own options, given last. For example,
   `/drive:shared,/home/you/shared` shares a folder with the remote desktop. They are split
   as a shell splits them, so quote one that holds a space.
