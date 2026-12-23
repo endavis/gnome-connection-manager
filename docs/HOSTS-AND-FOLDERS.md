@@ -104,6 +104,11 @@ which folder it is filed under, for one — without depending on its name or its
 
 A **duplicate** is a second host, so it gets an id of its own rather than sharing one.
 
+A line in a host's section of `gcm.conf` that GCM does not know, such as one a newer GCM
+wrote, stays with the host. A save, an edit in the host's dialog, **Duplicate Host**, an
+export and an import all keep it, whether its name has a dot, as `ssh.future-setting` has, or
+not. The dialog does not show it.
+
 No two hosts in one folder share a name. The host dialog refuses a name the folder already
 has, and so does a drop. **Duplicate Host** names the copy after its original, *name
 (copy)*, and adds another *(copy)* for as long as the folder already has that name.
@@ -173,9 +178,17 @@ unreadable password**, which is ticked. Type a password to replace the stored on
 the box for a host without a password. See [A stored password GCM cannot
 read](TERMINAL-USAGE.md#a-stored-password-gcm-cannot-read).
 
+**OK** saves a password as you typed it, spaces at either end included, and a password of
+spaces alone is a password. Only a line end is left out, such as one a pasted line brings
+with it. The name, the address, the port and the user lose the spaces around them.
+
 What a hidden tab holds stays while you choose another type and back, but for
 keep-alive, which another type turns off. Saved, a host keeps its port forwards only as
 an SSH host.
+
+**OK** keeps what the dialog does not show, the lines of the host's section that GCM does
+not know, whatever type you choose. A change of type drops the settings of the type the host
+had, such as an RDP host's **Size**, and the page of the type you choose saves its own.
 
 Automatic commands on connect are kept separately from the checkbox that runs them, so
 unticking **Send commands after login** stops them running without discarding what you

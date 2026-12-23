@@ -422,6 +422,15 @@ def test_a_password_prompt_gets_the_stored_password_as_it_is(question):
     assert answered.stdout == "s3cret; $HOME 'x' \"y\"\n"
 
 
+@pytest.mark.parametrize("password", [" s3cret ", "   "])
+def test_a_password_prompt_gets_a_padded_password_as_it_is(password):
+    """A space at either end of the stored password is its own, and spaces alone are one
+    (#634): the helper answers with them, and does not refuse for want of a password."""
+    answered = ask("eric@files.example's password: ", password)
+
+    assert (answered.returncode, answered.stdout) == (0, password + "\n")
+
+
 @pytest.mark.parametrize(
     "question",
     [

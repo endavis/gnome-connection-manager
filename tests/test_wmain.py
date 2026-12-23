@@ -409,6 +409,10 @@ def test_get_selected_host_returns_host_for_leaf(app_module):
 
 def test_duplicate_selected_host_clones_entry(monkeypatch, app_module):
     host = make_host(app_module)
+    # What a newer GCM may have written: a setting with a dot in its name, and an option
+    # with none (#635).
+    host.type_settings = {"ssh.future-setting": "1"}
+    host.unknown_options = {"future-flag": "yes"}
     wmain, iter_ = make_wmain_with_host(app_module, host)
     monkeypatch.setattr(app_module, "groups", {"ops/prod": [host]})
 
@@ -422,6 +426,8 @@ def test_duplicate_selected_host_clones_entry(monkeypatch, app_module):
     cloned_hosts = app_module.groups["ops/prod"]
     assert len(cloned_hosts) == 2
     assert cloned_hosts[1].name == "router (copy)"
+    assert cloned_hosts[1].type_settings == {"ssh.future-setting": "1"}
+    assert cloned_hosts[1].unknown_options == {"future-flag": "yes"}
     assert calls["write"] == 1
     assert calls["tree"] == 1
 
@@ -1214,6 +1220,7 @@ def test_logging_an_empty_range_writes_nothing(monkeypatch, app_module):
 def test_importar_servidores_loads_hosts(monkeypatch, tmp_path, app_module):
     host = make_host(app_module)
     host.type_settings = {"rdp.domain": "CORP"}  # a type's own settings go along (#228)
+    host.unknown_options = {"future-flag": "yes"}  # and so do the options GCM does not know (#635)
     password = "secretpw"
     filename = tmp_path / "hosts.ini"
 
@@ -1252,6 +1259,7 @@ def test_importar_servidores_loads_hosts(monkeypatch, tmp_path, app_module):
     assert imported.name == host.name
     assert imported.host == host.host
     assert imported.type_settings == {"rdp.domain": "CORP"}
+    assert imported.unknown_options == {"future-flag": "yes"}
 
 
 def test_exportar_servidores_writes_encrypted_hosts(monkeypatch, tmp_path, app_module):
@@ -8578,6 +8586,23 @@ def test_without_gtk_vnc_only_a_console_is_given_a_key_first(app_module, monkeyp
 
     assert answered is False
     assert window.propagated == []
+
+
+def test_gtk_vnc_is_given_a_stored_password_of_spaces_alone(app_module, monkeypatch):
+    """The host dialog saves one as it was typed (#634), so the viewer is given it as one: it
+    asks only where the host has none."""
+    kinds = types.SimpleNamespace(PASSWORD=1, USERNAME=2)
+    monkeypatch.setattr(
+        app_module, "GtkVnc", types.SimpleNamespace(DisplayCredential=kinds), raising=False
+    )
+    page = object.__new__(app_module.VncPage)
+    page.host = make_host(app_module)
+    page.ask = lambda *_args, **_kwargs: "asked"
+
+    page.host.password = "   "
+    assert page.credential(kinds.PASSWORD) == "   "
+    page.host.password = ""
+    assert page.credential(kinds.PASSWORD) == "asked"
 
 
 def test_the_key_window_fake_offers_only_what_gtk_has():

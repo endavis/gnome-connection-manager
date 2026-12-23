@@ -47,6 +47,11 @@ entry = dialog.entry
 assert entry.get_text() == "default"
 assert not entry.get_visibility(), "a password prompt must mask what is typed"
 
+# What it answers is the text as it stands: a space at either end is part of a password (#634).
+entry.set_text(" pw ")
+dialog.click(None)
+assert dialog.value == " pw ", repr(dialog.value)
+
 dialog.destroy()
 print("ENTRY-DIALOG-OK")
 """

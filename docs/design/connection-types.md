@@ -66,6 +66,23 @@ a type refuse them on OK. The page packs its rows at the top at their own height
 measured in a screenshot, a grid given the whole page shared its height out among the
 rows, and the one entry of the first type with settings drew half a page tall.
 
+An edit carries them too. OK builds a new `Host`, and `edited_settings` says which of the
+old one's settings the dialog replaces: those the type the host had declares, and those of
+the type chosen, which its page writes, and no others. So a setting that neither declares
+stays whatever type its name says: one of a type GCM does not know was written by a newer
+GCM, and one of a third type by a hand edit, and the dialog shows neither. A change of type
+drops the old type's settings, as their page is hidden. `Whost.fill` records the type and
+the settings for OK to start from.
+
+An option of a host's section with no dot in its name that GCM does not know is the host's
+too, and `Host.unknown_options` keeps it as the file has it, through the same clone, save,
+export and import, and the same edit. `HOST_OPTIONS` names the options a host has of its
+own, which `load_host_from_ini` reads and `save_host_to_ini` writes, so that a load can tell
+them from the rest: a new option goes in it, or the next save writes the text a load took
+for unknown over what an edit set. An option that restates another, as `commands-json`
+restates `commands`, is checked against it on load, as `read_commands` does. A GCM that does
+not know it keeps it as it is through an edit of the other.
+
 ## Command hosts
 
 That first type with settings is `CustomCommand` (#248), a command host, whose `command.line` runs through

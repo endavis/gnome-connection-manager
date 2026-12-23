@@ -9306,6 +9306,12 @@ class Whost(GladeComponent):
     # every other host, and a dialog built without new(), as tests build one: none.
     keep_password: Gtk.CheckButton | None = None
     old_unread_pass = ""
+    # What fill records of the host being edited, for OK to keep what the dialog does not show
+    # (#635): its type, the settings it stored and the options this GCM does not know. For a
+    # new host, and a dialog built without fill: none.
+    old_type = ""
+    old_type_settings: Mapping[str, str] = {}
+    old_unknown_options: Mapping[str, str] = {}
 
     def __init__(
         self, path="gnome-connection-manager.glade", root="wHost", domain=domain_name, **kwargs
@@ -9530,6 +9536,11 @@ class Whost(GladeComponent):
         # position too, or every edit would move the host in a folder someone arranged.
         self.oldId = host.id
         self.oldPosition = host.position
+        # What the dialog does not show, as copies that OK starts from (#635): the saved host
+        # is a new one, which gets the settings and options of its own.
+        self.old_type = host.type
+        self.old_type_settings = dict(host.type_settings)
+        self.old_unknown_options = dict(host.unknown_options)
         self.txtDescription.set_text(host.description)
         self.txtHost.set_text(host.host)
         i = self.cmbType.get_model().get_iter_first()
@@ -9640,13 +9651,24 @@ class Whost(GladeComponent):
         grid.attach_next_to(box, self.txtPass, Gtk.PositionType.BOTTOM, 1, 1)
         box.show()
 
-        def typed(entry: Gtk.Entry) -> None:
-            # Read as OK reads it, so that the two agree.
-            nothing = not entry.get_text().strip()
+        def typed(_entry: Gtk.Entry) -> None:
+            # Read as OK reads it, so that the two agree: spaces alone are a password (#634).
+            nothing = not self.typed_password()
             box.set_active(nothing)
             box.set_sensitive(nothing)
 
         self.txtPass.connect("changed", typed)
+
+    def typed_password(self) -> str:
+        """The password as it was typed (#634), which OK saves and the box that keeps an
+        unreadable one goes by.
+
+        Spaces at its ends are the password's own, and so are spaces alone: the login is given
+        them as they are. Only a line end at either end is left out: a pasted line brings its
+        own into the field, and Enter typed there adds none, measured with GTK 3.24.52.
+        """
+        text: str = self.txtPass.get_text()
+        return text.strip("\r\n")
 
     def update_texttags(self, *args):
         buf = self.txtCommands.get_buffer()
@@ -9680,7 +9702,7 @@ class Whost(GladeComponent):
         host = self.txtHost.get_text().strip()
         ctype = self.cmbType.get_active_text().strip()
         user = self.txtUser.get_text().strip()
-        password = self.txtPass.get_text().strip()
+        password = self.typed_password()
         private_key = self.txtPrivateKey.get_text().strip()
         port = self.txtPort.get_text().strip()
         buf = self.txtCommands.get_buffer()
@@ -9765,9 +9787,14 @@ class Whost(GladeComponent):
             commands_enabled,
             "" if self.isNew else self.oldId,
         )
-        # The chosen type's only. Another type's page is hidden, and whatever it held is
-        # not saved with this host, as Port forwarding is not for a type without it.
-        host.type_settings = kind.stored_settings(type_values)
+        # The chosen type's page replaces the settings of that type and of the type the host
+        # had, and no others (#635): another type's page is hidden, and whatever it held is not
+        # saved with this host, as Port forwarding is not for a type without it. What the
+        # dialog does not show stays, as `edited_settings` says, whatever the type.
+        host.type_settings = connections.edited_settings(
+            self.old_type_settings, connections.named(self.old_type), kind, type_values
+        )
+        host.unknown_options = dict(self.old_unknown_options)
         host.before_command = self.txtBeforeCommand.get_text().strip()
         host.after_command = self.txtAfterCommand.get_text().strip() if kind.opens_tab else ""
         host.tab_name = self.txtTabName.get_text().strip() if kind.opens_tab else ""

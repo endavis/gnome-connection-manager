@@ -1107,3 +1107,162 @@ def test_the_prefix_keys_are_on_the_terminal_page():
     root = ElementTree.parse(GLADE).getroot()
     page = root.find(".//object[@id='terminalPage']")
     assert page.find(".//object[@id='txtPrefixKeys']") is not None
+
+
+# -- a password is saved as it was typed (#634) -------------------------------
+
+
+@pytest.mark.parametrize("typed", [" s3cret ", "   ", "\ts3cret", "s3cret  ", "  a  b  "])
+def test_ok_saves_a_password_as_it_was_typed(monkeypatch, app_module, typed):
+    """The login is given what was saved, so a space at either end is the password's own,
+    and spaces alone are a password."""
+    whost, _destroy = make_whost(app_module)
+    whost.txtPass.set_text(typed)
+
+    assert saved_host(app_module, monkeypatch, whost).password == typed
+
+
+@pytest.mark.parametrize(
+    ("typed", "saved"),
+    [
+        ("s3cret\n", "s3cret"),
+        (" s3cret \r\n", " s3cret "),
+        ("\ns3cret", "s3cret"),
+        ("\n", ""),
+        ("s3\ncret", "s3\ncret"),
+    ],
+)
+def test_ok_leaves_out_a_line_end_pasted_with_a_password(monkeypatch, app_module, typed, saved):
+    """A pasted line brings its own into the field, which nobody typed there."""
+    whost, _destroy = make_whost(app_module)
+    whost.txtPass.set_text(typed)
+
+    assert saved_host(app_module, monkeypatch, whost).password == saved
+
+
+def test_ok_still_strips_a_name_an_address_a_port_and_a_user(monkeypatch, app_module):
+    whost, _destroy = make_whost(app_module)
+    whost.txtName.set_text("  router ")
+    whost.txtHost.set_text(" router.example.com  ")
+    whost.txtPort.set_text(" 2222 ")
+    whost.txtUser.set_text("  netops ")
+
+    host = saved_host(app_module, monkeypatch, whost)
+
+    assert (host.name, host.host, host.port, host.user) == (
+        "router",
+        "router.example.com",
+        "2222",
+        "netops",
+    )
+
+
+# -- an edit keeps what the dialog does not show (#635) -------------------------
+
+
+def test_init_remembers_what_the_dialog_does_not_show(monkeypatch, app_module):
+    """Saving rebuilds the record, so OK starts from what it had: the type, and the settings
+    and options of it that no control shows, as copies the host's own cannot change."""
+    dialog = make_loadable_whost(app_module, monkeypatch)
+    stored = make_stored_host(app_module, commands="", enabled=False)
+    stored.type = "rdp"
+    stored.type_settings = {"rdp.size": "1920x1080", "serial.speed": "9600"}
+    stored.unknown_options = {"future-flag": "yes"}
+
+    dialog.init("ops", stored)
+    stored.type_settings["rdp.size"] = "changed"
+    stored.unknown_options["future-flag"] = "changed"
+
+    assert dialog.old_type == "rdp"
+    assert dialog.old_type_settings == {"rdp.size": "1920x1080", "serial.speed": "9600"}
+    assert dialog.old_unknown_options == {"future-flag": "yes"}
+
+
+class PageControl:
+    """A control of a type's own page, as far as type_page_values reads one of any kind."""
+
+    def __init__(self, value):
+        self.value = value
+
+    def get_active(self):
+        return self.value
+
+    def get_active_id(self):
+        return self.value
+
+    def get_text(self):
+        return self.value
+
+
+def rdp_page(size):
+    """The RDP page showing its defaults, bar the Size."""
+    controls = {
+        "display": PageControl("window"),
+        "resize": PageControl(True),
+        "size": PageControl(size),
+        "scale": PageControl(""),
+    }
+    return types.SimpleNamespace(), controls
+
+
+@pytest.mark.parametrize(
+    ("was", "chosen", "page", "size"),
+    [
+        # Neither type draws a Size, which a hand edit left in an SSH host's section.
+        pytest.param("ssh", "ssh", "1280x720", "1920x1080", id="SSH to SSH"),
+        pytest.param("rdp", "rdp", "1280x720", "1280x720", id="RDP to RDP: the page's"),
+        pytest.param("rdp", "ssh", "1280x720", None, id="RDP to SSH: the type it had goes"),
+        pytest.param("ssh", "rdp", "1280x720", "1280x720", id="SSH to RDP: the page's"),
+        pytest.param("ssh", "rdp", "", None, id="SSH to RDP: the page's, which is the default"),
+    ],
+)
+def test_an_edit_keeps_what_the_dialog_does_not_show(
+    monkeypatch, app_module, was, chosen, page, size
+):
+    """A setting no type draws, whatever type it is named after, and an option GCM does not
+    know, stay. A setting of the type the host had goes, as its page is hidden, and one of
+    the type chosen is its page's; the Size is the one that ever changes."""
+    stored = make_stored_host(app_module, commands="", enabled=False)
+    stored.type = was
+    stored.type_settings = {"ssh.future": "1", "serial.speed": "9600", "rdp.size": "1920x1080"}
+    stored.unknown_options = {"future-flag": "yes"}
+    monkeypatch.setattr(app_module, "groups", {"ops": [stored]})
+    whost, _destroy = make_whost(app_module)
+    whost.cmbType = ComboStub(chosen)
+    whost.type_pages = {"rdp": rdp_page(page)}
+    whost.isNew = False
+    whost.oldGroup = "ops"
+    whost.oldName = "router"
+    whost.oldId = stored.id
+    whost.old_type = was
+    whost.old_type_settings = dict(stored.type_settings)
+    whost.old_unknown_options = dict(stored.unknown_options)
+    monkeypatch.setattr(
+        app_module,
+        "wMain",
+        types.SimpleNamespace(updateTree=lambda: None, writeConfig=lambda: None),
+        raising=False,
+    )
+
+    whost.on_okbutton1_clicked(None)
+
+    saved = app_module.groups["ops"][0]
+    assert saved.type == chosen
+    kept = {"ssh.future": "1", "serial.speed": "9600"}
+    assert saved.type_settings == (kept | ({"rdp.size": size} if size else {}))
+    assert saved.unknown_options == {"future-flag": "yes"}
+    assert saved.unknown_options is not whost.old_unknown_options
+
+
+def test_a_new_host_has_none_of_them_and_a_mapping_of_its_own(monkeypatch, app_module):
+    """None of the dialog's, which no host was opened for: nothing is shared between hosts
+    through what the class holds."""
+    whost, _destroy = make_whost(app_module)
+
+    saved = saved_host(app_module, monkeypatch, whost)
+    saved.unknown_options["future-flag"] = "yes"
+    saved.type_settings["rdp.size"] = "1920x1080"
+
+    assert saved.type == "ssh"
+    assert app_module.Whost.old_unknown_options == {}
+    assert app_module.Whost.old_type_settings == {}
