@@ -79,11 +79,11 @@ the settings for OK to start from.
 An option of a host's section with no dot in its name that GCM does not know is the host's
 too, and `Host.unknown_options` keeps it as the file has it, through the same clone, save,
 export and import, and the same edit. `HOST_OPTIONS` names the options a host has of its
-own, which `load_host_from_ini` reads and `save_host_to_ini` writes, so that a load can tell
-them from the rest: a new option goes in it, or the next save writes the text a load took
-for unknown over what an edit set. An option that restates another, as `commands-json`
-restates `commands`, is checked against it on load, as `read_commands` does. A GCM that does
-not know it keeps it as it is through an edit of the other.
+own, which `load_host_from_ini` reads and `host_record` and `host_section` write, so that a
+load can tell them from the rest: a new option goes in it, or the next save writes the text
+a load took for unknown over what an edit set. An option that restates another, as
+`commands-json` restates `commands`, is checked against it on load, as `read_commands` does.
+A GCM that does not know it keeps it as it is through an edit of the other.
 
 ## Command hosts
 

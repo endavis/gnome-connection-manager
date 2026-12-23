@@ -48,9 +48,9 @@ Notes for future coding agents working on Gnome Connection Manager (GCM).
   `.gcm.key` (#192). Nothing is migrated, and `resolve` creates nothing: a directory made
   before the choice would be the one chosen. Notes: its docstrings and `require_config_dir`'s.
 - `src/gnome_connection_manager/utils/keyfile.py`, `src/gnome_connection_manager/utils/store.py` –
-  the key file; gcm.conf's options, folders, hosts, shortcuts and snippets, read into data and
-  written from it: a save's data is `Records`, a host's `host_record` (#629). Neither has `gi` or
-  a global of `app.py`. Notes: their docstrings.
+  the key file; gcm.conf options, folders, hosts, shortcuts and snippets, and an export,
+  read and written as data: a save's data is `Records`, a host's `host_record` (#629). Neither
+  has `gi` or `app.py` globals. Notes: their docstrings.
 - `src/gnome_connection_manager/utils/crypto.py` – password encryption for stored hosts, and
   the older formats it must still read. OFB, not CTR: a port in CTR reads a password
   shorter than 16 bytes and garbles any longer one (#206). Notes: its docstrings.

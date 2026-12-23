@@ -47,8 +47,9 @@ mutable module globals, so splitting them relocates the coupling without reducin
 What does come out is pure logic, into `utils/`, as the crypto primitives, `Host` and
 `HostUtils`, the naming of session logs and the shortcut helpers did (#137 to #140), and as
 the key file (`utils/keyfile.py`) and gcm.conf (`utils/store.py`) did (#629): the store reads
-the file into data and writes it from data, and `loadConfig` and `writeConfig` here keep the
-globals, the log lines and the dialogs.
+the file into data and writes it from data, an export of the hosts too, and `loadConfig`,
+`writeConfig` and the handlers of import and export here keep the globals, the log lines and
+the dialogs.
 """
 
 import base64
@@ -8863,14 +8864,9 @@ class Wmain(GladeComponent):
 
             # abrir archivo con lista de servers y cargarlos en el arbol
             try:
-                reading = configfile.load(Path(filename))
-                cp = reading.config
-
                 # validar el pass
                 try:
-                    # By the export's own text: conf.VERSION is of the gcm.conf GCM started
-                    # from, and says nothing of this file (#601).
-                    legacy = crypto.export_is_legacy(password, cp.get("gcm", "gcm"))
+                    opened = store.open_export(Path(filename), password)
                 except crypto.DecryptionError:
                     msgbox(_("Invalid password"))
                     return
@@ -8881,22 +8877,9 @@ class Wmain(GladeComponent):
                 ):
                     return
 
-                grupos: dict = {}
-                imported = []
-                for section in cp.sections():
-                    if not section.startswith("host "):
-                        continue
-                    host = HostUtils.load_host_from_export(cp, section, password, legacy=legacy)
-
-                    if host.group not in grupos:
-                        grupos[host.group] = []
-
-                    grupos[host.group].append(host)
-                    imported.append(host)
-                store.refile_ambiguous_hosts(grupos, reading.ambiguous_folders)
-                imported_folders, fixes = FolderTree.load(cp)
-                if fixes:
-                    logger.warning("Repaired %d problem(s) in the folder tree", len(fixes))
+                read = store.read_export(opened.reading, password, legacy=opened.legacy)
+                if read.fixes:
+                    logger.warning("Repaired %d problem(s) in the folder tree", read.fixes)
             except (
                 configfile.UnreadableError,
                 configparser.Error,
@@ -8906,19 +8889,15 @@ class Wmain(GladeComponent):
                 msgbox(f"{_('Invalid file')}: {e}")
                 return
 
-            # The import replaces the whole list, so these ids only need to be unique
-            # among themselves. Host mints one for any record that predates ADR-0001, so
-            # what is left is an exported file hand-edited or merged into a repeat.
-            HostUtils.ensure_unique_ids(h for hs in grupos.values() for h in hs)
             # sobreescribir lista de hosts
             global groups, folders
-            groups = grupos
-            folders = imported_folders
+            groups = read.groups
+            folders = read.folders
 
             self.updateTree()
             # Once updateTree has filed them, and in the file's order, as loadConfig
             # renames them (#351).
-            renamed = HostUtils.ensure_unique_names(imported)
+            renamed = HostUtils.ensure_unique_names(read.hosts)
             if renamed:
                 self.updateTree()
             # Complete now, and saved before the messages below, which wait to be answered: GCM
@@ -8944,19 +8923,7 @@ class Wmain(GladeComponent):
                 return
 
             try:
-                cp = configparser.RawConfigParser()
-                i = 1
-                cp.add_section("gcm")
-                cp.set("gcm", "gcm", encrypt(password, password[::-1]))
-                global groups
-                sync_folders()
-                folders.save(cp)
-                for grupo in groups:
-                    for host in groups[grupo]:
-                        section = "host " + str(i)
-                        cp.add_section(section)
-                        HostUtils.save_host_to_ini(cp, section, host, password, keep_unread=False)
-                        i += 1
+                cp = store.export_config(groups, folders, password, encrypt)
                 # The umask decides its mode, as for every file the user saves.
                 configfile.write(Path(filename), cp, 0o666)
             except (OSError, UnicodeError) as e:

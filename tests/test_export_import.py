@@ -34,6 +34,7 @@ from __future__ import annotations
 import base64
 import configparser
 import json
+import logging
 import os
 import signal
 import subprocess
@@ -568,6 +569,46 @@ def test_an_import_that_is_refused_or_cancelled_changes_and_saves_nothing(
         assert session.asked == ([] if refusal == "no [gcm] section" else [question])
 
 
+# -- the folder tree an import repairs is counted in the log ----------------------------
+
+
+@pytest.mark.parametrize(
+    ("slashed", "logged"),
+    [
+        ([], []),
+        (["prod"], ["Repaired 1 problem(s) in the folder tree"]),
+        (["prod", "home"], ["Repaired 2 problem(s) in the folder tree"]),
+    ],
+    ids=["a clean export", "one folder with a / in its name", "two of them"],
+)
+def test_an_import_logs_how_many_problems_it_repaired_in_the_folder_tree(
+    session: Session,
+    app_module: types.ModuleType,
+    caplog: pytest.LogCaptureFixture,
+    tmp_path: Path,
+    slashed: list[str],
+    logged: list[str],
+) -> None:
+    """A `/` in a folder's name is repaired as the folders are read, and the log says how many
+    problems that was: one warning, with the count, and none where nothing needed repair. A load
+    of gcm.conf says it too, and tests/test_trace_areas.py holds that line; the import is the
+    other place that reads the folders, and nothing held its line until #629 moved the read."""
+    text = (FIXTURES / "v2.ini").read_text()
+    for name in slashed:
+        line = f"name = {name}\n"
+        assert text.count(line) == 1, f"{line!r} is not one line of v2.ini"
+        text = text.replace(line, f"name = {name[:2]}/{name[2:]}\n")
+    path = tmp_path / "slashed.ini"
+    path.write_text(text)
+
+    with caplog.at_level(logging.WARNING, logger="gnome_connection_manager"):
+        session.import_(path, PASSWORD)
+
+    assert caplog.messages == logged
+    assert session.told == []
+    assert sorted(held(app_module)) == sorted(EXPECTED)
+
+
 # -- a GCM just installed, and the export of one in use ---------------------------------
 
 
@@ -763,7 +804,7 @@ def test_a_fault_of_gcms_own_in_an_export_is_shown_by_its_class_alone_and_raised
         raise KeyError("topsecret")
 
     target, kept = exported_once(session, export_folder)
-    monkeypatch.setattr(app_module.HostUtils, "save_host_to_ini", staticmethod(broken))
+    monkeypatch.setattr(app_module.store, "export_config", broken)
 
     with pytest.raises(KeyError):
         session.export(target, PASSWORD)
