@@ -27,7 +27,7 @@ gnome-connection-manager/
 │   └── utils/                    # Logic with no widgets in it, a module per concern
 ├── data/                         # Non-code assets
 │   ├── ui/                      # Glade UI files
-│   ├── scripts/                 # The Expect script, and ssh's askpass for a mount
+│   ├── scripts/                 # The Expect script, its size helper, and ssh's askpass
 │   └── style.css                # GTK CSS
 ├── lang/                         # Translations
 ├── tests/                        # Test suite

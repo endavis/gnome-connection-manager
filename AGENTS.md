@@ -102,8 +102,9 @@ Notes for future coding agents working on Gnome Connection Manager (GCM).
 - `data/ui/gnome-connection-manager.glade` – GTK Builder UI definition. Keep widget
   names/signals aligned with handler names in `app.py`.
 - `data/scripts/ssh.expect` – the Expect script that runs a host with a stored password, and
-  only such a host: it types the password, passes the tab's size on, and hands the terminal
-  over. Inside an `expect` block a `#` line is a pattern, not a comment. Notes: its comments.
+  only such a host: it types the password, starts `gcm-winsize` to pass the tab's size on, and
+  hands the terminal over. In an `expect` block a `#` line is a pattern, not a comment.
+  Notes: its comments.
 - `data/scripts/gcm-askpass` – ssh's askpass for a mount (#267): it answers only a password
   prompt, from `GCM_PASSWORD`, refusing the host key question above all (#216). A test
   checks that the Makefile installs every script here executable. Notes: its comments.
@@ -504,7 +505,7 @@ a name in a library's API, has nothing to apply to here.
   must stop once what it waits for can no longer arrive. A Preferences window destroyed
   before `move_to_center` first ran froze the whole application (#175).
 - The expect script assumes `/usr/bin/ssh` and `/usr/bin/telnet`; if touching authentication,
-  check the regexes and resize trap in `data/scripts/ssh.expect`.
+  check the regexes in `data/scripts/ssh.expect`.
 
 ## Contribution Workflow
 

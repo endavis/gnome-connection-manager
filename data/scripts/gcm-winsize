@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+r"""Passes a tab's size on to the terminal of the program ssh.expect runs for it (#666).
+
+ssh.expect starts it once it has spawned the program:
+
+    python3 -I -S gcm-winsize <the program's terminal> <@ a pipe only ssh.expect holds
+
+It copies the size of its own controlling terminal, the tab's, to the program's terminal at
+once and again each time the tab's size changes. The kernel tells every process of the tab's
+foreground group of that by SIGWINCH, and this one is in it, as a child of the script. The
+program's terminal then tells the program, as a size set on a terminal always does. The whole
+`winsize` is copied, the pixel sizes with the rows and columns.
+
+ssh.expect used to do this in a `trap { ... } WINCH`, and Expect's own handler for a trap
+deadlocks when its signal lands while Expect is in Tcl's event loop, which it is for every
+piece of output the program prints: a session resized as it printed froze for good (#666). A
+shell in its place loses the last size of a burst instead: `trap` and `wait` in dash and in
+bash left 46 and 97 rows where the tab had 99, after 59 changes in a row, measured.
+
+- It catches SIGWINCH before it reads a size, and sleeps in `select` on a pipe that the
+  signal's handler writes to, so no change is lost: one that comes while it copies the one
+  before leaves a byte, and is copied next. Signals do not queue, so each copy reads the
+  size as it is by then, the last.
+- It ends with the script. Its standard input is a pipe whose write end only the script
+  holds, so its end of file comes however the script ends, a SIGKILL included, and nothing
+  waits for it. It looks before each copy, the first included: once the program is gone its
+  terminal's name can pass to another, which this must not resize.
+- It opens the program's terminal for each copy and closes it at once. Held open, the
+  program's end would not reach the script as an end of file.
+- A ^C or ^\ typed in the tab reaches it as it reaches the script, as it is in the tab's
+  foreground group. It ignores both, and ends with its pipe. It prints nothing, and the
+  script gives its output and errors to /dev/null besides: Python's own handler turns a ^C
+  into a traceback until the two calls below have ignored it.
+- It needs only the standard library, and nothing of GCM, whose package a fresh interpreter
+  cannot import under install.sh's launcher (#415). The script runs it by its path with -I and
+  -S, so no PYTHONPATH, current directory or site-packages changes what it imports.
+"""
+
+import fcntl
+import os
+import select
+import signal
+import sys
+import termios
+
+
+def copy_size(tab: int, terminal: str) -> bool:
+    """Give `terminal` the size `tab` has. False when it cannot be opened or set, as when its
+    name has gone."""
+    size = fcntl.ioctl(tab, termios.TIOCGWINSZ, bytes(8))
+    try:
+        fd = os.open(terminal, os.O_RDWR | os.O_NOCTTY)
+    except OSError:
+        return False
+    try:
+        fcntl.ioctl(fd, termios.TIOCSWINSZ, size)
+    except OSError:
+        return False
+    finally:
+        os.close(fd)
+    return True
+
+
+def ended(pipe: int) -> bool:
+    """Whether the script's pipe has reached its end. Anything else it holds is dropped."""
+    while select.select([pipe], [], [], 0)[0]:
+        if not os.read(pipe, 4096):
+            return True
+    return False
+
+
+def drain(woken: int) -> None:
+    """Forget the wake-ups so far: the copy that follows reads the size they were for."""
+    try:
+        while os.read(woken, 4096):
+            pass
+    except BlockingIOError:
+        pass
+
+
+def ignore(signum: int, frame: object) -> None:
+    """A SIGWINCH handler that does nothing: Python's own writes to the wake-up pipe."""
+
+
+def main(terminal: str) -> None:
+    """Copy the tab's size to `terminal`, until the script's pipe ends or a terminal is gone."""
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    signal.signal(signal.SIGQUIT, signal.SIG_IGN)
+    woken, wake = os.pipe()
+    os.set_blocking(woken, False)
+    os.set_blocking(wake, False)
+    signal.set_wakeup_fd(wake)
+    signal.signal(signal.SIGWINCH, ignore)
+    try:
+        tab = os.open("/dev/tty", os.O_RDONLY | os.O_NOCTTY)
+        while not ended(0):
+            drain(woken)
+            if not copy_size(tab, terminal):
+                return
+            select.select([woken, 0], [], [])
+    except OSError:
+        return
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])
