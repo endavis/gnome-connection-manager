@@ -24,6 +24,12 @@ the git log.
   report, lists the failed and the slowest tests on the run's page, and uploads the report as
   the `junit-test` artifact, kept 14 days, whether the tests passed or not. So
   `doit ci_timings --run=<new> --compare=<old> --tests` has per-test times for GCM's runs (#608).
+- **`doit template_record`** says what GCM's record of the template's files lacks. For developers
+  only. `.config/pyproject_template/differences.toml` now names each file of pyproject-template
+  that GCM changed on purpose, with what differs and why, and each one it has not taken. A test
+  holds it to the tree without the network, and fails on a vendored file changed with no entry and
+  on an entry that no longer holds. The task, run once a sync is marked, downloads the template at
+  the recorded commit, writes the ids the test compares with, and lists what to correct (#633).
 
 ### Changed
 - **Every doit task is renamed `<target>_<action>`**, with no aliases, as pyproject-template's

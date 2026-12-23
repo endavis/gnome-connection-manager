@@ -1,0 +1,286 @@
+# What GCM does on purpose with the files of pyproject-template, beside sync-exclude.toml, which
+# lists those it does not want. Each file the template has at the commit in settings.toml,
+# configured with GCM's values, is unchanged here, or excluded there, or in one entry below:
+#   [[own]]     GCM has its own version. `differs` says what differs, `why` the reason.
+#   [[absent]]  GCM does not have the file, and a later sync may take it. `why` says why not yet.
+# `files` holds exact paths. Where no reason was found, `why` says so: never make one up.
+# tests/test_template_record.py holds this to the tree. Once a sync is marked, run
+# `uv run doit template_record`. docs/design/template-sync.md has the order of a sync (#633).
+
+[[own]]
+files = [
+    ".claude/CLAUDE.md",
+    "docs/decisions/9002-use-doit-for-task-automation.md",
+    "docs/decisions/9014-use-click-for-application-cli.md",
+    "docs/development/ai/architectural-conventions.md",
+    "docs/development/ai/cross-agent-delegation.md",
+    "docs/development/ai/first-5-minutes.md",
+    "docs/development/ai/statusline.md",
+    "docs/development/ci-cd-testing.md",
+    "docs/development/doit-tasks-reference.md",
+    "docs/development/extensions.md",
+    "docs/development/install-tools-framework.md",
+    "docs/development/tooling-roles.md",
+]
+differs = "The template's placeholders stand in the text: `__PACKAGE_NAME__`, `__PYPI_NAME__`, `package_name`, `package-name`, `username/package_name` and `{owner}/{repo}`. The configured template has GCM's names and repository there."
+why = "No reason found: the sync took the template's file as it is, which is a cause, not a reason (#324, #385 and #420 each take an adopted file 'as the template has it'), and configure.py was deliberately not run (64a8af3). No issue says whether to fill the placeholders in."
+
+[[own]]
+files = ["docs/development/github-repository-settings.md"]
+differs = "Two GitHub API endpoints keep `{owner}/{repo}`, `GET /repos/{owner}/{repo}` and the code-scanning default-setup path, where the configured template has GCM's repository."
+why = "#602 merged upstream's rewrite of the page 'keeping `{owner}/{repo}` in the two endpoints where GCM keeps the template's own wording'. No reason found for keeping the placeholder: that sentence says what was done, not why."
+
+[[own]]
+files = [
+    "docs/decisions/9017-template-tooling-and-its-tests-are-template-owned.md",
+    "tests/test_doc_scan.py",
+]
+differs = "Each names the template's own skeleton, `package_name`, where the configured template has GCM's package name: the ADR where it describes the skeleton's fixtures, the test as the pattern `src/package_name/**` in `test_no_match`."
+why = "#602 kept the literal `package_name` in both, 'where configuring the template would write GCM's package name over a reference to the template's skeleton'."
+
+[[own]]
+files = [
+    "docs/decisions/9026-doc-scanning-tests-honor-sync-excludetoml-and-discover-markdown-via-git.md",
+    "tests/test_instruction_pointers.py",
+]
+differs = "Each names the template's `src/package_name/core.py` as an example of a file a project did not adopt, where the configured template has `src/gnome_connection_manager/core.py`: the ADR in its account of links to template-only pages, the test in a docstring."
+why = "No reason found: the sync took the template's file as it is, which is a cause, not a reason. #602 gives a reason for ADR-9017 and tests/test_doc_scan.py, which keep the literal `package_name`, and none for these two."
+
+[[own]]
+files = [
+    "docs/template/ai-sync-checklist.md",
+    "docs/template/migration.md",
+    "docs/template/new-project.md",
+    "docs/template/tools-reference.md",
+]
+differs = "The pages are about configuring the template, and name its placeholders and paths: `__PACKAGE_NAME__`, `src/package_name/`, and in tools-reference.md the defaults `package_name`, `package-name` and `Your Name`. The configured template has GCM's values there, down to the author in that table of defaults."
+why = "No reason found: the sync took the template's file as it is, which is a cause, not a reason (#324, #385 and #420). No issue says anything about these pages' placeholders."
+
+[[own]]
+files = [
+    "docs/template/consumer-notes.md",
+    "docs/template/manage.md",
+]
+differs = "The template's placeholders stand in the text (consumer-notes.md: `{owner}/{repo}`, `username/package_name` and `src/package_name/core.py`; manage.md: `src/package_name/core.py`). One line of each is the configured text instead, so it is not a difference: line 225 of consumer-notes.md has `gnome_connection_manager` in the click example where the template has `package_name`, and line 313 of manage.md has `gnome_connection_manager` for the template's `package_name` key."
+why = "No reason found: the sync took the template's text as it is, which is a cause, not a reason (#602 merged both pages, GCM's own lines kept). The two configured lines came in with #602's sync (cad496b)."
+
+[[own]]
+files = [".github/CODE_OF_CONDUCT.md"]
+differs = "The enforcement contact reads `[INSERT CONTACT EMAIL]`, where the configured template has `security@example.com`."
+why = "No reason found: the file came in with the template's text (64a8af3 brought in the code of conduct, with configure.py deliberately not run), and no issue says whether to fill the contact in."
+
+[[own]]
+files = [".github/ISSUE_TEMPLATE/config.yml"]
+differs = "The links to the discussions and to the README keep `{owner}/{repo}`, where the configured template has GCM's repository."
+why = "No reason found: the file came in so (64a8af3 brought in the issue templates), and no issue says whether to fill the links in."
+
+[[own]]
+files = [
+    ".agents/skills/security-triage/SKILL.md",
+    ".claude/skills/security-triage/SKILL.md",
+]
+differs = "One link goes to AGENTS.md#contribution-workflow, where the template's goes to AGENTS.md#security-review-findings."
+why = "GCM's AGENTS.md states the rule under Contribution Workflow and is too full for the template's heading, and test_instruction_pointers fails on a link to a heading that is not there (#602, open question 3, approved as recommended)."
+
+[[own]]
+files = ["docs/development/ai/enforcement-principles.md"]
+differs = "Two links to the section Examples: Prohibited vs. Correct Reasoning go to the template's AGENTS.md on GitHub, where the configured template has the relative link."
+why = "GCM's AGENTS.md has no such section, and the link tests check the anchor of a relative link (#385, 'Link fixes that must stay'; kept in #602)."
+
+[[own]]
+files = ["docs/development/dependabot-automerge.md"]
+differs = "Three links go to the template's AGENTS.md (Dependabot PRs, twice) and CONTRIBUTING.md (Recommended GitHub App) on GitHub, and the `gh api` commands keep `{owner}/{repo}`."
+why = "GCM's AGENTS.md and CONTRIBUTING.md have neither section, and the link tests check the anchor of a relative link (#385, 'Link fixes that must stay'). No reason found for the `{owner}/{repo}` placeholders: the sync took the template's text as it is, which is a cause, not a reason."
+
+[[own]]
+files = ["docs/development/release-and-automation.md"]
+differs = "A banner at the top says that GCM releases by tag alone and that the page is the template's flow, not this project's. The Workflow Triggers link goes to the template's CONTRIBUTING.md on GitHub."
+why = "GCM publishes nothing to PyPI, as a wheel cannot supply GTK. The page stays because the machinery it describes is in the vendored `tools/doit/` and other pages link into its sections, as the banner says (f5c0626, #324), and GCM's CONTRIBUTING.md has no Workflow Triggers section (#385)."
+
+[[own]]
+files = [
+    ".github/workflows/codeql.yml",
+    ".github/workflows/dependabot-automerge.yml",
+    ".github/workflows/dependabot-blocked-label.yml",
+    ".github/workflows/merge-gate.yml",
+    ".github/workflows/pr-checks.yml",
+]
+differs = "Each job sets `timeout-minutes`, which the template's jobs do not: 5, and 15 for CodeQL's analyze job."
+why = "A job that hangs otherwise runs until GitHub stops it, and tests/test_ci_diagnostics.py fails a job with no limit (#640, 718aa8c)."
+
+[[own]]
+files = [".github/workflows/ci.yml"]
+differs = "It runs on ubuntu-24.04 alone, with no matrix, setup job, `workflow_call` or Windows steps, in an environment made from /usr/bin/python3 with apt's GTK, VTE and PyGObject. It also runs on a push to main, fails on a skipped test (and deselects the one test that needs the codex CLI), builds the .deb and the .rpm in a `package` job, and measures and uploads coverage in the test job with a token."
+why = "PyGObject is an apt package built for the system's Python and not on PyPI, so, as the file's header says, it runs on Linux only, with no setup-python, on ubuntu-24.04 (28a26b9, #324). #324 also kept the push trigger, the skip guard and the `package` job (#273) and added the deselect (its amendment 2), and #580 skipped the template's separate coverage job, Windows steps and Codecov change. No reason found for the push trigger: #324 lists it among what GCM kept, and no other text names it."
+
+[[own]]
+files = [".github/workflows/daily-check.yml"]
+differs = "It builds its environment as ci.yml does, from /usr/bin/python3 with apt's GTK stack, and has time limits: 60 minutes for the job and 30 for the `Run doit code_check` step."
+why = "As for ci.yml: GCM reaches GTK through apt's PyGObject, as the file's comment says (#324). #640 set the limits (718aa8c)."
+
+[[own]]
+files = [".github/workflows/mutation.yml"]
+differs = "It builds its environment as ci.yml does, from /usr/bin/python3 with apt's GTK stack, though with fewer packages than ci.yml installs; it sets no Hypothesis profile and fails a run that checked no mutant. Its limits are 60 minutes for the job, 45 for `Run mutmut` where the template's is 120, and 10 for the report job."
+why = "As for ci.yml, and GCM has no property tests (#324). A run that checked no mutant used to pass, and #624 made it fail; #640 set the limits (718aa8c). tests/test_ci_diagnostics.py names each package of ci.yml that this file leaves out, and why."
+
+[[own]]
+files = ["tests/test_ci_workflow.py"]
+differs = "The tests of the Python and OS matrix, the Windows doit steps, `workflow_call`, the coverage job, Codecov's opt-in and the run diagnostics are left out. `task_code_check` is GCM's from tools/doit/gcm.py, the install step is named `Create the environment`, and one docstring says `code_test` where the template says `test`."
+why = "GCM's ci.yml has none of the first five (#127 dropped the `workflow_call` tests; #324, #481 and #580 kept GCM's ci.yml; #593 skipped the matrix change). The run diagnostics are tested in tests/test_ci_diagnostics.py (#608), and GCM's `code_check` leaves out `package_wheel_check` (#324)."
+
+[[own]]
+files = ["tests/test_mutation_workflow.py"]
+differs = "It adds the cases for a run that checked no mutant or whose `mutmut results` fails, and leaves out the test of the Hypothesis profile. Five lines keep the template's `package_name` in sample mutant names, where the configured template has `gnome_connection_manager`."
+why = "GCM's mutation.yml fails such a run (#624) and sets no Hypothesis profile (#324; the file's own comment says so). No reason found for the five `package_name` lines: the syncs took the template's text as it is (5a56ce2, 59733d0), which is a cause, not a reason."
+
+[[own]]
+files = ["tests/test_workflow_action_pinning.py"]
+differs = "No action is exempt from pinning, the exemptions are checked in a loop, and at least 25 `uses:` lines are wanted, not 40."
+why = "The template's one exemption is for publishing to PyPI, which GCM does not do; an empty `parametrize` makes pytest skip, and CI fails on a skip; and GCM has fewer workflows, so fewer `uses:` lines (5437dcb, #127; the file's own comments)."
+
+[[own]]
+files = ["tests/conftest.py"]
+differs = "It is GCM's own: it stubs `gi`, starts an Xvfb for the tests, and keeps them off the desktop and out of the user's configuration. The template's Hypothesis profiles are not in it, and the fixtures of the template's doit tests (`mock_subprocess`, a stub `gh`, a guard against an unmocked `gh`) are in tests/template/conftest.py instead."
+why = "#324 kept all of GCM's conftest.py and took only what an adopted test turns out to need; GCM's tests run a real ssh, expect and Xvfb on purpose, and GCM has no property tests (#324). The fixtures of the template's doit tests are in tests/template/conftest.py, which a sync has to carry over by hand (#602)."
+
+[[own]]
+files = ["tests/test_conftest_click_isolation.py"]
+differs = "The pytest it starts gets a `tests` package holding a copy of xdisplay.py, and runs with `-p no:platformdirs`."
+why = "GCM's conftest.py imports `tests.xdisplay`, and that pytest reads no pyproject.toml, where GCM's addopts block the platformdirs plugin (#252; the file's own comments). #593 took the test with these changes."
+
+[[own]]
+files = ["tests/test_hook_dangerous_command_matrix.py"]
+differs = "Two more cases at the head of `BASH_CASES`: `doit pr_merge` and `doit pr_create` are allowed."
+why = "The hook's block messages send an agent to these two tasks, and the matrix refused `gh pr merge` without asserting that its replacement passes (#127, 5437dcb). #385, #420 and #593 kept the cases."
+
+[[own]]
+files = ["AGENTS.md"]
+differs = "All of it is GCM's: the template's AGENTS.md is a different document."
+why = "It describes this repository, and #324 names AGENTS.md among GCM's own files. tests/test_docs.py holds it to a size limit of its own (#430)."
+
+[[own]]
+files = ["pyproject.toml"]
+differs = "The project's metadata and static version, the build (hatchling without hatch-vcs), the dependencies and their floors (pyaes at run time, no click or rich), the entry points, and the settings of ruff, mypy, bandit, vulture, pytest, coverage, mutmut and commitizen are GCM's. It also has `[tool.pyproject-template.doit-naming]`, which the template lacks."
+why = "The version is static (#291) and the changelog is written by hand (#311). The tool settings are GCM's own decisions, and the floors move with the lock file, not with a sync (#324; the same in #589, #593 and #602). Comments beside the settings say more."
+
+[[own]]
+files = [".gitignore"]
+differs = "GCM's own order, comments and entries: it adds `.uv/`, `*.deb`, `*.rpm`, `/lang/*/LC_MESSAGES/*.mo`, `.gcm/`, `gcm.conf` and `.gcm.key`, lists `.doit.db*` where the template lists each name, and lacks `**/_version.py` and `*.log`."
+why = "GCM's list is its own and #324 kept every entry of it; `.doit.db*` already covers the template's names (#420, #481). No reason found for the two lines it lacks: `git log -S` shows GCM's .gitignore never had either, nothing writes a `_version.py` as GCM's version is static (#291), and no sync issue mentions them."
+
+[[own]]
+files = [".pre-commit-config.yaml"]
+differs = "The trailing-whitespace hook leaves out the glade file, the .po catalogs and the export fixtures, and the end-of-file hook leaves out the fixtures."
+why = "A trailing space inside a translatable string is part of its msgid, and stripping it detaches the widget from every translation of it (0619583 and the file's comment; kept in #385 and #602). The fixtures under tests/fixtures/exports/ are what older GCMs wrote, kept as they were written (#601)."
+
+[[own]]
+files = [".python-version"]
+differs = "It reads 3.12.3, where the template's reads 3.12."
+why = "3.12.3 is the Python of Ubuntu 24.04, which CI runs on (docs/DEVELOPING.md); #324 kept it."
+
+[[own]]
+files = ["mkdocs.yml"]
+differs = "The nav is GCM's own pages, and `site_author` names the maintainer where the configured template has the author. The description and the two social links, `https://github.com/username` and `https://pypi.org/project/package-name`, are still the template's placeholders."
+why = "The site has GCM's own pages (#324: mkdocs.yml's nav is GCM's own), and 64a8af3 put the maintainer where upkeep is meant and kept the author where it is about origin. No reason found for the placeholders: 64a8af3 and the sync issues do not mention them."
+
+[[own]]
+files = ["dodo.py"]
+differs = "After discovery it installs GCM's `deps_audit`, `code_check` and `worktree_create` over the template's."
+why = "`deps_audit` audits the locked dependencies, not an environment holding every package apt installed; `code_check` leaves out `package_wheel_check`, as a wheel cannot supply GTK (#324); `worktree_create` builds the worktree's environment as CI builds GCM's (#327, #605). Their docstrings in tools/doit/gcm.py say more."
+
+[[own]]
+files = ["src/gnome_connection_manager/__init__.py"]
+differs = "It is GCM's own: its docstring, `__version__`, `__author__`, `__email__` and `run`, from `gnome_connection_manager.main`. The template's imports `__version__` from a generated `_version`, and `greet`, `get_logger` and `setup_logging` from its placeholder package."
+why = "The template's file belongs to its placeholder package, which GCM does not take, and a version written at build time, where GCM's is static (#291). #324 lists it under 'Keep GCM's own', and #468 repeats it."
+
+[[own]]
+files = [".github/CONTRIBUTING.md"]
+differs = "The name and clone URLs are GCM's, the setup sends a reader to docs/DEVELOPING.md, mypy and `deps_audit` are described as GCM has them, the changelog is written by hand, and Release Process is GCM's own, a release being a tag. Smaller: an issue of the template's is written with the template's name, the API Reference link goes to the template on GitHub, and one bullet says that `Addresses #N` closes nothing."
+why = "The setup follows docs/DEVELOPING.md, as GCM's environment is built from the system's Python (#625); the changelog is written by hand (#311) and a release is a tag with nothing on PyPI, as a wheel cannot supply GTK (#291, 64a8af3). #324 kept 'its release section, and the project's own rules', and pointed the API Reference link at the template, as the page is one GCM excludes (5a56ce2); the bullet on closing keywords is #297's."
+
+[[own]]
+files = [".github/SECURITY.md"]
+differs = "One `gh api -X PATCH` command keeps `{owner}/{repo}`, where the configured template has GCM's repository, and an issue of the template's is written `endavis/pyproject-template#1033`."
+why = "A bare #1033 would mean an issue of GCM's, which does not exist (#385). No reason found for the placeholder in the command: the sync took the template's text as it is, which is a cause, not a reason."
+
+[[own]]
+files = [".github/pull_request_template.md"]
+differs = "It keeps the checklist line `I have updated the CHANGELOG.md`, which the template dropped."
+why = "GCM's changelog is written by hand, so the box stays (#324, #311)."
+
+[[own]]
+files = [".github/repo-settings.toml"]
+differs = "Admins may always bypass the `main` ruleset, `require-label` is its one required check, there is no `[pages]`, and three security settings are left out: `secret_scanning`, `secret_scanning_push_protection` and `dependabot_security_updates`."
+why = "These are the live repository's settings, which #602 adopted (open question 1, approved as recommended). A key left out stays unmanaged."
+
+[[own]]
+files = ["docs/decisions/adr-template.md"]
+differs = "Its tags have `gcm` and `gcm-dev` besides `adr`."
+why = "tests/test_docs.py wants the tag `gcm` on each document GCM wrote, and does not count adr-template.md among the vendored ones; `gcm-dev` is the tag of its development documents (#198, 0ae4bcc). #324 kept the tags."
+
+[[absent]]
+files = ["tests/test_agents_md_allocation.py"]
+why = "It wants the template's own table of agent config directories in AGENTS.md (#324)."
+
+[[absent]]
+files = [
+    "tests/test_ci_jobs_doc.py",
+    "tests/test_workflow_permissions_doc.py",
+]
+why = "The tables of the vendored docs that they check describe the template's workflows (#324)."
+
+[[absent]]
+files = [
+    "tests/test_create_issue_skill.py",
+    "tests/test_create_pr_skill.py",
+    "tests/test_implement_issues_skill.py",
+]
+why = "Each wants AGENTS.md to name its skill, and AGENTS.md is at its size limit (#593 for the first two, #602 amendment 1 for all three)."
+
+[[absent]]
+files = ["tests/test_docs_dev_sync.py"]
+why = "It checks the template's documents against each other (#324)."
+
+[[absent]]
+files = ["tests/test_docs_frontmatter.py"]
+why = "tests/test_docs.py already requires the frontmatter (#198, #324)."
+
+[[absent]]
+files = ["tests/test_documented_paths.py"]
+why = "It reads every document, GCM's own too. Tried in a scratch clone, it failed on 33 paths in #385 and, in the template's version at 74f49de, on 39 in #420; #324 had not tried it."
+
+[[absent]]
+files = ["tests/test_hermetic_suite.py"]
+why = "GCM's tests run a real ssh, expect and Xvfb on purpose (#324, #420)."
+
+[[absent]]
+files = ["tests/test_hypothesis_profiles.py"]
+why = "GCM has no property tests (#324)."
+
+[[absent]]
+files = ["tests/test_python_versions_agree.py"]
+why = "GCM's Python is the system's (#324)."
+
+[[absent]]
+files = ["tests/test_security_triage_skill.py"]
+why = "#602 left it for #607, which gives every `# noqa` and `# nosec` a reason and then takes this test: three of its checks failed here in #602's trial."
+
+[[absent]]
+files = ["tests/test_workflow_uv_python.py"]
+why = "It asserts the setup-python and UV_PYTHON shape that GCM's workflows do not use (#580)."
+
+[[absent]]
+files = [
+    "tests/template/test_generate_doc_toc.py",
+    "tests/test_ghi_status_command.py",
+    "tests/test_statusline_agy.py",
+    "tests/test_statusline_fetch_age.py",
+    "tests/test_statusline_gh_user.py",
+    "tests/test_statusline_missing_jq.py",
+    "tests/test_statusline_python_version.py",
+]
+why = "#324 left these out of its scope, under its decision that of the template's tests GCM takes only those that check that its own copies stay in step, and did not exclude them, so that a later sync can take them; #385, #420 and #468 repeat the rule, and #468 lists them by name. No reason found for leaving them out since: #602 took 40 other test files and does not name them, and no other issue says why."
+
+[[absent]]
+files = ["tests/template/test_templates.py"]
+why = "#324 left it out of its scope, as a test of the template's own code, and did not exclude it; #468 lists it again, and #580 says earlier syncs did not adopt it. #593 skipped it as 'template-owned (ADR-9017)', but it is not in `TEMPLATE_OWNED_TEST_FILES` of tools/pyproject_template/utils.py at 30fef38. No reason found for leaving it out since: no issue says why #602, which took 22 test files of the template's doit tasks, left it out."

@@ -22,6 +22,7 @@ gnome-connection-manager/
 ├── .gitignore             # Comprehensive Python gitignore
 ├── dodo.py                # Task runner entry point (doit)
 ├── AGENTS.md              # Notes for contributors and coding agents, module by module
+├── .config/pyproject_template/  # The template commit GCM is at, and what GCM does with its files
 ├── src/
 │   └── gnome_connection_manager/
 │       ├── __init__.py           # Package root
@@ -68,7 +69,7 @@ gnome-connection-manager/
 │   └── icon.png
 ├── docs/                  # The guides, this page, the design notes and decision records
 ├── tests/                 # The pytest suite
-├── tools/                 # build_mo.py, packages.py, sandbox.py, screenshot.py, wslg_windows.py, generate_doc_toc.py, junit_summary.py, mutation_issue.py, the doit tasks
+├── tools/                 # build_mo.py, packages.py, sandbox.py, screenshot.py, template_record.py, wslg_windows.py, generate_doc_toc.py, junit_summary.py, mutation_issue.py, the doit tasks
 │                          # (GCM's in doit/gcm.py), and the vendored hooks and template tooling
 └── lang/                  # Translations
 ```

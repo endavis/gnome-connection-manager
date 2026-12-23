@@ -1,7 +1,13 @@
-# Files pyproject-template ships that GCM does not take, so that `manage.py check` leaves them
-# out of its drift report. Hand-managed: nothing rewrites this file. Patterns are matched with
-# fnmatch against the template's own paths, so `*` matches `/` too. `manage.py check
-# --show-excluded` lists what they leave out. Decided in #324.
+# Files pyproject-template ships that GCM does not want, so that `manage.py check` leaves them
+# out of its drift report. The files GCM changed on purpose, or has not taken yet, are in
+# differences.toml beside this one, with the reasons: read both before a sync (#633).
+# tests/test_template_record.py holds the two to the tree, and docs/design/template-sync.md has
+# the order of a sync. Hand-managed: a sync leaves this file alone, and only
+# `manage.py cleanup` adds to it, the paths it deletes. Patterns are matched with fnmatch
+# against the template's own paths, so `*` matches `/` too. The three-way check matches them
+# against src/gnome_connection_manager/ instead, so it still lists the four files excluded
+# under src/package_name/ (endavis/pyproject-template#1517). `manage.py check --show-excluded`
+# lists what they leave out. Decided in #324.
 exclude = [
     # GCM's own, never the template's: its licence is GPL-3.0, where the template's is MIT, and
     # its README, changelog and home page are about GCM.
