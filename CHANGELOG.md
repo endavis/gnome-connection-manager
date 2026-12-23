@@ -69,6 +69,13 @@ the git log.
 - **OK and Cancel of the dialog that asks for a text or a password, and Cancel of Save
   Transcript's progress, read in your language.** They read `OK` and `Cancel` in every
   language. For developers: a test fails on a button's text in `app.py` without `_()` (#661).
+- **A search for a very long text finds nothing, instead of failing with an error.** VTE refuses a
+  search text that is too long: measured with VTE 0.76 and 0.84, it takes 30,000 characters and
+  refuses 40,000. GCM then tried a search of its own, which raised `AttributeError: 'NoneType'
+  object has no attribute 'splitlines'` at the first press and `KeyError: 'index'` at each later
+  one, and the word an earlier search had found stayed selected. Such a text is now treated as a
+  word that is not in the console: nothing is found, nothing stays selected, and a warning on
+  standard error says why, without any of the text (#649).
 - **GCM's labels and its Add Host dialog no longer break under a locale that is not UTF-8.**
   glibc gave the glade file's translations back in the locale's own encoding, and GTK takes
   only UTF-8. Started under `de_DE.ISO-8859-1`, `ru_RU.KOI8-R` or `ko_KR.EUC-KR`, GCM had GTK

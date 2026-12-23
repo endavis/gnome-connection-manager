@@ -3731,7 +3731,6 @@ class Wmain(GladeComponent):
                 in_window = self.console_window_of(widget.get_parent().get_parent()) is not None
                 self.popupMenu.mnuSplitH.set_visible(not in_window)
                 self.popupMenu.mnuSplitV.set_visible(not in_window)
-                self.popupMenu.terminal = widget
                 popup_menu_at(self.popupMenu, event)
 
             # enable/disable split menu
@@ -4426,34 +4425,10 @@ class Wmain(GladeComponent):
         if not self.search:
             return
 
-        if self.search["pcre2"]:
-            if backwards:
-                self.search["terminal"].search_find_previous()
-            else:
-                self.search["terminal"].search_find_next()
-            return
-
-        pos = -1
         if backwards:
-            lst = list(range(0, self.search["index"]))
-            lst.reverse()
-            lst.extend(reversed(range(self.search["index"], len(self.search["lines"]))))
+            self.search["terminal"].search_find_previous()
         else:
-            lst = list(range(self.search["index"], len(self.search["lines"])))
-            lst.extend(range(0, self.search["index"]))
-        for i in lst:
-            pos = self.search["lines"][i].find(self.search["word"])
-            if pos != -1:
-                self.search["index"] = i if backwards else i + 1
-                # print('found at line %d column %d, index=%d, line: %s' % (i, pos, self.search['index'], self.search['lines'][i]))
-                GLib.timeout_add(
-                    0, lambda line=i: self.search["terminal"].get_vadjustment().set_value(line)
-                )
-                # self.search['terminal'].get_vadjustment().set_value(i)
-                self.search["terminal"].queue_draw()
-                break
-        if pos == -1:
-            self.search["index"] = len(self.search["lines"]) if backwards else 0
+            self.search["terminal"].search_find_next()
 
     def init_search(self):
         terminal = self.get_target_terminal()
@@ -4491,178 +4466,96 @@ class Wmain(GladeComponent):
             # does, was cut to a pattern VTE rejects. PCRE2_FLAGS skips the UTF-8 check, so a
             # cut inside a character was no error, only a shorter word (#614).
             new_reg = Vte.Regex.new_for_search(r, len(r.encode()), urlregex.PCRE2_FLAGS)
-            terminal.search_set_regex(new_reg, 0)
-            terminal.search_set_wrap_around(True)
-            trace.note(
-                trace.LINKS,
-                lambda: f"search regex set, console {trace_terminal_name(terminal)}",
-            )
-            self.search["pcre2"] = True
-            return True
-        except Exception:
-            logger.exception("PCRE search failed; using manual fallback")
-            self.search["pcre2"] = False
-            # no hay soporte para pcre2, usar busqueda artesanal
-
-        cols = terminal.get_column_count()
-        lines, b = terminal.get_text_range(
-            0, 0, terminal.get_property("scrollback-lines"), cols, None, None
+        except GLib.Error as error:
+            # Too long: measured, VTE takes 30,000 characters and refuses 40,000. GCM then
+            # searches for `(?!)`, which matches nothing and so, to VTE, is a word that is not
+            # there. The regex of the search before, left in place, found its word again, and
+            # none set left that word selected: both measured, with VTE 0.76 and 0.84 (#649).
+            # The message holds an offset and PCRE2's reason, and none of the text.
+            logger.warning("Search text refused, so nothing is found: %s", error.message)
+            nothing = "(?!)"
+            new_reg = Vte.Regex.new_for_search(nothing, len(nothing), urlregex.PCRE2_FLAGS)
+        terminal.search_set_regex(new_reg, 0)
+        terminal.search_set_wrap_around(True)
+        trace.note(
+            trace.LINKS,
+            lambda: f"search regex set, console {trace_terminal_name(terminal)}",
         )
-        wrapped = []
-        for x in lines.splitlines():
-            if len(x) == 0:
-                wrapped.append(x)
-            else:
-                wrapped += self.chunkstring(x, cols)
-        self.search["lines"] = wrapped
-        self.search["index"] = len(self.search["lines"])
         return True
 
-    def chunkstring(self, string, length):
-        return (string[0 + i : length + i] for i in range(0, len(string), length))
+    # What the seven tab actions do, each run by trigger_tab_action on the tab it pins: the
+    # one whose menu is open, else the tab in use. A tab that holds no terminal has none to
+    # reset, clone or reconnect (#223).
 
-    def on_popupmenu(self, widget, item, *args):
-        if item == "V":  # PASTE
-            self.terminal_paste(self.popupMenu.terminal)
-            return True
-        elif item == "C":  # COPY
-            self.terminal_copy(self.popupMenu.terminal)
-            return True
-        elif item == "CV":  # COPY and PASTE
-            self.terminal_copy_paste(self.popupMenu.terminal)
-            return True
-        elif item == "A":  # SELECT ALL
-            self.terminal_select_all(self.popupMenu.terminal)
-            return True
-        elif item == "CA":  # COPY ALL
-            self.terminal_copy_all(self.popupMenu.terminal)
-            return True
-        elif item == "X":  # CLOSE CONSOLE, whatever the tab holds (#223)
-            page = self.get_context_tab_widget()
-            notebook = page.get_parent() if page is not None else None
-            if notebook is not None:
-                notebook.remove_page(notebook.page_num(page))
-                # As the tab's close button does, which is what ends its session. Only
-                # taken out of its notebook, a page lived on, held by the handlers on its
-                # widgets, and its session ran on unseen until GCM exited, measured (#374).
-                # Removed here, not through close_tab, whose is_closed has
-                # check_notebook_pages remove a pane left empty, which Close console has
-                # never done.
-                page.destroy()
-            return True
-        elif item == "W":  # TO A WINDOW OF ITS OWN, OR BACK, whatever the tab holds (#255)
-            self.toggle_console_window(self.get_context_tab_widget())
-            return True
-        elif item == "CP":  # CUSTOM COMMANDS
-            vte_feed(self.popupMenu.terminal, args[0])
-        elif item == "S":  # SAVE BUFFER
-            self.show_save_buffer(self.popupMenu.terminal)
-            return True
-        elif item == "H":  # COPY HOST ADDRESS TO CLIPBOARD
-            if self.treeServers.get_selection().get_selected()[
-                1
-            ] is not None and not self.is_folder_row(
-                self.treeServers.get_selection().get_selected()[1]
-            ):
-                host = self.treeModel.get_value(
-                    self.treeServers.get_selection().get_selected()[1], 1
-                )
-                cb = Gtk.Clipboard.get_default(Gdk.Display.get_default())
-                cb.set_text(host.host, len(host.host))
-                cb.store()
-            return True
-        elif item == "D":  # DUPLICATE HOST
-            if self.treeServers.get_selection().get_selected()[
-                1
-            ] is not None and not self.is_folder_row(
-                self.treeServers.get_selection().get_selected()[1]
-            ):
-                selected = self.treeServers.get_selection().get_selected()[1]
-                group = self.get_group(selected)
-                host = self.treeModel.get_value(selected, 1)
-                newname = f"{host.name} (copy)"
-                newhost = host.clone()
-                for h in groups[group]:
-                    if h.name == newname:
-                        newname = f"{newname} (copy)"
-                newhost.name = newname
-                groups[group].append(newhost)
-                self.updateTree()
-                save_changes(self)
-            return True
-        elif item == "R":  # RENAME TAB
-            tab = self.get_context_tab_label()
-            # Over the window in use, which a console window may be (#403).
-            text = inputbox(
-                _("Rename tab"),
-                _("Enter new name"),
-                tab.get_text().strip(),
-            )
-            if text is not None and text != "":
-                tab.rename(text)
-                nb = tab.get_parent()
-                nb.emit(
-                    "switch-page", nb.get_nth_page(nb.get_current_page()), nb.get_current_page()
-                )
-            return True
-        elif item == "RS" or item == "RS2":  # RESET CONSOLE
-            if item == "RS":
-                term = page_terminal(self.get_context_tab_widget())
-            else:
-                term = self.popupMenu.terminal
-            # None for a tab that holds no terminal, here and below (#223).
-            if term is not None:
-                term.reset(True, False)
-            return True
-        elif item == "RC" or item == "RC2":  # RESET AND CLEAR CONSOLE
-            if item == "RC":
-                term = page_terminal(self.get_context_tab_widget())
-            else:
-                term = self.popupMenu.terminal
-            if term is not None:
-                term.reset(True, True)
-            return True
-        elif item == "RO":  # REOPEN SESION
-            tab = self.get_context_tab_label()
-            term = page_terminal(tab.widget_)
-            if term is None:
-                return True
-            self.stop_reconnecting(term, final=False)
-            self.reconnect(term, tab)
-            return True
-        elif item == "CC" or item == "CC2":  # CLONE CONSOLE
-            if item == "CC":
-                tab = self.get_context_tab_label()
-                term = page_terminal(tab.widget_)
-                ntbk = tab.get_parent()
-            else:
-                term = self.popupMenu.terminal
-                ntbk = term.get_parent().get_parent()
-                tab = ntbk.get_tab_label(term.get_parent())
-            if term is None:
-                # A tab of another kind has nothing to clone yet; each kind defines its own.
-                return True
-            if not hasattr(term, "host"):
-                self.addTab(ntbk, tab.get_text())
-            else:
-                host = term.host.clone()
-                # See the keyboard clone path: the label is not the host's identity.
-                host.log = hasattr(term, "log_handler_id") and term.log_handler_id != 0
-                host.id = term.host.id
-                self.addTab(ntbk, host)
-            return True
-        elif item == "L" or item == "L2":  # ENABLE/DISABLE LOG
-            if item == "L":
-                term = page_terminal(self.get_context_tab_widget())
-            else:
-                term = self.popupMenu.terminal
-            if term is not None and not self.set_terminal_logger(term, widget.get_active()):
-                widget.set_active(False)
-            return True
-        elif item == "SPH":
-            self.on_btnHSplit_clicked(widget, args)
-        elif item == "SPV":
-            self.on_btnVSplit_clicked(widget, args)
+    def reset_console(self) -> None:
+        """Reset the tab's terminal, its modes and character set, and keep its text."""
+        term = page_terminal(self.get_context_tab_widget())
+        if term is not None:
+            term.reset(True, False)
+
+    def reset_and_clear_console(self) -> None:
+        """Reset the tab's terminal and drop its text, scrollback and all."""
+        term = page_terminal(self.get_context_tab_widget())
+        if term is not None:
+            term.reset(True, True)
+
+    def clone_console(self) -> None:
+        """Open the tab's host again, in a new tab of the same notebook."""
+        tab = self.get_context_tab_label()
+        term = page_terminal(tab.widget_)
+        ntbk = tab.get_parent()
+        if term is None:
+            # A tab of another kind has nothing to clone yet; each kind defines its own.
+            return
+        if not hasattr(term, "host"):
+            self.addTab(ntbk, tab.get_text())
+        else:
+            host = term.host.clone()
+            # See the keyboard clone path: the label is not the host's identity.
+            host.log = hasattr(term, "log_handler_id") and term.log_handler_id != 0
+            host.id = term.host.id
+            self.addTab(ntbk, host)
+
+    def rename_console(self) -> None:
+        """Ask for a name for the tab, whatever it holds, and give it that."""
+        tab = self.get_context_tab_label()
+        # Over the window in use, which a console window may be (#403).
+        text = inputbox(
+            _("Rename tab"),
+            _("Enter new name"),
+            tab.get_text().strip(),
+        )
+        if text is not None and text != "":
+            tab.rename(text)
+            nb = tab.get_parent()
+            nb.emit("switch-page", nb.get_nth_page(nb.get_current_page()), nb.get_current_page())
+
+    def reconnect_console(self) -> None:
+        """Connect the tab's session again, and stop a countdown to reconnecting if one runs (#239)."""
+        tab = self.get_context_tab_label()
+        term = page_terminal(tab.widget_)
+        if term is None:
+            return
+        self.stop_reconnecting(term, final=False)
+        self.reconnect(term, tab)
+
+    def close_console(self) -> None:
+        """Close the tab, whatever it holds (#223)."""
+        page = self.get_context_tab_widget()
+        notebook = page.get_parent() if page is not None else None
+        if notebook is not None:
+            notebook.remove_page(notebook.page_num(page))
+            # As the tab's close button does, which is what ends its session. Only
+            # taken out of its notebook, a page lived on, held by the handlers on its
+            # widgets, and its session ran on unseen until GCM exited, measured (#374).
+            # Removed here, not through close_tab, whose is_closed has
+            # check_notebook_pages remove a pane left empty, which Close console has
+            # never done.
+            page.destroy()
+
+    def move_console(self) -> None:
+        """Move the tab to a window of its own, or back, whatever it holds (#255)."""
+        self.toggle_console_window(self.get_context_tab_widget())
 
     def createMenu(self):
         self.popupMenu = Gtk.Menu()
@@ -8822,21 +8715,20 @@ class Wmain(GladeComponent):
             vte_feed(terminal, placeholders.fill_snippet(snippet.text, values, answers))
         return True
 
-    def trigger_popup_action(self, terminal_code, tab_code=None, *args):
+    def trigger_tab_action(self, action: Callable[[], None]) -> None:
+        """Run a tab action, such as `reset_console`, on the tab it acts on. With no tab, none runs.
+
+        That tab is the one whose menu was opened, or else the tab in use. Not the label an
+        earlier right-click left behind, which Clone and Reset by key once read: it acted on
+        that tab, and raised before any tab's menu had opened (#219). The tab is the context
+        while `action` runs, which reads it through get_context_tab_widget, and is forgotten
+        after, also when `action` raises.
+        """
         try:
-            if tab_code is not None:
-                # The tab whose menu was opened, or else the tab in use. Not the label an
-                # earlier right-click left behind, which Clone and Reset by key once read:
-                # it acted on that tab, and raised before any tab's menu had opened (#219).
-                widget = self.get_context_tab_widget()
-                if widget is not None:
-                    self.set_context_tab_widget(widget)
-                    self.on_popupmenu(None, tab_code, *args)
-            else:
-                terminal = self.get_target_terminal()
-                if terminal is not None:
-                    self.popupMenu.terminal = terminal
-                    self.on_popupmenu(None, terminal_code, *args)
+            page = self.get_context_tab_widget()
+            if page is not None:
+                self.set_context_tab_widget(page)
+                action()
         finally:
             # Even when the action raises. A context left behind sent the next key to its
             # tab, which could be a page already closed (#223).
@@ -13435,36 +13327,35 @@ class GcmApplication(Gtk.Application):
 
     def _on_action_console_reset(self, action, _param):
         if self._controller is not None:
-            self._controller.trigger_popup_action("RS2", "RS")
+            self._controller.trigger_tab_action(self._controller.reset_console)
 
     def _on_action_console_reset_clear(self, action, _param):
         if self._controller is not None:
-            self._controller.trigger_popup_action("RC2", "RC")
+            self._controller.trigger_tab_action(self._controller.reset_and_clear_console)
 
     def _on_action_console_clone(self, action, _param):
         if self._controller is not None:
-            self._controller.trigger_popup_action("CC2", "CC")
+            self._controller.trigger_tab_action(self._controller.clone_console)
 
     def _on_action_console_rename(self, action, _param):
         if self._controller is not None:
-            self._controller.trigger_popup_action("R", "R")
+            self._controller.trigger_tab_action(self._controller.rename_console)
 
     def _on_action_console_reconnect(self, action, _param):
         if self._controller is not None:
-            self._controller.trigger_popup_action("RO", "RO")
+            self._controller.trigger_tab_action(self._controller.reconnect_console)
 
     def _on_action_console_close(self, action, _param):
         if self._controller is not None:
-            # A tab action: it closes the tab, whatever the tab holds (#223). "X" used to
-            # read popupMenu.terminal, which only the terminal branch sets, so sending it
-            # down the tab branch raised instead of closing (#95). Reading that, Ctrl+W
-            # could not close a tab without a terminal.
-            self._controller.trigger_popup_action("X", "X")
+            # A tab action: it closes the tab, whatever the tab holds (#223). It once closed
+            # the tab of the terminal whose menu was last opened, so Ctrl+W raised until some
+            # terminal's menu had been opened (#95), and could not close a tab with no terminal.
+            self._controller.trigger_tab_action(self._controller.close_console)
 
     def _on_action_console_window(self, action, _param):
         if self._controller is not None:
             # A tab action, like Close console: out to a window of its own, or back (#255).
-            self._controller.trigger_popup_action("W", "W")
+            self._controller.trigger_tab_action(self._controller.move_console)
 
     def _on_action_console_log(self, action, state):
         if self._controller is None:

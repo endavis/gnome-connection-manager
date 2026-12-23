@@ -628,17 +628,14 @@ def test_a_tab_opened_for_an_old_record_is_named_after_the_host_with_its_id(
     assert app_module.host_tab_name(app_module.Host("lab", "ansible")) == "lab/ansible"
 
 
-class Terminal:
-    """A terminal in its pane, in a notebook whose tab for it is `tab`."""
-
-    def __init__(self, host, tab):
-        self.host = host
-        self.pane = types.SimpleNamespace(
-            get_parent=lambda: types.SimpleNamespace(get_tab_label=lambda pane: tab)
-        )
-
-    def get_parent(self):
-        return self.pane
+def terminal_in(app_module, host, tab):
+    """A terminal for `host` in its pane, in a notebook whose tab for it is `tab`."""
+    terminal = app_module.Vte.Terminal()
+    notebook = types.SimpleNamespace(get_tab_label=lambda pane: tab)
+    pane = types.SimpleNamespace(get_parent=lambda: notebook, get_children=lambda: [terminal])
+    terminal.host, terminal.get_parent = host, lambda: pane
+    tab.widget_, tab.get_parent = pane, lambda: notebook
+    return terminal
 
 
 @pytest.mark.parametrize("path", ["menu", "shortcut"])
@@ -646,13 +643,17 @@ def test_a_clone_of_a_tab_keeps_its_hosts_id(app_module, monkeypatch, path):
     """The same host in a second session: its tab is named, and follows, as the
     original's. Duplicate Host's copy is a second host, with an id of its own."""
     host = host_at(app_module, "1. Projects/infrafoundry/ansible")
-    terminal = Terminal(host, tab_for(app_module, host))
+    terminal = terminal_in(app_module, host, tab_for(app_module, host))
     opened = []
     wmain = object.__new__(app_module.Wmain)
     wmain.addTab = lambda notebook, clone: opened.append(clone)
     if path == "menu":
-        wmain.popupMenu = types.SimpleNamespace(terminal=terminal)
-        app_module.Wmain.on_popupmenu(wmain, None, "CC2")
+        # Clone in the menu of a terminal, which makes that terminal the context.
+        wmain._context_terminal, wmain._context_tab_widget = terminal, None
+        wmain.sync_console_log_action = lambda terminal: None
+        application = app_module.GcmApplication()
+        application._controller = wmain
+        application._on_action_console_clone(None, None)
     else:
         monkeypatch.setattr(app_module, "shortcuts", {"CTRL+SHIFT+D": app_module._CLONE})
         monkeypatch.setattr(app_module, "get_key_name", lambda event: "CTRL+SHIFT+D")

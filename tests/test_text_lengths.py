@@ -1,4 +1,5 @@
-"""A text's length is told to VTE and to GTK in bytes, not in characters (#614, #615).
+"""A text's length is told to VTE and to GTK in bytes, not in characters (#614, #615), and a
+search for a text VTE refuses finds nothing (#649).
 
 `Vte.Regex.new_for_search` and `Gtk.Clipboard.set_text` take the length of their text in
 bytes, and GCM gave them `len(text)`, which counts characters. Text with a non-ASCII
@@ -13,12 +14,14 @@ Against the code before the fix:
   `año?`, raised AttributeError. The console holds a line that only begins like the word, and
   then the word: the search must select the word, not what the line shares with it. `año?` is
   `año\\?` once escaped, and `len` cut it to `año\\`, which VTE refuses; `init_search` then
-  falls back to a manual search, which has a fault of its own and raises.
+  fell back to a search of its own, which raised.
 - `copy-address` read back `höst.exampl`, `日本語.e`, and for `ñññ`, whose cut at 3 bytes falls
   inside its second character, text that is not valid UTF-8, with GTK's warnings.
-- `a-pattern-vte-rejects` passes, and is there to go on passing: a pattern VTE refuses, whatever
-  its length, still goes to the manual search. That search's own fault is let pass: a fix of it
-  would raise nothing here.
+- `a-pattern-vte-rejects` is #649's. VTE refuses 50,000 characters, and the search must then do
+  what one for a word that is not there does, which each step measures beside it on the same
+  terminal: VTE answers False, and the word an earlier search found is no longer selected. Before
+  that fix the first press raised AttributeError in `init_search`, each later one KeyError in
+  `find_word`, and that word stayed selected.
 """
 
 from __future__ import annotations
@@ -51,7 +54,7 @@ WORDS = [
 ADDRESSES = ["höst.example", "ñññ", "日本語.example"]
 
 _SCRIPT = r'''
-import faulthandler, json, os, sys, time
+import faulthandler, json, logging, os, sys, time
 faulthandler.dump_traceback_later(100, exit=True)
 scenario, scratch, given = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])
 os.environ["HOME"] = os.path.join(scratch, "home")
@@ -108,15 +111,7 @@ def searcher(terminal, text):
     wmain.get_target_terminal = lambda: terminal
     return wmain
 
-def failures_logged():
-    """Take init_search's log of a pattern VTE refuses, which comes with a traceback that the
-    runner reads as a fault, and return the messages it was given."""
-    messages = []
-    app.logger.exception = lambda message, *args, **kwargs: messages.append(message)
-    return messages
-
 if scenario == "a-word-with-non-ascii-characters":
-    failures_logged()
     selected = {}
     for word, decoy in given["words"]:
         terminal = console(decoy, word)
@@ -132,19 +127,47 @@ if scenario == "a-word-with-non-ascii-characters":
     assert selected == {word: word for word, _ in given["words"]}, selected
 
 elif scenario == "a-pattern-vte-rejects":
-    logged = failures_logged()
-    terminal = console("one", "two")
     # An entry keeps 65,534 characters at most, and VTE refuses 40,000 as too large.
-    wmain = searcher(terminal, "a" * 50000)
-    try:
-        wmain.init_search()
-    except AttributeError:
-        # The manual search's own fault, not the length's: VTE gives get_text_range no text,
-        # so it has none to split. Once that is fixed, nothing is raised here.
-        pass
-    assert wmain.search["pcre2"] is False, "the search went through VTE's regex"
-    assert logged == ["PCRE search failed; using manual fallback"], logged
-    assert terminal.search_get_regex() is None
+    texts = {"absent": "zzz", "refused": "a" * 50000}
+    logged = []
+    handler = logging.Handler()
+    handler.emit = logged.append
+    app.logger.addHandler(handler)
+
+    def press(wmain, terminal, text, backwards):
+        """Search for `text` as Find Next does, or Find Previous: which of VTE's searches ran
+        and what it answered, and the text selected after it."""
+        wmain.search_box().set_text(text)
+        asked.clear()
+        assert wmain.init_search() is True, len(text)
+        wmain.find_word(backwards=backwards)
+        pump(0.05)
+        return list(asked), terminal.get_text_selected(Vte.Format.TEXT) or None
+
+    for earlier in (None, "two"):
+        for backwards in (False, True):
+            terminal, asked = console("one", "two", "three"), []
+            search = "search_find_previous" if backwards else "search_find_next"
+            for name in ("search_find_next", "search_find_previous"):
+                real = getattr(terminal, name)
+                setattr(terminal, name, lambda name=name, real=real: asked.append((name, real())))
+            wmain = searcher(terminal, "")
+            seen = {}
+            for name, text in texts.items():
+                if earlier:
+                    found = press(wmain, terminal, earlier, backwards)
+                    assert found == ([(search, True)], earlier), (name, found)
+                # Pressed twice: the second time init_search has nothing to set again.
+                seen[name] = [press(wmain, terminal, text, backwards) for _ in range(2)]
+            nothing = [([(search, False)], None)] * 2
+            assert seen == {"absent": nothing, "refused": nothing}, (earlier, seen)
+            # And the next search is as good as ever.
+            assert press(wmain, terminal, "two", backwards) == ([(search, True)], "two")
+
+    # Said once for each refused search, without what was searched for, or a traceback.
+    assert [record.levelname for record in logged] == ["WARNING"] * 4, logged
+    assert all(record.exc_info is None for record in logged), logged
+    assert not any("aaa" in record.getMessage() for record in logged), logged
 
 elif scenario == "copy-address":
     app.wMain = w = app.Wmain(application=None)
