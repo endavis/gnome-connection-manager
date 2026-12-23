@@ -36,6 +36,14 @@ the git log.
   `launch` is `app_launch`, `sandbox` is `app_sandbox`, `screenshot` is `docs_screenshot`,
   `translate` is `lang_compile`, `wslg_windows` is `wslg_list`, and `setup` is
   `install_venv`. `release_tag` and `pr_merge` keep their names.
+- **Every job of every workflow now sets `timeout-minutes`.** For developers only. No job
+  set one, so a job that hung ran until GitHub stopped it, six hours by GitHub's
+  documentation. The limits are in `.github/workflows/`, and the weekly mutation run's `Run
+  mutmut` step is now limited to 45 minutes, where it had 120. That step and the daily
+  check's `Run doit code_check` have a limit of their own, under their job's, so that the
+  steps after them, which report the run, can still run when only they hang. A test reads
+  every workflow file and fails a job with no limit, one over 60 minutes, one that is not a
+  whole number, and a step whose limit is not under its job's (#640).
 
 ### Fixed
 - **A search for text with a non-ASCII character, and Copy Address on such an address, cut the
@@ -108,6 +116,17 @@ the git log.
   no terminal to ask on it removes nothing. It also takes the lock an install takes, so that it is
   refused while an install holds it, and removes the clone and the versions before the lock's file
   (#638).
+- **The weekly mutation run's results step now fails when no mutant was checked.** For
+  developers only. It passed on a listing of nothing, on one where every mutant was `not
+  checked`, and when `mutmut results` itself failed, as its error and its exit status were
+  thrown away. mutmut 3.10.0 exits 1 where it has nothing to test or its stats run fails, which
+  already failed the job in the step before, but a crash of `mutmut results` after a finished
+  run went unseen. The step now fails on each, with an error that says which, and still writes
+  its log and its page. A run with any killed, survived or timed-out mutant passes as before.
+  The job also installs `sshfs` and `openssh-server`, which the mount tests of
+  `tests/test_host_files.py` look for before they skip. They still skip there, as mutmut's
+  process has no real `gi`, so this removes a missing package as the reason for a skip and
+  changes no result (#624).
 
 ## [2.3.0] - 2026-11-09
 

@@ -11,16 +11,25 @@ permissions:
 jobs:
   mutate:
     runs-on: ubuntu-24.04
+    # The job as a whole. `Run mutmut` has a limit of its own, under this one, so that
+    # the steps after it still run when only mutmut hangs (#640).
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install the GTK stack
         # GCM reaches GTK/VTE through apt's PyGObject, so the environment is built from
         # the system interpreter rather than actions/setup-python. See ci.yml.
+        # ci.yml installs more. sshfs and openssh-server are what the mount tests of
+        # tests/test_host_files.py look for before they skip. They still skip here,
+        # as mutmut's process has no real gi (#326), so the two packages remove a
+        # missing-package reason and change no result. The rest of ci.yml's list is
+        # for tests/test_vnc.py, which mutmut does not run. tests/test_ci_diagnostics.py
+        # names each package left out, and why (#624).
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends python3-gi python3-gi-cairo \
-            gir1.2-gtk-3.0 gir1.2-vte-2.91 xvfb gettext expect libxtst6
+            gir1.2-gtk-3.0 gir1.2-vte-2.91 xvfb gettext expect libxtst6 sshfs openssh-server
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
@@ -34,7 +43,7 @@ jobs:
           uv sync --all-extras --dev
 
       - name: Run mutmut
-        timeout-minutes: 120
+        timeout-minutes: 45
         run: |
           mkdir -p tmp
           # Surviving mutants do not fail this step. mutmut exits non-zero only
@@ -61,18 +70,34 @@ jobs:
             echo "=== Mutation run log ==="
             cat tmp/mutmut-run.log
           fi
+          failed=0
           # mutmut leaves killed mutants out of its results unless asked with
-          # --all, and without them the run cannot give a score (#878).
-          uv run mutmut results --all true > tmp/mutmut-results.txt 2>/dev/null || true
+          # --all, and without them the run cannot give a score (#878). A mutmut
+          # that fails here fails the step: its listing, empty or cut short, would
+          # read as a run with nothing to report, as `|| true` once made it (#624).
+          if ! uv run mutmut results --all true > tmp/mutmut-results.txt 2> tmp/mutmut-results.err; then
+            echo "::error::mutmut results failed, so the mutants cannot be counted."
+            cat tmp/mutmut-results.err
+            failed=1
+          fi
           echo "=== Mutants not killed ==="
           grep -v ': killed$' tmp/mutmut-results.txt || true
           counts=$(awk -F': ' 'NF {print $NF}' tmp/mutmut-results.txt | sort | uniq -c | sort -rn)
           total=$(grep -c . tmp/mutmut-results.txt || true)
           killed=$(grep -c ': killed$' tmp/mutmut-results.txt || true)
+          # A mutant is checked when the tests ran against it and ended in a verdict:
+          # one failed (killed), all passed (survived) or one hung (timeout). `not
+          # checked`, `no tests` and the other statuses say no test judged it, and a
+          # run that checked none checked nothing (#624).
+          checked=$(grep -cE ': (killed|survived|timeout)$' tmp/mutmut-results.txt || true)
           # The score as docs/development/ci-cd-testing.md defines it: killed
           # mutants as a percentage of all mutants generated.
-          if [ "$total" -gt 0 ]; then
+          if [ "$failed" -ne 0 ]; then
+            score="none, as mutmut results failed"
+          elif [ "$checked" -gt 0 ]; then
             score="$(awk -v k="$killed" -v t="$total" 'BEGIN { printf "%.1f%%", 100 * k / t }') (${killed} of ${total} mutants killed)"
+          elif [ "$total" -gt 0 ]; then
+            score="none, as none of the ${total} mutants was checked"
           else
             score="none, as mutmut listed no mutants"
           fi
@@ -95,6 +120,17 @@ jobs:
               done
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+          # The log and the page are written first: a run that checked nothing is
+          # read from them. A failed `mutmut results` has said so already.
+          if [ "$failed" -eq 0 ] && [ "$checked" -eq 0 ]; then
+            if [ "$total" -gt 0 ]; then
+              echo "::error::No mutant was checked: mutmut listed ${total}, and none was killed, survived or timed out."
+            else
+              echo "::error::No mutant was checked: mutmut listed none."
+            fi
+            failed=1
+          fi
+          exit "$failed"
 
       # The diff of each mutant not killed, for tools/mutation_issue.py to match
       # against .config/mutation-accepted.toml (#1398). A failing `mutmut show`
@@ -133,6 +169,7 @@ jobs:
     needs: mutate
     if: ${{ needs.mutate.result == 'success' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
       issues: write

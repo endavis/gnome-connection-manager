@@ -20,6 +20,7 @@ jobs:
   evaluate:
     name: Evaluate dependabot PR
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     if: >-
       github.event_name == 'pull_request_target' &&
       github.actor == 'dependabot[bot]'
@@ -116,6 +117,7 @@ jobs:
   enable-automerge:
     name: Enable auto-merge
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     needs: evaluate
     if: needs.evaluate.outputs.qualifies == 'true'
     env:
@@ -193,6 +195,7 @@ jobs:
   comment-skip:
     name: Comment skip reason
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     needs: evaluate
     if: needs.evaluate.outputs.qualifies == 'false'
     steps:
