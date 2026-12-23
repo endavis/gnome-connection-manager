@@ -831,10 +831,100 @@ def old_coalesce(writes: list[tuple[float, bytes]], gap: float = FRAME_GAP) -> l
     return frames
 
 
+# What the scanner below reads as globals of its module, copied with it so that it is the code as it
+# was and not a rewrite of it: its sequences, each with the screen it selects, and the longest.
+_MARKERS = (
+    (b"\x1b[?1049h", True),
+    (b"\x1b[?1047h", True),
+    (b"\x1b[?47h", True),
+    (b"\x1b[?1049l", False),
+    (b"\x1b[?1047l", False),
+    (b"\x1b[?47l", False),
+)
+_LONGEST = max(len(sequence) for sequence, _ in _MARKERS)
+
+
+class OldAltScreenScanner:
+    """`AltScreenScanner` as it was before #647, copied whole: `split` looked for each of the six
+    switches again from the same place after every one it found, so that the time it took
+    grew with the size of its chunk times the number of switches in it.
+
+    Cuts a stream into runs that stay on one screen, tagged with which screen.
+
+    The switch has to be seen *before* it is fed to the terminal. Leaving the
+    alternate screen destroys everything on it, so a replayer that feeds the whole
+    chunk and then looks has already lost the last frame -- measured, that dropped the
+    final 10 of 20 content lines. Each switch sequence therefore begins the run it
+    switches into, which leaves the caller a moment, between two runs, when the
+    terminal still holds the outgoing screen.
+
+    Reading this from the bytes rather than from VTE is deliberate: it is exact, and
+    VTE offers no signal for it.
+    """
+
+    def __init__(self) -> None:
+        self.alternate = False
+        self._pending = b""
+
+    def split(self, chunk: bytes) -> list[tuple[bytes, bool]]:
+        """Cut `chunk` into `(bytes, alternate)` runs, each on a single screen.
+
+        A switch sequence straddling two writes is still caught: a trailing partial
+        one is held back and reconsidered with the next chunk.
+        """
+        window = self._pending + chunk
+        self._pending = b""
+        runs: list[tuple[bytes, bool]] = []
+        start = search = 0
+        while True:
+            found: tuple[int, int, bool] | None = None
+            for sequence, screen in _MARKERS:
+                at = window.find(sequence, search)
+                if at != -1 and (found is None or at < found[0]):
+                    found = (at, len(sequence), screen)
+            if found is None:
+                break
+            at, length, screen = found
+            search = at + length
+            if screen == self.alternate:
+                continue  # already there; not a switch
+            runs.append((window[start:at], self.alternate))
+            self.alternate = screen
+            start = at
+        rest = window[start:]
+        held = self._partial_marker(rest)
+        if held:
+            self._pending = rest[len(rest) - held :]
+            rest = rest[: len(rest) - held]
+        runs.append((rest, self.alternate))
+        return [(data, screen) for data, screen in runs if data]
+
+    def close(self) -> list[tuple[bytes, bool]]:
+        """Any held-back bytes, once there is nothing left to disambiguate them."""
+        pending, self._pending = self._pending, b""
+        return [(pending, self.alternate)] if pending else []
+
+    @staticmethod
+    def _partial_marker(data: bytes) -> int:
+        """How many trailing bytes could still turn into a switch sequence.
+
+        Only a tail shorter than a switch it starts. One as long is that switch, whole,
+        and belongs to this chunk's runs: a whole `?47` one, as short as a part of
+        `?1049`'s, used to be held back for the next chunk (#340).
+        """
+        for length in range(min(_LONGEST, len(data)), 0, -1):
+            tail = data[len(data) - length :]
+            if any(
+                sequence.startswith(tail) and length < len(sequence) for sequence, _ in _MARKERS
+            ):
+                return length
+        return 0
+
+
 def old_plan(raw_path: str, timing_path: str) -> list[tuple[bytes, bool]]:
     """`TranscriptReplayer._plan` as it was before #613, which added each primary run to the
-    one before it."""
-    scanner = AltScreenScanner()
+    one before it, and before #647, which made the scanner search a chunk once."""
+    scanner = OldAltScreenScanner()
     runs: list[tuple[bytes, bool]] = []
     for frame in old_coalesce(read_writes(raw_path, timing_path)):
         runs += scanner.split(frame)
@@ -1034,6 +1124,203 @@ def test_the_replayer_copies_no_more_than_the_recording_it_plans(
 
     assert runs == expected
     assert copied[0] <= Path(raw).stat().st_size
+
+
+# -- a burst with many switches is searched once (#647) ---------------------------------------
+#
+# `AltScreenScanner.split` looked for each of the six switches again from the same place after
+# every one it found, and each of them with no more in the burst read to the end of it, so that
+# Save Transcript held the window for a time that grew with the burst's size times the number of
+# switches in it. It now searches once for all six. These tests hold two things: that every stream
+# is cut as `OldAltScreenScanner` cut it, and that what `bytes.find` reads stays within what the
+# burst holds. Neither asserts a time, which would only be flaky.
+
+ANY_SWITCH = re.compile(b"|".join(re.escape(sequence) for sequence in SWITCH_WRITES))
+
+
+def assert_scanners_agree(chunks: list[bytes], label: str) -> None:
+    """`chunks` given, one after the other, to the scanner and to the old one: after each, the
+    same runs, the same screen and the same bytes held back, and after the last, the same `close`.
+    """
+    scanner, old = AltScreenScanner(), OldAltScreenScanner()
+    for number, chunk in enumerate(chunks):
+        assert scanner.split(chunk) == old.split(chunk), f"{label}, chunk {number}: runs"
+        assert scanner.alternate == old.alternate, f"{label}, chunk {number}: screen"
+        assert scanner._pending == old._pending, f"{label}, chunk {number}: held back"
+    assert scanner.close() == old.close(), f"{label}: close"
+
+
+def scanner_cases(chunks: list[bytes]) -> Counter[str]:
+    """How often `chunks` give the scanner each case it has, as the old scanner cuts them."""
+    old = OldAltScreenScanner()
+    seen: Counter[str] = Counter()
+    for chunk in chunks:
+        held, was = old._pending, old.alternate
+        runs = old.split(chunk)
+        window = held + chunk
+        # Each run after a change of screen begins with the switch, so none is lost to being empty.
+        screens = pairwise([(b"", was), *runs])
+        changes = [(before, after) for (_, before), (_, after) in screens if before != after]
+        found = len(ANY_SWITCH.findall(window))
+        finished = bool(held) and any(
+            window.startswith(sequence) and len(sequence) > len(held) for sequence in SWITCH_WRITES
+        )
+        seen["a switch into the alternate screen"] += changes.count((False, True))
+        seen["a switch out of it"] += changes.count((True, False))
+        seen["a switch to the screen it is on"] += found - len(changes)
+        seen["a switch cut between two chunks"] += finished
+        seen["a part of one held back that the next chunk does not finish"] += (
+            bool(held) and not finished
+        )
+        seen["two or more switches in one chunk"] += found > 1
+    return seen
+
+
+def scanner_chunkings(seed: int) -> list[list[bytes]]:
+    """What `seed` records, as its writes were made and cut again at about one place in ten. A
+    switch ends one write and the next begins with the rest of it only now and then, as the
+    writes are made of whole fragments, so the second cutting is where most of those are."""
+    chunks = [chunk for _, chunk in random_writes(seed)]
+    stream = b"".join(chunks)
+    chance = random.Random(seed)
+    cuts = [at for at in range(1, len(stream)) if chance.random() < 0.1]
+    return [chunks, [stream[start:end] for start, end in pairwise([0, *cuts, len(stream)])]]
+
+
+def test_the_random_recordings_give_the_scanner_every_case_it_has() -> None:
+    """Else the tests below could pass for a scanner that was wrong in one of them."""
+    seen: Counter[str] = Counter()
+    for seed in SEEDS:
+        for chunks in scanner_chunkings(seed):
+            seen.update(scanner_cases(chunks))
+
+    assert min(seen.values()) >= 50, seen
+
+
+def test_the_scanner_cuts_each_random_recording_as_it_did_before_it_searched_once() -> None:
+    for seed in SEEDS:
+        for number, chunks in enumerate(scanner_chunkings(seed)):
+            assert_scanners_agree(chunks, f"seed {seed}, chunking {number}")
+
+
+@pytest.mark.parametrize("sequence", SWITCH_WRITES)
+def test_the_scanner_cuts_each_switch_split_anywhere_as_it_did_before(sequence: bytes) -> None:
+    """Cut before its first byte, after each byte, and after its last, on each screen: once
+    the switch is one, and once it is a switch to the screen the scanner is on."""
+    for lead in ([], [b"\x1b[?1049h"]):
+        for cut in range(len(sequence) + 1):
+            chunks = [*lead, b"before" + sequence[:cut], sequence[cut:] + b"after"]
+
+            assert_scanners_agree(chunks, f"{sequence!r} cut at {cut}, after {lead!r}")
+
+
+# What a burst holds besides its switches: text, and what is near a switch without being one. A
+# part of one, one with a byte too many, another mode of the same kind, and an ESC alone.
+BURST_PIECES = [
+    b"text ",
+    b"a line of output\r\n",
+    b"\r\n",
+    b"\x1b[0m",
+    b"\x1b[?1048h",
+    b"\x1b[?10490h",
+    b"\x1b[?1049x",
+    b"\x1b[?1049",
+    b"\x1b[?104",
+    b"\x1b[?47",
+    b"\x1b[?",
+    b"\x1b[",
+    b"\x1b",
+    b"1049h",
+]
+
+
+def random_burst(seed: int, switches: int) -> tuple[bytes, list[int]]:
+    """`switches` switches drawn from all six sequences, with random pieces between them, and
+    the places a chunk can end at: before each switch, after each of its bytes, and a byte after
+    its last."""
+    chance = random.Random(seed)
+    stream = b""
+    places: list[int] = []
+    for _ in range(switches):
+        stream += b"".join(chance.choice(BURST_PIECES) for _ in range(chance.randint(0, 60)))
+        sequence = chance.choice(SWITCH_WRITES)
+        places += [len(stream) + offset for offset in range(len(sequence) + 2)]
+        stream += sequence
+    stream += b"".join(chance.choice(BURST_PIECES) for _ in range(chance.randint(0, 60)))
+    return stream, [place for place in places if 0 < place < len(stream)]
+
+
+@pytest.mark.parametrize("seed", range(10))
+def test_the_scanner_cuts_a_burst_of_many_switches_as_it_did_before(seed: int) -> None:
+    """In one chunk, and cut at some of the places a switch can be cut at."""
+    stream, places = random_burst(seed, 300)
+    chance = random.Random(seed)
+    cuts = sorted({place for place in places if chance.random() < 0.4})
+    chunks = [stream[start:end] for start, end in pairwise([0, *cuts, len(stream)])]
+
+    assert len(OldAltScreenScanner().split(stream)) > 100
+    assert_scanners_agree([stream], f"seed {seed}, one chunk")
+    assert_scanners_agree(chunks, f"seed {seed}, {len(chunks)} chunks")
+
+
+def finding_bytes() -> tuple[type[bytes], list[int]]:
+    """A `bytes` that counts how far `find` reads in it, and the count, in a list.
+
+    `find` reads from where it starts to the end of what it finds, or to the end of the bytes
+    where it finds nothing, which is what a search for a sequence with no more of it costs.
+    Adding another `bytes` to this one, or this one to another, gives this class again: the
+    scanner's window is the bytes it held back added to the chunk, and `b"" + chunk` calls the
+    chunk's `__radd__` first, as the chunk's class is a subclass of the class on its left.
+    """
+    read = [0]
+
+    class Found(bytes):
+        def find(self, sub: Any, start: Any = 0, end: Any = None, /) -> int:
+            begin, stop, _ = slice(start, end).indices(len(self))
+            at = super().find(sub, begin, stop)
+            width = 1 if isinstance(sub, int) else len(sub)
+            read[0] += max(0, (at + width if at != -1 else stop) - begin)
+            return at
+
+        def __add__(self, other: Any) -> Found:
+            return Found(bytes(self) + bytes(other))
+
+        def __radd__(self, other: Any) -> Found:
+            return Found(bytes(other) + bytes(self))
+
+    return Found, read
+
+
+def switching_burst(size: int, switches: int) -> bytes:
+    """About `size` bytes of one line of log, with `switches` switches in it, spread evenly and
+    1049h and 1049l by turns, so that each is a switch and cuts the burst."""
+    line = b"2026-12-23 01:56:13 INFO  worker-17 handled request 123456 in 12ms\r\n"
+    gap = line * (size // len(line) // (switches + 1))
+    pieces: list[bytes] = []
+    for number in range(switches):
+        pieces += [gap, b"\x1b[?1049h" if number % 2 == 0 else b"\x1b[?1049l"]
+    return b"".join([*pieces, gap])
+
+
+@pytest.mark.parametrize("switches", [10, 300])
+def test_the_scanner_reads_a_burst_once_however_many_switches_it_holds(switches: int) -> None:
+    """What `find` reads stays within the burst's size, however many switches it holds (#647).
+    The old search read to the end of the burst, after each switch, for every sequence with no
+    more of it, so that it read the burst's size times the number of switches or more.
+
+    The old scanner is counted as well, or a count that saw nothing would pass the new one."""
+    found, read = finding_bytes()
+    burst = found(switching_burst(1_000_000, switches))
+
+    old_runs = OldAltScreenScanner().split(burst)
+    old_read = read[0]
+    read[0] = 0
+    runs = AltScreenScanner().split(burst)
+
+    assert len(runs) == switches + 1
+    assert runs == old_runs
+    assert old_read >= switches * len(burst)
+    assert read[0] <= len(burst)
 
 
 def test_the_replayer_marker_changes_every_frame(app_module):

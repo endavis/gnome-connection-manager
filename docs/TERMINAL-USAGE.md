@@ -436,6 +436,13 @@ the terminal. It uses the terminal's own background, so light text stays legible
 of vanishing against a pale window. Copying and saving still produce plain text: colour belongs on screen, not
 in your clipboard or a file.
 
+A buffer with many thousands of coloured stretches in it, as a long scrollback of coloured
+output has, opens with all its text at once and takes the rest of its colours in the moments
+after, a part at a time, so that the window goes on answering you while it does. Search,
+**Copy Selection**, **Copy All**, **Save As** and a jump to the end do not wait for the
+colours: they see all of the text from the start. **Refresh** starts again with the new
+text.
+
 Opening the viewer does not disturb any selection you already had in the terminal.
 
 ## Tab titles

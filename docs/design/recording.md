@@ -175,17 +175,36 @@ line, and a read cut between two of them reads it as two (measured on VTE 0.84, 
 200 characters at 80 columns). And `_harvest`'s callers do not expect a replay that yields in
 the middle of it.
 
-One cost is left as it was. `AltScreenScanner.split` looks for each of the six switches
-again from the same place after each one it finds, so a frame that holds many of them costs
-its size times their number. Measured on one burst of 31.5 MB, none took 0.06 s, 10 took
-0.3 s, 100 took 2.2 s and 1,000 took 21 s. A frame is a burst of writes less than
-`FRAME_GAP` apart, so a session has such a frame only where that much output, with that
-many switches in it, arrives with no pause.
+`AltScreenScanner.split` looked for each of the six switches again from the same place after
+each one it found, and a switch with no more of it in the frame was read to the frame's end
+every time, so a frame that held many switches cost its size times their number (#647).
+Measured on Python 3.14.4 with one burst of 31.5 MB, made of one line of log output
+repeated with 1049h and 1049l by turns spread evenly through it, none took 0.079 s, 10 took
+0.37 s, 100 took 2.03 s and 300 took 6.09 s. It now searches the frame once, for all six at
+a time, with `finditer` over one pattern made from `_MARKERS`, and the same four bursts took
+0.009, 0.011, 0.010 and 0.010 s, cut to the same runs: a digest of their lengths and screens
+is the same before and after for each. Each figure is the best of three runs, but the burst
+of 300 is run once, and in three runs of the whole set it took 0.010 to 0.016 s. The six
+begin with ESC and hold no other, and none begins another, so no two matches overlap and
+they come in the order the old search found them. A part of a switch that a write ends with
+is still held for the next write. A frame is a burst of writes less than `FRAME_GAP` apart,
+so a session had such a frame only where that much output, with that many switches in it,
+arrived with no pause.
 
-`tests/test_transcript.py` keeps the old `coalesce` and merge as `old_coalesce` and
-`old_plan`, and holds the new plan to theirs over random recordings of fixed seeds and every
-scenario of the replay tests. It counts what `+` copies, with a `bytes` subclass, and
-asserts no time, which would be flaky. That count cannot see a join of everything gathered
-for each write, which is quadratic as well: only a review can. Not Hypothesis: it is a
-development dependency that no test of GCM's imports, `--strict-markers` is on with no
-`property` marker registered, and there is no settings profile.
+`tests/test_transcript.py` keeps the old `coalesce`, merge and scanner as `old_coalesce`,
+`old_plan` and `OldAltScreenScanner`, and holds the new code to theirs. The plan is held to
+the old one over random recordings of fixed seeds and every scenario of the replay tests. The
+scanner is held to the old one chunk by chunk, for its runs, its screen and the bytes it
+holds back: over the same recordings, as their writes were made and cut again at other
+places, since the writes alone rarely end a switch in two; over each of the six cut at every
+place on each screen; and over bursts of 300 switches drawn from all six, among text that is
+near a switch without being one, whole and cut at places a switch can be cut. It counts what
+`+` copies, with a `bytes` subclass, and what `bytes.find` reads, with another, and asserts
+no time, which would be flaky. The old scanner is counted too, so that the count is shown
+to see what it should: measured with a burst of about 1 MB, it read 26.9 times the burst
+for 10 switches and 607 times for 300, where the new one reads none of it. Neither count
+can see a join of everything gathered for each write, which is quadratic as well, nor a
+search that reads the burst again after each switch by another call than `find`: only a
+review can. Not Hypothesis: it is a development dependency that no test of GCM's imports,
+`--strict-markers` is on with no `property` marker registered, and there is no settings
+profile.

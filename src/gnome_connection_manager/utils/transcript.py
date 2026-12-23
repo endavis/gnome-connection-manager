@@ -40,6 +40,11 @@ _MARKERS = (
 _LONGEST = max(len(sequence) for sequence, _ in _MARKERS)
 # Every switch sequence, for the replay to know a run that is one and nothing else (#340).
 SWITCHES = frozenset(sequence for sequence, _ in _MARKERS)
+# All six as one pattern, and the screen each selects, so that a window is searched once for them
+# together (#647). Each begins with ESC and holds no other, and none begins another, so no two
+# matches overlap and at most one matches at any place.
+_SWITCH = re.compile(b"|".join(re.escape(sequence) for sequence, _ in _MARKERS))
+_SCREEN = dict(_MARKERS)
 
 
 # A frame reaches the terminal as a burst of writes, then a pause while the
@@ -139,23 +144,22 @@ class AltScreenScanner:
 
         A switch sequence straddling two writes is still caught: a trailing partial
         one is held back and reconsidered with the next chunk.
+
+        The window is searched once, for all six sequences together (#647). Looking for
+        each again from the same place after every switch found read to the end of the
+        window for each sequence that had no more, so the time grew with its size times
+        the number of switches in it: measured, 6.09 s for 300 in one burst of 31.5 MB.
+        The matches come in the order that search found them, as no two overlap.
         """
         window = self._pending + chunk
         self._pending = b""
         runs: list[tuple[bytes, bool]] = []
-        start = search = 0
-        while True:
-            found: tuple[int, int, bool] | None = None
-            for sequence, screen in _MARKERS:
-                at = window.find(sequence, search)
-                if at != -1 and (found is None or at < found[0]):
-                    found = (at, len(sequence), screen)
-            if found is None:
-                break
-            at, length, screen = found
-            search = at + length
+        start = 0
+        for found in _SWITCH.finditer(window):
+            screen = _SCREEN[found.group()]
             if screen == self.alternate:
                 continue  # already there; not a switch
+            at = found.start()
             runs.append((window[start:at], self.alternate))
             self.alternate = screen
             start = at

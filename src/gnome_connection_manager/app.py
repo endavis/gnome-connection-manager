@@ -1689,10 +1689,12 @@ def terminal_buffer_html(terminal):
     #179 found in the scrollback. Read by the cursor's, the range holds that screen, and
     the fall through remains for a range with nothing readable in it. Blankness has to be
     judged on the text the export carries, not on its length -- the empty answer is 23
-    bytes of markup wrapping 12 newlines.
+    bytes of markup wrapping 12 newlines. `vtehtml.has_text` judges it, reading only as far
+    as the first text: the export used to be parsed in full here, and then again by the
+    viewer (#637).
     """
     html = _buffer_range(terminal, Vte.Format.HTML)
-    if not vtehtml.plain_text(vtehtml.parse_vte_html(html)).strip():
+    if not vtehtml.has_text(html):
         html = _buffer_screen(terminal, Vte.Format.HTML)
     return html or None
 
@@ -11470,7 +11472,35 @@ class BufferViewer(Gtk.Window):
     application holding mouse reporting takes, and which is miserable across thousands of
     lines. In a TextView, ordinary keyboard selection, Ctrl+A, Ctrl+C and search all work
     with no mouse and no interference from whatever is running.
+
+    A long buffer opens with all its text and takes its colours in the moments after (#637),
+    a step of STYLE_SLICE styled runs at a time with STYLE_DELAY milliseconds between steps:
+    see `render_styled`. STYLE_SLICE was chosen by measuring in a window that was shown, on
+    VTE 0.84, with 50,000 lines of a log with a colour change every few words, which is
+    250,000 styled runs and the heaviest buffer measured. A run costs about 2.1 us there.
+    Three fills of each size, the longest single step of each and the whole fill, from
+    showing the window to the last step:
+
+        slice   longest step        median step   whole fill
+         1000    7.2 -  7.6 ms       2.1 ms        2.28 - 2.36 s
+         2000    9.0 - 11.5 ms       4.2 ms        1.86 - 1.92 s
+         4000   10.5 - 15.6 ms       8.6 ms        1.91 - 1.97 s
+         8000   17.8 - 33.7 ms      17.0 ms        1.89 - 2.00 s
+
+    So 2000: its longest step is about 10 ms, which is what was aimed at, and the whole fill
+    is no longer than a larger slice's, where 1000 makes twice the steps and takes 0.4 s
+    more. The constructor, which runs before the window shows, took 0.64 to 0.71 s for the
+    same buffer at any of these slices.
     """
+
+    STYLE_SLICE = 2000
+    STYLE_DELAY = 5
+    # What `render_styled` has left to tag: `(start, end, tag)` by character offset, and how
+    # many of them are done. The list is never changed in place, only replaced, so these
+    # three can stand as defaults for a viewer made without `__init__`, as a test does.
+    _style_ranges: list[tuple[int, int, Any]] = []
+    _style_next = 0
+    _style_source: int | None = None
 
     def __init__(self, controller, terminal, title):
         Gtk.Window.__init__(self, title=title)
@@ -11530,6 +11560,9 @@ class BufferViewer(Gtk.Window):
         box.pack_start(buttons, False, False, 0)
 
         self.connect("key-press-event", self.on_key_press)
+        # A fill that goes on after the window is gone would tag a buffer nobody sees, and
+        # hold the window up in memory with it (#637).
+        self.connect("destroy", lambda _widget: self._stop_styling())
         self.refresh()
 
     # -- content
@@ -11550,12 +11583,14 @@ class BufferViewer(Gtk.Window):
         return True
 
     def refresh(self):
+        # A fill of the old text must not run on the new (#637).
+        self._stop_styling()
         self.buffer.set_text("")
         if not self.render_styled():
             self.buffer.set_text(terminal_buffer_text(self.terminal))
         self.on_search_changed(self.search)
 
-    def render_styled(self):
+    def render_styled(self) -> bool:
         """Fill the buffer from VTE's HTML export, keeping colour and attributes.
 
         Returns False when there is nothing to render, so the caller can fall back to
@@ -11565,20 +11600,108 @@ class BufferViewer(Gtk.Window):
         one whitespace run, which is truthy, so an emptiness test on the list alone
         reported success and rendered a blank window while the plain-text fallback sat
         unused (#107).
+
+        The text is whole when this returns, and a tag may follow (#637). It goes in with
+        one `insert`, and each styled run is then tagged by its offsets: the first
+        STYLE_SLICE of them here, so that a buffer of no more is complete as it was, and
+        the rest from timeouts, a step of STYLE_SLICE each (`_style_step`), whose value and
+        measurements are in the class's docstring. So search, copy, select all, Save As and
+        scrolling to the end see all of the text from the start, and only a colour arrives
+        late. Inserting run by run, as this did, cost about two fifths of what the viewer
+        needed: `insert_with_tags` is several calls into GTK a run.
+
+        The grid is rectangular, so the export ends in blank rows the viewer should not
+        show: the text is cut of its trailing newlines before it goes in, and a range that
+        begins in what was cut is dropped, but its tag is made all the same, as the tag of
+        a run is made in the order the runs come, which is the order of their priority.
+
+        A NUL would end `insert`'s text early and put every offset after it out. None can
+        come: probed on VTE 0.76 and 0.84, a NUL fed to a terminal reaches neither export
+        (`nul[\\x00]` exports as `nul[]`).
         """
         # parse_vte_html copes with None and "", so there is no separate guard here.
         runs = vtehtml.parse_vte_html(terminal_buffer_html(self.terminal))
-        if not vtehtml.plain_text(runs).strip():
+        whole = vtehtml.plain_text(runs)
+        if not whole.strip():
             return False
-        for text, style in runs:
-            end = self.buffer.get_end_iter()
-            tag = self.style_tag(style)
-            if tag is None:
-                self.buffer.insert(end, text)
-            else:
-                self.buffer.insert_with_tags(end, text, tag)
-        self.trim_trailing_blank_lines()
+        text = whole.rstrip("\n")
+        size = len(text)
+        self.buffer.insert(self.buffer.get_end_iter(), text)
+        ranges: list[tuple[int, int, Any]] = []
+        tags: dict[tuple[Any, ...], Any] = {}
+        offset = 0
+        for run_text, style in runs:
+            end = offset + len(run_text)
+            if style:
+                # `style_tag` keeps one tag for a style however its keys are ordered. This
+                # keeps the answer for the order they came in, which runs repeat heavily.
+                key = tuple(style.items())
+                tag = tags.get(key)
+                if tag is None:
+                    tag = tags[key] = self.style_tag(style)
+                if offset < size:
+                    ranges.append((offset, min(end, size), tag))
+            offset = end
+        self._style_ranges = ranges
+        self._style_next = 0
+        if self._style_step():
+            self._style_arm()
         return True
+
+    def _style_step(self) -> bool:
+        """Tag the next STYLE_SLICE ranges; True while there are more.
+
+        One pair of iterators is moved to each range with `set_offset`: on a buffer with no
+        view, 250,000 ranges took 0.38 s so, and 0.52 to 0.57 s asking for an iterator at
+        each offset with `get_iter_at_offset`. They are made for the step, as nothing is kept
+        between steps that a change of the text could invalidate, and tagging does not
+        invalidate them.
+        """
+        ranges = self._style_ranges
+        first = self._style_next
+        last = min(first + self.STYLE_SLICE, len(ranges))
+        start = self.buffer.get_start_iter()
+        end = self.buffer.get_start_iter()
+        for at, until, tag in ranges[first:last]:
+            start.set_offset(at)
+            end.set_offset(until)
+            self.buffer.apply_tag(tag, start, end)
+        if last < len(ranges):
+            self._style_next = last
+            return True
+        self._style_ranges = []
+        self._style_next = 0
+        return False
+
+    def _style_arm(self) -> None:
+        """Arrange the next step: a timeout of its own each time, never a repeating one.
+
+        The delay then runs from here, the end of the step before, whichever way a GLib
+        dates the next run of a repeating timeout. A timeout, unlike an idle, is not ready
+        all the time: a source that is keeps `Gtk.events_pending()` true, and each of the
+        `while Gtk.events_pending(): Gtk.main_iteration()` loops GCM waits for GTK with
+        would run the whole fill, which is what froze GCM for a Preferences window
+        destroyed too soon (#175). The priority is that of an idle, below input and below
+        the redraws of GTK, so a step yields to them.
+        """
+        self._style_source = GLib.timeout_add(
+            self.STYLE_DELAY, self._style_more, priority=GLib.PRIORITY_DEFAULT_IDLE
+        )
+
+    def _style_more(self) -> bool:
+        """A timeout's step. It never asks to run again: it arms a new one, or ends."""
+        self._style_source = None
+        if self._style_step():
+            self._style_arm()
+        return False
+
+    def _stop_styling(self) -> None:
+        """End the fill: for a window that is closing, and for a text that is replaced."""
+        if self._style_source is not None:
+            GLib.source_remove(self._style_source)
+            self._style_source = None
+        self._style_ranges = []
+        self._style_next = 0
 
     def style_tag(self, style):
         """A Gtk.TextTag for one run's attributes, cached: runs repeat styles heavily."""
@@ -11604,15 +11727,6 @@ class BufferViewer(Gtk.Window):
         tag = self.buffer.create_tag(None, **properties)
         self._style_tags[key] = tag
         return tag
-
-    def trim_trailing_blank_lines(self):
-        """The grid is rectangular, so the export ends in blank rows the viewer should not."""
-        text = self.get_all_text()
-        stripped = text.rstrip("\n")
-        if len(stripped) == len(text):
-            return
-        start = self.buffer.get_iter_at_offset(len(stripped))
-        self.buffer.delete(start, self.buffer.get_end_iter())
 
     def on_refresh(self, _widget):
         self.refresh()

@@ -96,6 +96,26 @@ the git log.
   `docs/TERMINAL-USAGE.md` now says that it begins a window's title, that a console window
   always shows it followed by the tab's name, and that the main window shows it only while
   **Dynamic title** is ticked, which it is not by default (#628).
+- **View buffer opens a long scrollback in a fraction of the time.** With 50,000 lines in the
+  scrollback it took 1.8 s to open for text of every kind, and 4.7 s for a log with a colour
+  change every few words, and GCM did nothing else meanwhile. VTE's export was read twice, once
+  only to see that it held any text, and went into the window one coloured stretch at a time.
+  It is now read once, by a reader made for the markup VTE writes, and goes in whole: the same
+  two take 0.3 s and 0.6 s, measured with VTE 0.84 and again with 0.76, on one machine. A
+  buffer of up to 2,000 coloured stretches is coloured before the window shows. A longer one
+  opens with all of its text and takes its colours in the moments after, in steps of about
+  10 ms, the last of them 1.9 s later for the log with a colour change every few words, so
+  that the window goes on answering keys and the mouse. Search, Copy Selection, Copy All,
+  Save As and the jump to the end see all of the text from the start. The text and the colour,
+  bold, italic, underline and strikethrough of every character are what they were, and markup
+  that is not what VTE writes is read as it always was (#637).
+- **Save Transcript no longer takes a time that grows with how many screen switches a burst of
+  output holds.** The scan that cuts a recording where a full-screen program switches to or
+  from the alternate screen looked for each of the six switch sequences again after every
+  switch it found, so a burst cost its size times the number of switches in it, with GCM held
+  meanwhile: for 31.5 MB, 0.08 s with none, 0.4 s with 10, 2.0 s with 100 and 6.1 s with 300.
+  It now searches once for all six, 0.01 s for each of those, and cuts the same runs, also
+  where a switch is split between two writes (#647).
 - **A search for text with a non-ASCII character, and Copy Address on such an address, cut the
   text short.** Both told VTE or GTK the text's length in characters, where they count bytes.
   A search for `búsqueda` was a search for `búsqued`, which `búsquedo` contains too, one for
