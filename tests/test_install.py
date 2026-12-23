@@ -561,8 +561,9 @@ def test_the_launcher_starts_the_version_current_names_resolved(rig: Rig) -> Non
 def test_a_shell_in_a_tab_inherits_nothing_from_the_launcher(rig: Rig) -> None:
     """Its environment is the one it was given, and its lock is not inherited.
 
-    Given the GCM_*_DIR a console of another GCM passes on, as when GCM is started from
-    one of its own tabs, it drops them: the version's main() keeps any it finds.
+    Given the GCM_*_DIR a console of a GCM up to 2.3.0 passes on, as when GCM is started
+    from one of its tabs, it drops them: the version's app.py would take its data folder
+    from GCM_DATA_DIR, and run on that GCM's files (#636).
     """
     rig.release("v1.0.0")
     rig.install()

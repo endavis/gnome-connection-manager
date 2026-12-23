@@ -30,8 +30,8 @@ REPO = Path(__file__).resolve().parents[1]
 # Named so that `doit pr_merge` counts it as rebuildable: its `*_cache` rule (#332).
 HOME_NAME = "sandbox_cache"
 
-# What a shell in a GCM tab carries, or the caller sets, that would point GCM at another
-# configuration, another checkout's data, or a scale of the caller's.
+# What the caller sets, or a shell in a tab of a GCM up to 2.3.0 carries, that would point GCM
+# at another configuration, another checkout's data, or a scale of the caller's.
 UNSET = ("XDG_CONFIG_HOME", "GCM_DATA_DIR", "GCM_GLADE_DIR", "GCM_SCRIPTS_DIR", "GDK_SCALE")
 
 # What would let a host of the sandbox reach the developer's own machines.

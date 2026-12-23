@@ -226,8 +226,8 @@ flakiness unless asked.
   `get_text_range_format` takes; the adjustment is not.
 - **Mutation-test new tests.** Revert the fix and confirm the test fails. This has caught
   several tests that passed against broken code. The suite clears `GCM_DATA_DIR`,
-  `GCM_GLADE_DIR` and `GCM_SCRIPTS_DIR` itself (#547): `main()` sets them, a shell in a GCM
-  tab inherits them, and measured, they gave the worktree's GCM the main checkout's
+  `GCM_GLADE_DIR` and `GCM_SCRIPTS_DIR` itself (#547): a GCM up to 2.3.0 sets them for its
+  tabs (#636), and measured, they gave the worktree's GCM the main checkout's
   `data/`, so a mutant of a script there went unseen and survived. And a mutant the size of
   the code it replaces, as `exists` is of `is_dir`, written within the second of the file's
   last change, runs the old `.pyc`: Python checks only a source's size and its time to the

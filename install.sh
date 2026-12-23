@@ -406,8 +406,8 @@ if not os.path.isdir(os.path.join(version, "src", "gnome_connection_manager")):
     sys.exit(f"{CURRENT} names no version of GCM. Run GCM's install.sh again.")
 lock = os.open(version, os.O_RDONLY)
 fcntl.flock(lock, fcntl.LOCK_SH)
-# A GCM started from a console of another inherits these from it, and would take that
-# GCM's files for its own.
+# A GCM up to 2.3.0 gives these to its consoles, and a GCM started from one of them would
+# take that GCM's files for its own.
 for name in ("GCM_DATA_DIR", "GCM_GLADE_DIR", "GCM_SCRIPTS_DIR"):
     os.environ.pop(name, None)
 sys.path.insert(0, os.path.join(version, "src"))

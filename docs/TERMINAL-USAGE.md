@@ -784,6 +784,12 @@ In `gcm.conf` this is `auto-close-tab`: 0 for Never, 1 for Always and 2 for Only
 exit. A change applies straight away, to sessions already open too, since it is read as a
 session ends.
 
+With **Record the raw session** or **Let applications write to the clipboard (OSC 52)** on,
+sessions run under a small relay process, and **Close console** reads the program's own exit
+status all the same. A program that lets go of its terminal a moment before it exits, as an
+SSH host with a stored password does when you log out, is given up to a second to exit. One
+that is still running then is hung up, and a hangup is not a clean exit: its status is 129.
+
 A tab that shows a remote desktop ends the same way, and
 [VNC hosts](HOSTS-AND-FOLDERS.md#vnc-hosts) says when its end is a clean one.
 

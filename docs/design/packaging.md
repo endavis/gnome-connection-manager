@@ -12,10 +12,11 @@ tags:
 # Packaging, the Installer and Releases
 
 Design notes for how GCM reaches a machine: the `.deb` and the `.rpm` the `Makefile` builds,
-which `tools/packages.py` reads, the one-line installer `install.sh`, and a release. They say
-why each choice was made, what was measured and with which versions, and what was rejected.
-How to cut a release is `.github/CONTRIBUTING.md` (Release Process). These notes were moved
-here from `AGENTS.md` (#430).
+which `tools/packages.py` reads, the one-line installer `install.sh`, and a release, and for
+which files each way of starting it runs on. They say why each choice was made, what was
+measured and with which versions, and what was rejected. How to cut a release is
+`.github/CONTRIBUTING.md` (Release Process). These notes were moved here from `AGENTS.md`
+(#430).
 
 ## The packages run no script
 
@@ -96,8 +97,10 @@ each version as a worktree under `versions/`, and moves the link `current` to th
 in use. An update never changes a version's files, since a running GCM reads its glade
 file for every dialog and runs `data/scripts/ssh.expect` for each tab. The launcher it
 writes, `~/.local/bin/gnome-connection-manager`, resolves `current` once and holds a
-shared `flock` on that version while GCM runs, and drops the `GCM_*_DIR` a GCM started
-from another's tab inherits. An update keeps the version it replaces, as `previous`,
+shared `flock` on that version while GCM runs, and drops the `GCM_*_DIR` variables, as
+it has since v2.1.0. It is the one place that knows its files are the version's own, so
+the GCM it starts never takes another's. Since #636 only a tab of a GCM up to 2.3.0 gives
+them (see Which files a GCM runs on). An update keeps the version it replaces, as `previous`,
 and removes an older one only if it can lock it exclusively. Measured: `flock(1)`
 creates a file at a path that does not exist, so it is given only folders found; and
 git exits 128 in a folder that is gone, `Unable to read current working directory`, so
@@ -233,6 +236,85 @@ name, as the launcher's path ends in the same one, and it asks `flock` only of a
 that is there, since `flock` makes one that is not. The test that uses it reads its notes from
 the log, which holds the fake `apt-get`'s calls as well, so it does not assert that the log
 is empty.
+
+## Which files a GCM runs on
+
+GCM reads its glade file, style sheet and scripts from a `data` folder, which `BASE_PATH` in
+`src/gnome_connection_manager/app.py` names: the folder `GCM_DATA_DIR` names, else the
+`data` next to `src` in a checkout, else `/usr/share/gnome-connection-manager`, where the
+packages put it. That is the one variable GCM reads for them. No code reads `GCM_GLADE_DIR` or
+`GCM_SCRIPTS_DIR`: in each tag from v2.0.0 to v2.3.0, `git grep` over `src`, `data`, `tools`,
+the `Makefile` and `install.sh` finds each only in the `setdefault` call in
+`src/gnome_connection_manager/main.py` that set it, and in lists of what to drop, the
+launcher's in `install.sh` from v2.1.0 and `UNSET` in `tools/sandbox.py` in v2.3.0. A
+`GCM_DATA_DIR` that names a folder that is not there falls back to the packages' folder, not
+to the checkout's `data`, as it always has; that was left as it is.
+
+Until 2.3.0, `main.run` set all three with `setdefault`, to the folders `BASE_PATH` finds
+itself (#636). Every program GCM starts inherits its environment, a console above all, so a
+shell in a tab held the three, and a GCM started from that shell read `GCM_DATA_DIR`: it
+took the first one's glade file, style sheet and scripts for its own, so that with two
+versions the code and its data no longer matched. The test suite clears the three for the
+same reason (#547), and so does the launcher. Measured in real GCM started through
+`main.run`, with a HOME of its own on an Xvfb of its own (Ubuntu 26.04, GTK 3.24.52, VTE
+0.84, Python 3.14.4): with none of the three set, its startup console held all three, and
+with the three set to an installed 2.3.0's `data`, `data/ui` and `data/scripts`, `BASE_PATH`
+was that version's `data`.
+
+So `main.run` sets nothing now, and nothing replaces what it set: `BASE_PATH` finds the same
+folder itself, so no value is lost, and paths passed inside the process instead would be
+paths nothing reads. Every place that starts a program was read for the three, and none
+names them: consoles with and without the relay, the commands before and after a session, a
+command host, the update check, sshfs and its askpass, the file manager, the editor and the
+browser each give the program GCM's own environment or a copy of it. Dropping the three from
+each of those was rejected: it is a line in each place, to take away what nothing reads, and
+a place left out would hand them on again. Measured the same way after the change, with none
+of the three set the console holds none, and `BASE_PATH` is the checkout's `data`.
+
+A value a user set still works, and still reaches the consoles. GCM changes the environment
+of the programs it starts only for what a terminal must have: `TERM`, `COLORTERM`,
+`VTE_VERSION`, and `SHELL` where there is none (`pass_shell_on`). A `GCM_DATA_DIR` set in a
+profile, to run GCM on other files, reaches a GCM started from a console as it does from any
+other terminal, and GCM cannot tell it from the one a GCM up to 2.3.0 gave. Measured, with the
+three set to that installed 2.3.0's files, `BASE_PATH` is its `data` and the console holds
+the three as given. Removing them once `app.py` has read them was rejected: it loses the
+user's value, and it makes importing the module change the environment (#118).
+
+A GCM started from a tab of a GCM up to 2.3.0 therefore behaves by how it is started:
+
+| Started with | Files it uses |
+|---|---|
+| `install.sh`'s launcher, or the desktop entry that runs it | Its own. The launcher drops the three, as it has since v2.1.0. |
+| `doit app_sandbox`, `doit docs_screenshot`, the test suite | Its own. Each drops the three too: `UNSET` in `tools/sandbox.py`, and `tests/conftest.py`. |
+| A package's `gnome-connection-manager` or `gcm` | The older GCM's, which is the right folder where that one is the package too. |
+| `doit app_launch`, `python -m gnome_connection_manager`, a checkout's `gcm` | The older GCM's, as they were. |
+
+Started from a tab of this GCM or a newer one, or from any other terminal, each uses its own
+files, unless the user set `GCM_DATA_DIR`.
+
+The last two rows stay as they were, because the value cannot be told from one a person
+set. All three set and agreeing proves nothing: a wrapper may set all three, as `main.py`
+named them together. Searching the processes above GCM, in `/proc/<pid>/environ`, was
+rejected: those environments can hold a password, and the search needs the shell to still be
+a descendant of the GCM that gave them. The case ends once the GCM the tab belongs to is
+updated. Until then, `env -u GCM_DATA_DIR -u GCM_GLADE_DIR -u GCM_SCRIPTS_DIR` in front of
+the command starts GCM on its own files, and naming all three leaves its consoles with none:
+the changelog, `docs/DEVELOPING.md` and `docs/PROBING.md` say so. `doit app_launch` is left
+as it is for the same reason. This is not a breaking change: no option, `gcm.conf` line or
+command changes, and no document for GCM's users names the variables.
+
+`tests/test_main.py` holds all of it. `test_run_leaves_the_environment_as_it_found_it` runs
+`run` against a stub of `app.main` with none of the three set, with `GCM_DATA_DIR` alone and
+with all three: what `app.main` sees is what `run` was given. The stub cannot see a write in
+`app.py`, so `test_gcm_sets_none_of_the_three_variables` walks every file under `src/` for a
+string constant that names one, docstrings aside, and finds only `app.py`'s read of
+`GCM_DATA_DIR`. `test_where_gcm_takes_its_files_from_against_real_gtk` imports `app` in a
+process of its own for each way `BASE_PATH` is found, and
+`test_a_gcm_and_what_it_starts_against_real_gtk` starts real GCM through `main.run` with a
+shell that reports which of the three it holds. GCM runs it as its startup console, and as
+the command before connecting, the command line and the command after disconnecting of a
+command host, the last three under the relay. The test is run once with none of the three
+set and once with the three a user set, and each program must hold exactly what GCM was given.
 
 ## Releases
 
