@@ -398,7 +398,7 @@ app.wMain = wmain = app.Wmain(application=None)
 prefs = app.Wconfig()
 prefs.get_widget("wConfig").destroy()
 
-# addTab waits like this, and so do four other places. An idle that outlives its window
+# addTab waits like this, and so do two other places. An idle that outlives its window
 # keeps events_pending() true, and none of them ever return.
 for _ in range(2000):
     if not Gtk.events_pending():

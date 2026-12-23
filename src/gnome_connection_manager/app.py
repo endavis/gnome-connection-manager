@@ -1055,6 +1055,13 @@ class GladeComponent:
                 else:
                     self.main_widget.show_all()
                     self.main_widget.present()
+                    # Kept for Wayland, which could not be measured (#632). 6867747, a fix for
+                    # Wayland, added it to "ensure window is fully mapped". Measured on X11
+                    # with no window manager, on both systems, nothing differed without it:
+                    # the window's size and place at 0.6 s and 1.5 s, and the startup tab's
+                    # size. None of GCM's handlers ran in its 12 to 16 iterations, as the
+                    # glade's signals are connected below. Only Wmain reaches it, as a dialog
+                    # is shown by show_dialog (#424).
                     while Gtk.events_pending():
                         Gtk.main_iteration()
         else:
@@ -1090,6 +1097,12 @@ class GladeComponent:
             fit_when_placed(window)
         window.show()
         window.present()
+        # Kept (#632). Measured on X11 with no window manager, on both systems: without
+        # this, Wconfig() returned with its dialog at (136, 0), where GTK first put it, and
+        # not centred at (276, 48), as Wconfig.center_window's idle and fit_when_placed's
+        # five configure events run in it; the dialog was centred once the main loop next
+        # ran. It is there for Wayland: __init__'s loop (6867747) until #424 gave a dialog
+        # this show, and Wayland could not be measured, so it stays.
         while Gtk.events_pending():
             Gtk.main_iteration()
         if wayland:
@@ -3271,7 +3284,12 @@ def connection_command(host, desktop=None):
 def spawn_command(terminal):
     """Spawn the terminal's command, as addTab and Reconnect do. An RDP desktop shown in
     its tab has the command built again, for the tab's size now, and looks for FreeRDP's
-    window once it runs (#227)."""
+    window once it runs (#227).
+
+    It waits for nothing, so no handler of another tab runs in the middle of start_session
+    or Reconnect. It used to run the main loop here, and the sizes tabs spawned at were no
+    better for it (#632).
+    """
     desktop = getattr(terminal, "desktop", None)
     if desktop is not None:
         terminal.command = connection_command(terminal.host, desktop)
@@ -3279,8 +3297,6 @@ def spawn_command(terminal):
     vte_run(terminal, program, argv, environment)
     if desktop is not None:
         desktop.started()
-    while Gtk.events_pending():
-        Gtk.main_iteration()
 
 
 def keyboard_of(widget):
@@ -5559,7 +5575,17 @@ class Wmain(GladeComponent):
 
             GLib.timeout_add(200, self.focus_again, scrollPane, v)
 
-            # Dar tiempo a la interfaz para que muestre el terminal
+            # Waits for the terminal's first layout, so that its program starts at the tab's
+            # size. Measured for #632 on X11 with no window manager, on GTK 3.24.52 with VTE
+            # 0.84 and on GTK 3.24.41 with VTE 0.76: without it, the program of every local
+            # tab read 24x80 and not the tab's size, as the first tab, a later one, in a
+            # split pane, in a console window and as the startup tab. It is not enough in a
+            # burst: ten hosts opened at once, six times over, still had 37 of 60 tabs on
+            # the first system and 46 of 60 on the second spawned at 80x24, as the loop ends
+            # when nothing is ready, before GTK's layout pass is due.
+            # `notebook.get_toplevel().check_resize()` first made that 0 of 60, but it
+            # leaves the startup tab unallocated at the spawn, so it cannot replace this.
+            # tests/test_event_loops.py holds all but the startup tab, a tab at a time.
             while Gtk.events_pending():
                 Gtk.main_iteration()
 
