@@ -177,6 +177,9 @@ warn_return_any = true
 warn_unused_configs = true
 disallow_untyped_defs = false  # Start lenient, gradually enable
 ignore_missing_imports = true  # GTK bindings don't have type stubs
+# GCM's own types whichever file is checked: a check of one test alone imports GCM as the
+# installed package, which has no py.typed, and took every name of it for Any (#701).
+mypy_path = "src"
 check_untyped_defs = true
 no_implicit_optional = true
 warn_redundant_casts = true
@@ -304,10 +307,18 @@ addopts = [
     "--strict-config",
     "--cov=gnome_connection_manager",
     # The virtualenv sees /usr/bin/python3's own packages, for PyGObject, and pytest loads
-    # every pytest11 plugin registered anywhere on sys.path. platformdirs 4.12 and later
-    # registers one, and a system copy that new beside the venv's older platformdirs,
-    # which is the one imported, stopped pytest before it collected anything (#252).
-    "-p", "no:platformdirs",
+    # every pytest11 plugin registered anywhere on sys.path. Two of the system's stopped it
+    # before it collected anything: platformdirs' (#252) and libtmux's (#671). So pytest
+    # loads no plugin by itself. It loads those named here, each plugin that the virtualenv
+    # brings, by its entry point's name. tests/test_pytest_startup.py fails on one that is
+    # not named, and tests/child_pytest.py gives these options to a pytest that a test
+    # starts in a folder that has no pyproject.toml.
+    "--disable-plugin-autoload",
+    "-p", "pytest_cov",
+    "-p", "xdist",
+    "-p", "xdist.looponfail",
+    "-p", "benchmark",
+    "-p", "hypothesispytest",
     # Template tests that check what GCM does differently on purpose: its ADRs carry the
     # gcm tags its documents need, and it does not release through release.yml (#602).
     "--deselect=tests/template/test_doit_adr.py::TestCreatedAdrFrontmatter::test_body_gets_the_template_frontmatter",

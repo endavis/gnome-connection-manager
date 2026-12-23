@@ -70,12 +70,10 @@ gnome-connection-manager/
 
 GCM reaches GTK and VTE through PyGObject, which the system's packages (Prerequisites, above)
 install for the system's own `python3`. So the environment is built from `/usr/bin/python3`,
-with that Python's site packages in reach, as CI builds it. From a clone:
+with that Python's site packages in reach, as CI builds it. From a clone, before any other
+`uv` command:
 
 ```bash
-# Keep uv on the system's Python, here and in every later shell (see below)
-export UV_PYTHON=/usr/bin/python3
-
 # Create the virtual environment, with the system's site packages (for GTK)
 uv venv --system-site-packages --python /usr/bin/python3 --clear
 
@@ -91,23 +89,42 @@ source .venv/bin/activate
 
 - **`--clear`** replaces a `.venv` that is there, which `uv venv` otherwise refuses to
   (`A virtual environment already exists`), so the same lines build it again.
-- **Why `UV_PYTHON`.** `.python-version` pins 3.12.3, the Python of Ubuntu 24.04, which CI
-  runs on, and uv follows that pin over the `.venv` that is there, in any `uv sync` or
-  `uv run` in a shell without `UV_PYTHON`. Where `python3` is another version, as Ubuntu
-  26.04's 3.14.4, it removes `.venv` and makes one on a Python of its own, which cannot see
-  the system's packages, so `import gi` fails with `ModuleNotFoundError: No module named 'gi'`.
-  Measured on 26.04 with uv 0.13.10, a `uv run` in a `.venv` built as above, without the
-  variable, printed `Removed virtual environment at: .venv` and left one on uv's CPython
-  3.12.3, with `include-system-site-packages = false` and no `doit`. `doit install_dev`,
-  which `doit deps_check` tells you to run, is a plain `uv sync` and did the same. So set the
-  variable where every shell sees it: in `~/.bashrc`, above the lines that return early for a
-  shell that is not interactive, so that an agent's shell has it too, or, with direnv, in
-  `.envrc.local`, which git ignores. On Ubuntu 24.04 it changes nothing.
-- **`doit install_venv`** runs the same two commands, both with `UV_PYTHON` named, and then
-  checks `include-system-site-packages = true` in `.venv/pyvenv.cfg` and a working
-  `import gi`; where either fails it says what is wrong and the commands to run, and exits 1.
-  It needs a `doit` that runs, so it is for a `.venv` that has `doit` and no `gi`. In a fresh
-  clone, or after a `uv run` has replaced `.venv`, run the commands above.
+- **Nothing to set.** `.python-version` names `/usr/bin/python3`, so a later `uv run`, `uv sync`
+  or `doit install_dev` keeps `.venv` on that Python. A shell's own `UV_PYTHON` comes before
+  the file: one that names another Python makes the next `uv run` replace `.venv` with one on
+  a Python of uv's own, where `import gi` fails. Unset it, or set it to `/usr/bin/python3`.
+  A version manager that reads the file, such as pyenv, may not understand a path: not tried.
+- **A `uv run` or `uv sync` before these commands** makes a `.venv` without the system's site
+  packages, and `import gi` fails with `ModuleNotFoundError: No module named 'gi'`. Run the
+  commands above then: `--clear` replaces it.
+- **The system's Python must be 3.12 or newer**, as `requires-python` says, and CI's is Ubuntu
+  24.04's 3.12.3. Where `/usr/bin/python3` is older, or is not there, uv stops with an error
+  and leaves `.venv` as it was. Measured with uv 0.13.10, with `/nonexistent/bin/python3` in
+  the file, where the error does not say that the path comes from `.python-version`:
+
+  ```text
+  error: No interpreter found at path `/nonexistent/bin/python3`
+  ```
+
+  And with a Python 3.11.18 at the path:
+
+  ```text
+  Using CPython 3.11.18 interpreter at: /home/runner/.local/share/uv/python/cpython-3.11-linux-x86_64-gnu/bin/python3.11
+  error: The Python request from `.python-version` resolved to Python 3.11.18, which is incompatible with the project's Python requirement: `>=3.12` (from `project.requires-python`)
+  Use `uv python pin` to update the `.python-version` file to a compatible version
+  ```
+
+  Do not take that last line's advice: `uv python pin` writes a version over the path, and
+  where the system has no Python of that version, uv makes one of its own, which has no `gi`.
+  PyGObject is built for the system's `python3`, so use a release whose `python3` is 3.12 or
+  newer.
+
+- **`doit install_venv`** runs the same two commands, both with `UV_PYTHON=/usr/bin/python3`
+  whatever the shell sets, and then checks `include-system-site-packages = true` in
+  `.venv/pyvenv.cfg` and a working `import gi`; where either fails it says what is wrong and
+  the commands to run, and exits 1. Where the shell's `UV_PYTHON` names another Python, it
+  ends by saying so. It needs a `doit` that runs, so it is for a `.venv` that has `doit` and
+  no `gi`. In a fresh clone, or after a `uv run` has replaced `.venv`, run the commands above.
 - A machine with no screen, such as an Ubuntu 26.04 container, needs more: see
   [Developing without a screen](HEADLESS-DEVELOPMENT.md).
 
@@ -300,6 +317,12 @@ doit code_test
 # Run with coverage
 doit code_coverage
 ```
+
+A dev dependency that brings a pytest plugin needs a `-p` for it in `addopts` in
+`pyproject.toml`, which loads only the plugins it names: the virtualenv sees the system's
+packages too, and a plugin of theirs, libtmux's, stopped pytest before it collected a test
+(#671). A test that starts a pytest in a folder of its own, which reads no `pyproject.toml`,
+passes it `plugin_options()` from `tests/child_pytest.py`.
 
 Some tests drive real GTK/VTE and open real windows. If `Xvfb` is installed the suite
 runs them on a private display of its own, so nothing maps on your desktop or steals

@@ -41,6 +41,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from tests import conftest, xdisplay
+from tests.child_pytest import plugin_options
 from tests.test_sandbox import left_behind, needs_setpriv, needs_xvfb
 
 if TYPE_CHECKING:
@@ -267,12 +268,13 @@ def a_child_run(tmp_path: Path, tests: str) -> dict[str, str]:
     `tmp_path` gets the copy of `tests/conftest.py`, a `tests` package holding the copy of
     `tests/xdisplay.py` it imports, and `test_child.py`, written from the `tests` given.
     What comes back is this process's environment, less what would make the child another
-    run: every `PYTEST_` variable but `PYTEST_ADDOPTS`, so the child is no xdist worker but
-    still gets the plugin blocks this process's pytest needs; `GCM_TEST_REAL_DISPLAY` and
-    `MUTANT_UNDER_TEST`, which end the hook early; and `GDK_BACKEND`, which this process has
-    pinned if its own run started an Xvfb: passed on, it would let the child's check of the
-    pin pass without the hook. `XDG_RUNTIME_DIR` is dropped beside them: the child runs no
-    GTK, but no compositor's socket should be in its reach. The PATH is this process's own.
+    run: every `PYTEST_` variable, so the child is no xdist worker, and takes no option from
+    this run's environment, its plugin options being `plugin_options()`, which the caller
+    gives it (#671); `GCM_TEST_REAL_DISPLAY` and `MUTANT_UNDER_TEST`, which end the hook
+    early; and `GDK_BACKEND`, which this process has pinned if its own run started an Xvfb:
+    passed on, it would let the child's check of the pin pass without the hook.
+    `XDG_RUNTIME_DIR` is dropped beside them: the child runs no GTK, but no compositor's
+    socket should be in its reach. The PATH is this process's own.
     """
     shutil.copy(CONFTEST, tmp_path / "conftest.py")
     # conftest.py imports `tests.xdisplay`, so the copy needs a `tests` package to find it in.
@@ -283,7 +285,7 @@ def a_child_run(tmp_path: Path, tests: str) -> dict[str, str]:
     return {
         key: value
         for key, value in os.environ.items()
-        if (not key.startswith("PYTEST_") or key == "PYTEST_ADDOPTS")
+        if not key.startswith("PYTEST_")
         and key not in {"GCM_TEST_REAL_DISPLAY", "MUTANT_UNDER_TEST", "GDK_BACKEND"}
         and key != "XDG_RUNTIME_DIR"
     }
@@ -310,10 +312,9 @@ def run_a_pytest_without_xvfb(
             "pytest",
             "-p",
             "no:cacheprovider",
-            # The child reads no pyproject.toml, so it blocks the system's platformdirs
-            # plugin itself, as GCM's addopts do (#252).
-            "-p",
-            "no:platformdirs",
+            # The child reads no pyproject.toml, so it is given the plugin options of GCM's
+            # addopts (#252, #671).
+            *plugin_options(),
             "-rs",
             *options,
             "test_child.py",
@@ -407,8 +408,7 @@ def test_a_pytest_ended_with_sigkill_leaves_no_xvfb(
                 "pytest",
                 "-p",
                 "no:cacheprovider",
-                "-p",
-                "no:platformdirs",
+                *plugin_options(),
                 *options,
                 "test_child.py",
             ],

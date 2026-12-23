@@ -145,8 +145,8 @@ why = "#324 kept all of GCM's conftest.py and took only what an adopted test tur
 
 [[own]]
 files = ["tests/test_conftest_click_isolation.py"]
-differs = "The pytest it starts gets a `tests` package holding a copy of xdisplay.py, and runs with `-p no:platformdirs`."
-why = "GCM's conftest.py imports `tests.xdisplay`, and that pytest reads no pyproject.toml, where GCM's addopts block the platformdirs plugin (#252; the file's own comments). #593 took the test with these changes."
+differs = "The pytest it starts gets a `tests` package holding a copy of xdisplay.py, and the plugin options of GCM's addopts, from tests/child_pytest.py, where it ran with `-p no:platformdirs`."
+why = "GCM's conftest.py imports `tests.xdisplay`, and that pytest reads no pyproject.toml, where GCM's addopts load only the plugins they name, so it is given them: a plugin of the system's packages stopped a pytest before it collected a test, platformdirs' (#252) and libtmux's (#671; the file's own comments). #593 took the test with the first change."
 
 [[own]]
 files = ["tests/test_hook_dangerous_command_matrix.py"]
@@ -161,7 +161,7 @@ why = "It describes this repository, and #324 names AGENTS.md among GCM's own fi
 [[own]]
 files = ["pyproject.toml"]
 differs = "The project's metadata and static version, the build (hatchling without hatch-vcs), the dependencies and their floors (pyaes at run time, no click or rich), the entry points, and the settings of ruff, mypy, bandit, vulture, pytest, coverage, mutmut and commitizen are GCM's. It also has `[tool.pyproject-template.doit-naming]`, which the template lacks."
-why = "The version is static (#291) and the changelog is written by hand (#311). The tool settings are GCM's own decisions, and the floors move with the lock file, not with a sync (#324; the same in #589, #593 and #602). Comments beside the settings say more."
+why = "The version is static (#291) and the changelog is written by hand (#311). The tool settings are GCM's own decisions, and the floors move with the lock file, not with a sync (#324; the same in #589, #593 and #602). pytest's `addopts` load only the plugins they name, as the virtualenv sees the system's packages, and a plugin of theirs stopped pytest before it collected a test (#252, #671). Comments beside the settings say more."
 
 [[own]]
 files = [".gitignore"]
@@ -180,8 +180,8 @@ why = "The file is the project's to fill: its header and docs/development/ci-cd-
 
 [[own]]
 files = [".python-version"]
-differs = "It reads 3.12.3, where the template's reads 3.12."
-why = "3.12.3 is the Python of Ubuntu 24.04, which CI runs on (docs/DEVELOPING.md); #324 kept it."
+differs = "It names an interpreter, `/usr/bin/python3`, where the template's names a version, 3.12."
+why = "GCM needs the system's Python, which apt's PyGObject is built for, and uv follows this file over the `.venv` that is there: with 3.12.3 in it, a `uv run` on a system with another Python left a `.venv` with no `gi` (#605, #625, #657). The floor is `requires-python`'s, so the python-version-bump skill's step for this file does not apply, and tests/test_install_venv.py holds the file to the path CI builds on. pyenv, asdf and mise read the file as a version and may not understand a path: none is used here, and it was not tried. #324 had kept 3.12.3."
 
 [[own]]
 files = ["mkdocs.yml"]

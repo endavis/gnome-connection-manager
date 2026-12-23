@@ -11,8 +11,8 @@ name: CI
 #   * No actions/setup-python -- that installs a separate interpreter which cannot see
 #     apt's dist-packages, so `import gi` would fail no matter what else was configured.
 #     The venv is built from /usr/bin/python3 with --system-site-packages instead.
-#   * ubuntu-24.04 pinned rather than ubuntu-latest, so the system interpreter stays the
-#     3.12 that .python-version names and that apt's PyGObject is built for.
+#   * ubuntu-24.04 pinned rather than ubuntu-latest, so the system interpreter, which
+#     .python-version names, stays the 3.12 that apt's PyGObject is built for.
 
 on:
   pull_request:

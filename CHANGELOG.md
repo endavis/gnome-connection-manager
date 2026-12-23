@@ -330,10 +330,9 @@ the git log.
   and fails. The guides give one set of steps, in `docs/DEVELOPING.md`, which the README,
   `.github/CONTRIBUTING.md`, `docs/PROJECT_STRUCTURE.md`, `docs/WSL-SETUP.md` and the headless
   guide link to; they use `uv sync --all-extras --dev` where the README had `--extra dev`,
-  which left out the security tools. A later `uv run`, `uv sync` or `doit install_dev` without
-  `UV_PYTHON` replaces such a `.venv` again where the system Python is not the pin's, as uv
-  follows the pin in `.python-version` over the `.venv` that is there, so the steps and the
-  task say to set `UV_PYTHON=/usr/bin/python3` in your shell (#625).
+  which left out the security tools. `.python-version` now names `/usr/bin/python3`, so a
+  later `uv run`, `uv sync` or `doit install_dev` keeps that `.venv`, bar one in a shell
+  whose own `UV_PYTHON` names another Python (#625, #657).
 - The `.deb` and the `.rpm` now declare the Python that GCM requires, `python3 >= 3.12`, the
   floor `pyproject.toml`'s `requires-python` sets. Both declared `python3` with no version,
   which Ubuntu 22.04's Python 3.10 satisfies. The install line now refuses a version that

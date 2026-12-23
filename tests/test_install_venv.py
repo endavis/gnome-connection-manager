@@ -1,20 +1,25 @@
-"""What `doit install_venv` builds, and what the setup guides tell a reader to run (#625).
+"""What `doit install_venv` builds, and what the setup guides tell a reader to run (#625, #657).
 
 The task and the guides ran `uv venv --system-site-packages` with no interpreter. uv then
-follows `.python-version`, which pins 3.12.3, and where /usr/bin/python3 is another version,
-as Ubuntu 26.04's 3.14.4, it made the .venv on a Python of its own: no system site packages,
-so no `gi`. The task also stopped at its first command wherever a .venv existed, `A virtual
-environment already exists`, so it could not build one again. And a .venv built as CI builds
-it was replaced by the next `uv run` or `uv sync` in a shell without UV_PYTHON. That is #605's
-lesson again, which `doit worktree_create` already took: name UV_PYTHON for both commands,
-and check what was built.
+followed `.python-version`, which pinned 3.12.3, and where /usr/bin/python3 was another
+version, as Ubuntu 26.04's 3.14.4, it made the .venv on a Python of its own: no system site
+packages, so no `gi`. The task also stopped at its first command wherever a .venv existed,
+`A virtual environment already exists`, so it could not build one again. And a .venv built as
+CI builds it was replaced by the next `uv run` or `uv sync` in a shell without UV_PYTHON. That
+is #605's lesson again, which `doit worktree_create` already took: name UV_PYTHON for both
+commands, and check what was built.
+
+`.python-version` now names /usr/bin/python3 (#657), which is what keeps a .venv built so
+through a later `uv run` or `uv sync`: the guides have nothing for a reader to set. uv takes
+a shell's own UV_PYTHON before the file, so the task still names it for both commands, and
+warns of a shell that sets it to another Python.
 
 The task builds with the function `worktree_create` builds with, so the uv commands, their
 environment and the check are those of tests/test_worktree.py, and `FakeUv` from there fakes
 uv: it builds real virtual environments with the standard library, and the check runs each
 one's own interpreter. No test runs a real uv or touches a real .venv. The guides are read as
-they stand: every `uv venv` and `uv sync` in a fenced block must build on /usr/bin/python3, and
-the one set of steps, in docs/DEVELOPING.md, is the task's commands.
+they stand: every `uv venv` in a fenced block reaches the system's site packages, none sets
+UV_PYTHON, and the one set of steps, in docs/DEVELOPING.md, is the task's commands.
 """
 
 from __future__ import annotations
@@ -25,6 +30,7 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
+import yaml
 
 from tests.test_instruction_pointers import FENCE
 from tests.test_worktree import (
@@ -32,7 +38,6 @@ from tests.test_worktree import (
     BROKEN_GI,
     FLAG,
     NO_GI,
-    SYSTEM_PYTHON,
     FakeUv,
     make_venv,
     needs_a_posix_venv,
@@ -59,8 +64,9 @@ class RefusesToReplace(FakeUv):
 def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, MagicMock]:
     """A folder for the checkout, and a uv that builds real environments in it.
 
-    The shell has no UV_PYTHON, which is the case #605 and #625 are about: a developer's
-    shell that sets it hid the fault, and a test must not pass because of that.
+    The shell has no UV_PYTHON, and a test that wants one sets it. A developer's own shell may
+    set it, which would hide the fault a test is about (#605, #625), and a test must not pass
+    because of that.
     """
     monkeypatch.delenv("UV_PYTHON", raising=False)
     monkeypatch.setattr(gcm, "REPO", tmp_path)
@@ -103,11 +109,21 @@ def test_both_commands_name_the_system_python_whatever_the_shell_had(
 
 
 @needs_a_posix_venv
-def test_a_shell_without_uv_python_still_ends_with_the_system_venv(
-    checkout: tuple[Path, MagicMock], capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize("shell", [None, "3.12"], ids=["unset", "another version"])
+def test_a_shell_that_names_no_python_or_another_still_ends_with_the_system_venv(
+    checkout: tuple[Path, MagicMock],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    shell: str | None,
 ) -> None:
-    """#605 and #625: the sync replaced the .venv the venv command had made."""
+    """#605 and #625: the sync replaced the .venv the venv command had made. The file names
+    the system's Python now (#657), which is what keeps the .venv in a shell with no
+    UV_PYTHON; a shell that names another Python still has uv take that before the file, so
+    the task names UV_PYTHON itself.
+    """
     where, _ = checkout
+    if shell is not None:
+        monkeypatch.setenv("UV_PYTHON", shell)
 
     assert run_task() is True
 
@@ -167,7 +183,7 @@ def test_a_check_that_fails_fails_the_task_and_says_what_to_run(
     by_hand = "  UV_PYTHON=/usr/bin/python3 "
     assert by_hand + "uv venv --system-site-packages --python /usr/bin/python3 --clear\n" in out
     assert by_hand + "uv sync --all-extras --dev\n" in out
-    assert "unless UV_PYTHON names it" in out
+    assert "not on the Python UV_PYTHON names, or else `.python-version`" in out
     assert "sudo apt install python3-gi" in out
     assert "Development environment ready" not in out, "a .venv that fails the check is not ready"
 
@@ -200,18 +216,71 @@ def test_a_failed_uv_command_fails_the_task_and_says_what_to_run(
 
 
 @needs_a_posix_venv
-def test_the_task_ends_by_saying_what_the_shell_must_set(
-    checkout: tuple[Path, MagicMock], capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize(
+    ("shell", "warned"),
+    [(None, False), ("3.12", True), ("/usr/bin/python3", False)],
+    ids=["unset", "another version", "the system's"],
+)
+def test_the_task_warns_only_of_a_shell_that_names_another_python(
+    checkout: tuple[Path, MagicMock],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    shell: str | None,
+    warned: bool,
 ) -> None:
-    """uv follows the pin in `.python-version` over the .venv that is there, so a later `uv run`,
-    `uv sync` or `doit install_dev` in a shell without UV_PYTHON replaces it where
-    /usr/bin/python3 is another version, which #625 measured: the task says to set the variable.
+    """uv takes a shell's UV_PYTHON before `.python-version`, which names the system's Python
+    (#657), so a later `uv run` or `uv sync` replaces the .venv in a shell that names another,
+    and in no other. Measured with uv 0.13.10, where /usr/bin/python3 is 3.14.4: a shell with
+    UV_PYTHON=3.12.3 and a plain `uv run` made a .venv on uv's own 3.12.3, with no `gi`.
     """
+    if shell is not None:
+        monkeypatch.setenv("UV_PYTHON", shell)
+
     assert run_task() is True
 
     out = capsys.readouterr().out
-    assert "  export UV_PYTHON=/usr/bin/python3\n" in out
-    assert "docs/DEVELOPING.md" in out
+    assert "Development environment ready" in out
+    if warned:
+        assert (
+            f"This shell sets UV_PYTHON={shell}, which uv follows instead of `.python-version`."
+            in out
+        )
+        assert "replaces this .venv with one that has no `gi`: unset it." in out
+    else:
+        assert "UV_PYTHON" not in out, "the task has nothing to warn of, and says nothing"
+
+
+# -- the pin ----------------------------------------------------------------------------
+
+
+def test_the_pin_names_the_python_the_environment_is_built_from() -> None:
+    """In a shell with no UV_PYTHON, `uv run` and `uv sync` take their Python from
+    `.python-version`, and replace a .venv that is on another with one on uv's own Python, which
+    has no `gi` (#605, #625, #657). So the file names the Python that CI's `uv venv --python`
+    builds on, by its path. A version does not: it is the system's Python only on the release
+    that has that one, as 3.12.3 is Ubuntu 24.04's, and elsewhere uv replaces the .venv.
+
+    The python-version-bump skill's step for this file, which moves it with the floor, does
+    not apply: GCM's floor is `requires-python`'s.
+    """
+    pin = (REPO / ".python-version").read_text(encoding="utf-8").strip()
+
+    assert pin == gcm.SYSTEM_PYTHON, (
+        f".python-version holds {pin!r}, and must hold {gcm.SYSTEM_PYTHON}. A version is the "
+        "system's Python only on the release that has that one, and where the system has "
+        "another, uv replaces the .venv with one on a Python of its own, which has no `gi` "
+        "(#657). The python-version-bump skill's step for this file does not apply: the "
+        "floor is requires-python's, and the file stays as it is."
+    )
+    workflow = yaml.safe_load(
+        (REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    )
+    runs = [step.get("run", "") for job in workflow["jobs"].values() for step in job["steps"]]
+    named = {path for run in runs for path in re.findall(r"uv venv\b[^\n]*--python (\S+)", run)}
+    assert named == {pin}, (
+        f"ci.yml's `uv venv --python` names {sorted(named)}, and its `uv sync` follows "
+        f".python-version, {pin}: a sync on another Python replaces the .venv that `uv venv` made"
+    )
 
 
 # -- the guides -------------------------------------------------------------------------
@@ -235,9 +304,10 @@ LINKS = {
     "docs/HEADLESS-DEVELOPMENT.md": SETUP,
     "docs/WSL-SETUP.md": SETUP,
 }
-# A command, after any `NAME=value` the line sets for it, and the `export` that sets UV_PYTHON.
-UV_COMMAND = re.compile(r"((?:\w+=\S+\s+)*)uv\s+(venv|sync)\b")
-EXPORT = re.compile(r"export UV_PYTHON=(\S+)")
+# A `uv venv` or `uv sync` command, after any `NAME=value` the line sets for it.
+UV_COMMAND = re.compile(r"(?:\w+=\S+\s+)*uv\s+(venv|sync)\b")
+# A command that sets UV_PYTHON, as `export UV_PYTHON=...`, or as a prefix on another command.
+SETS_UV_PYTHON = re.compile(r"\bUV_PYTHON=")
 
 
 def fenced_blocks(text: str) -> list[list[str]]:
@@ -275,46 +345,55 @@ def commands(block: list[str]) -> list[str]:
     return [line for line in stripped if line and not line.startswith("#")]
 
 
-def uv_commands(guide: str) -> list[tuple[str, str, bool]]:
-    """The `uv venv` and `uv sync` commands in *guide*'s fenced blocks, in order.
-
-    Each is its subcommand, its line, and whether it builds on /usr/bin/python3: with
-    UV_PYTHON naming it in force, as a prefix on the line, or as an `export` earlier in the
-    block or in an earlier block of the guide, or, for `uv venv`, with --python naming it.
+def uv_commands(guide: str) -> list[tuple[str, str]]:
+    """The `uv venv` and `uv sync` commands in *guide*'s fenced blocks, in order, each as its
+    subcommand and its line.
     """
-    found: list[tuple[str, str, bool]] = []
-    exported: str | None = None  # what an `export UV_PYTHON=` earlier in the guide set it to
+    found: list[tuple[str, str]] = []
     for block in fenced_blocks((REPO / guide).read_text(encoding="utf-8")):
         for command in commands(block):
-            if match := EXPORT.fullmatch(command):
-                exported = match.group(1)
-            elif match := UV_COMMAND.match(command):
-                prefixed = dict(pair.split("=", 1) for pair in match.group(1).split())
-                in_force = prefixed.get("UV_PYTHON", exported)
-                named = match.group(2) == "venv" and f"--python {SYSTEM_PYTHON}" in command
-                found.append((match.group(2), command, in_force == SYSTEM_PYTHON or named))
+            if match := UV_COMMAND.match(command):
+                found.append((match.group(1), command))
     return found
 
 
 @pytest.mark.parametrize("guide", UV_LINES)
-def test_every_uv_command_a_guide_gives_builds_on_the_system_python(guide: str) -> None:
-    """Without it uv follows `.python-version`, and where /usr/bin/python3 is another version
-    it builds on a Python of its own, which has no `gi` (#625).
+def test_every_uv_venv_a_guide_gives_reaches_the_systems_packages(guide: str) -> None:
+    """PyGObject is in the system's site packages, so a .venv made without them has no `gi`
+    (#625). The Python is not the guide's to name: `.python-version` names it (#657).
     """
-    off = [
+    without = [
         command
-        for _, command, on_the_system_python in uv_commands(guide)
-        if not on_the_system_python
+        for subcommand, command in uv_commands(guide)
+        if subcommand == "venv" and "--system-site-packages" not in command
     ]
 
-    assert not off, f"{guide} gives these without UV_PYTHON={SYSTEM_PYTHON} or --python: {off}"
+    assert not without, f"{guide} gives these without --system-site-packages: {without}"
+
+
+@pytest.mark.parametrize("guide", UV_LINES)
+def test_no_guide_tells_a_reader_to_set_uv_python(guide: str) -> None:
+    """`.python-version` names the system's Python, so a reader has nothing to set (#657). A
+    reader whose shell sets it to another Python is told to unset it, in the text and not in a
+    command that sets it, which a reader would run.
+    """
+    text = (REPO / guide).read_text(encoding="utf-8")
+
+    setting = [
+        command
+        for block in fenced_blocks(text)
+        for command in commands(block)
+        if SETS_UV_PYTHON.search(command)
+    ]
+
+    assert not setting, f"{guide} has the reader set UV_PYTHON, which nothing needs now: {setting}"
 
 
 @pytest.mark.parametrize(("guide", "counts"), UV_LINES.items(), ids=list(UV_LINES))
 def test_each_guide_gives_the_uv_commands_it_is_meant_to(
     guide: str, counts: tuple[int, int]
 ) -> None:
-    found = [subcommand for subcommand, _, _ in uv_commands(guide)]
+    found = [subcommand for subcommand, _ in uv_commands(guide)]
 
     assert (found.count("venv"), found.count("sync")) == counts, found
 
@@ -327,8 +406,7 @@ def test_the_guides_steps_are_the_tasks_commands() -> None:
     blocks = fenced_blocks(text.split(heading, 1)[1].split("\n## ", 1)[0])
     assert blocks, f"no fenced block under {heading.strip()}"
 
-    assert commands(blocks[0])[:3] == [
-        f"export UV_PYTHON={SYSTEM_PYTHON}",
+    assert commands(blocks[0])[:2] == [
         " ".join([*gcm.VENV_COMMAND, "--clear"]),
         " ".join(gcm.SYNC_COMMAND),
     ]

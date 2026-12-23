@@ -18,7 +18,7 @@ tags:
 ```
 gnome-connection-manager/
 ├── pyproject.toml          # Modern Python project configuration
-├── .python-version         # Pin Python version (3.12.3)
+├── .python-version         # The Python uv uses: /usr/bin/python3
 ├── .gitignore             # Comprehensive Python gitignore
 ├── dodo.py                # Task runner entry point (doit)
 ├── AGENTS.md              # Notes for contributors and coding agents, module by module
@@ -156,7 +156,7 @@ sudo apt install python3-gi python3-gi-cairo gir1.2-gtk-3.0 gir1.2-vte-2.91 expe
 sudo dnf install python3-gobject gtk3 vte291 expect
 ```
 
-**Python:** 3.12+ (3.12.3 recommended)
+**Python:** 3.12+, the system's own `/usr/bin/python3`
 
 ### Benefits of New Structure
 
@@ -166,7 +166,7 @@ sudo dnf install python3-gobject gtk3 vte291 expect
 4. **Code quality** - ruff for fast linting/formatting
 5. **Proper packaging** - Can publish to PyPI
 6. **Development workflow** - doit tasks for common operations
-7. **Reproducible** - .python-version pins Python version
+7. **Reproducible** - uv.lock pins every dependency
 
 ### Migration Notes
 
