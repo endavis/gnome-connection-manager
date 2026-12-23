@@ -65,6 +65,9 @@ msgstr "_Abrir"
 msgid "_Save"
 msgstr "_Guardar"
 
+msgid "_OK"
+msgstr "_Aceptar"
+
 msgid "Can't open file for writing"
 msgstr "No se puede abrir el archivo para escritura"
 

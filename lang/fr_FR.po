@@ -147,6 +147,9 @@ msgstr "_Ouvrir"
 msgid "_Save"
 msgstr "_Enregistrer"
 
+msgid "_OK"
+msgstr "_OK"
+
 #: ../gnome_connection_manager.py:788 ../gnome_connection_manager.py:799
 #: ../gnome_connection_manager.py:919 ../gnome_connection_manager.py:1047
 #: ../gnome_connection_manager.py:1135 ../gnome_connection_manager.py:1340

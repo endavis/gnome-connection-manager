@@ -43,7 +43,8 @@ every catalog, or its translations are lost, and the entry left behind fails
 - `test_gcm_shows_english_where_it_reads_no_catalog` starts GCM as it starts itself with
   no locale set, and under `C.UTF-8` and `en_US.UTF-8`, each with and without
   `LANGUAGE=nl`, and reads every text the main window, Preferences and the dialog Add
-  Host opens draw, and the two buttons of each of the three file dialogs (#619).
+  Host opens draw, and the two buttons of each of the three file dialogs (#619) and of the
+  dialog that asks for a text (#661).
 
 ## The Spanish catalog
 
@@ -101,11 +102,12 @@ changes `app.py` and every catalog, and is left for a follow-up.
 main window, Preferences and the host dialog draw, under `LANG=en_US.UTF-8
 LANGUAGE=es`, the stand-in #359 measured, and under `LANG=es_CL.UTF-8`, a real Spanish
 locale. To measure by hand use either: under `C.UTF-8` glibc ignores `LANGUAGE`. It reads
-the buttons of the three file dialogs too (#619). Each case builds its locale in the test's
-folder with `localedef --no-archive` and `LOCPATH`, since a machine may have neither
-generated and CI fails a skipped test. Both scenarios leave out GTK's stock buttons, the
-`gtk-add` and `gtk-delete` of the host dialog's port forwarding page, whose text is GTK's
-own catalog's and stays English on a machine without GTK's Spanish.
+the buttons of the three file dialogs (#619) and of the dialog that asks for a text (#661)
+too. Each case builds its locale in the test's folder with `localedef --no-archive` and
+`LOCPATH`, since a machine may have neither generated and CI fails a skipped test. Both
+scenarios leave out GTK's stock buttons, the `gtk-add` and `gtk-delete` of the host dialog's
+port forwarding page, whose text is GTK's own catalog's and stays English on a machine
+without GTK's Spanish.
 
 ## Every message translated
 
@@ -121,9 +123,10 @@ came to leave about 200 untranslated.
   msgids. The menu bar's Hosts is `H_osts`, since `_Help` has H: measured with real input,
   two labels with one key opened their menus by turns (#382). Korean writes a key as
   GNOME's Korean does, `파일(_F)`.
-- The two buttons of each file dialog, listed in `DIALOG_BUTTONS` beside `MENUS`, are held
-  to the same: Cancel's key is not that of Open or Save, in every catalog and in English
-  (#619). A message that names `key_file` keeps it as written, underscore and all, as
+- The two buttons of each file dialog (#619), and of `EntryDialog`, which asks for a text or
+  a password (#661), listed in `DIALOG_BUTTONS` beside `MENUS`, are held to the same: in
+  each dialog the two keys differ, Cancel's from Open's, Save's or OK's, in every catalog and
+  in English. A message that names `key_file` keeps it as written, underscore and all, as
   `GCM_PASSWORD` is kept: the test's `_UNDERSCORED_NAMES` lists both, as names and not access
   keys (#639).
 - The test reads `_()` in either quote, since a message inside an f-string takes the
@@ -222,16 +225,20 @@ is `Отменить`, and puts Save's key on its first letter, `_Сохрани
 `х`; and Portuguese says `Salvar` where the pack is Portugal's and says `Guardar`, as GCM's
 `pt` catalog is Brazilian.
 
-The test: the scenario that starts GCM also opens the three file dialogs as the code does
-and reads each one's Cancel and accept button, as the label given and the text drawn. The
-English scenarios and the one under `C.UTF-8` with `LANGUAGE=de` expect the msgids, the
-Spanish ones the Spanish catalog's text, and the legacy-locale one what its UTF-8 sibling
-draws. A source rule holds all of `app.py` to no icon name as a button's text, however it is
-given: written in the call, in either arm of a conditional, or through a name, which is how
-`show_open_dialog` gave it. It reads `add_button`, `add_buttons`, the two constructors
-`new_with_label` and `new_with_mnemonic`, and the `label=` of a `Gtk.Button` and its four
-kinds, and it is held to the sources it must and must not flag, as the rule of
-`tests/test_dialog_parents.py` is.
+The test: the scenario that starts GCM also opens the three file dialogs as the code does,
+builds the dialog that asks for a text (#661), and reads each one's Cancel and accept
+button, as the label given and the text drawn. The English scenarios and the one under
+`C.UTF-8` with `LANGUAGE=de` expect the msgids, the Spanish ones the Spanish catalog's text,
+and the legacy-locale one what its UTF-8 sibling draws. A source rule holds all of `app.py`
+to no button text without `_()`, an icon name among them and a stock id aside, however it is
+given: written in the call, in either arm of a conditional, through a name, which is how
+`show_open_dialog` gave it, or in a row that a loop unpacks, as `BufferViewer` makes its
+buttons. It reads `add_button`, `add_buttons`, `set_label`, the two constructors
+`new_with_label` and `new_with_mnemonic`, and the `label=` of each `Gtk` class whose name
+ends in `Button`, and it is held to the sources it must and must not flag, as the rule of
+`tests/test_dialog_parents.py` is. Widened from icon names (#661), it found the three
+buttons that drew English in every language: `EntryDialog`'s `_OK` and `_Cancel`, and the
+`_Cancel` of Save Transcript's progress, which are `_("_OK")` and `_("_Cancel")` now.
 
 ## What GCM says before its window opens (#639)
 
@@ -254,7 +261,7 @@ What the module does before that cannot translate. Everything `app.py`,
 | `main()` | WSLg's notice | `print(_(notice), file=sys.stderr)` | yes | already translated: `src/gnome_connection_manager/utils/wslg.py` marks it with `N_`, which `main()` translates where it prints |
 | `Wmain.__init__`, `load_encryption_key` | "Error trying to open key_file: {error}" | `msgbox`, before the window is shown | yes | translated |
 | `Wmain.__init__`, `initialise_encyption_key` | "Error initialising key_file: {error}" | `msgbox` | yes | translated |
-| `Wmain.update_visual` | "System doesn't support transparency" | `sys.stderr.write`, at start-up, from `Wmain.__init__`, when there is no compositor | yes | translated: it says why Preferences' Transparency does nothing, and goes out as the WSLg notice does, not through `logger` |
+| `Wmain.update_visual` | "System doesn't support transparency" | `sys.stderr.write`, at start-up, from `Wmain.__init__`, when there is no compositor, and from `Wmain.on_composited_changed` as one stops (#660) | yes | translated: it says why Preferences' Transparency does nothing, and goes out as the WSLg notice does, not through `logger` |
 | `require_config_dir` | `logger.debug` of the directory chosen | log | yes | a log line, stays English |
 | `main.py`, `__main__.py` | nothing is printed | | | nothing to do |
 

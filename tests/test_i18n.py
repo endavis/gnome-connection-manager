@@ -8,13 +8,13 @@ there, and is untranslated: that is what the other tests here keep out.
 
 The last sections hold three more things to the sources and to real GTK: the scenario that
 starts GCM under a locale that is not UTF-8 draws what the UTF-8 locale draws (#618); no
-button's text in `app.py` is an icon name, and the file dialogs' buttons are GCM's own
-translated labels (#619); and no message shown before the window opens, or written to
-stderr, is English text nobody translated (#639). The two source rules are functions of a
-source, held to the sources they must and must not flag as `tests/test_dialog_parents.py`
-holds its rule. Nothing here imports the package or takes `app_module`, so
-`tests/test_mutmut_config.py` does not ask for this file in the mutmut selection: the
-rules read `app.py` as text.
+button's text in `app.py` is a literal nobody translated, an icon name among them, and the
+buttons of the file dialogs and of the dialog that asks for a text are GCM's own translated
+labels (#619, #661); and no message shown before the window opens, or written to stderr, is
+English text nobody translated (#639). The two source rules are functions of a source, held
+to the sources they must and must not flag as `tests/test_dialog_parents.py` holds its rule.
+Nothing here imports the package or takes `app_module`, so `tests/test_mutmut_config.py`
+does not ask for this file in the mutmut selection: the rules read `app.py` as text.
 """
 
 from __future__ import annotations
@@ -473,11 +473,13 @@ MENUS = {
     "menu bar": ("_File", "_Edit", "_View", "_Terminal", "_Servers", "H_osts", "_Help"),
     "application menu": ("_Preferences", "_About", "_Quit"),
 }
-# The two buttons of each file dialog `add_file_dialog_buttons` fills (#619): Cancel, and the
-# one that accepts. Their labels carry access keys as the menus' do, from GCM's catalog.
+# The two buttons of each file dialog `add_file_dialog_buttons` fills (#619), and of
+# `EntryDialog`, which asks for a text or a password (#661): Cancel, and the one that
+# accepts. Their labels carry access keys as the menus' do, from GCM's catalog.
 DIALOG_BUTTONS = {
     "file dialog that opens": ("_Cancel", "_Open"),
     "file dialog that saves": ("_Cancel", "_Save"),
+    "dialog that asks for a text": ("_OK", "_Cancel"),
 }
 # Names that hold an underscore and are no access key, kept as written in every catalog.
 _UNDERSCORED_NAMES = ("GCM_PASSWORD", "key_file")
@@ -523,11 +525,12 @@ def test_each_menu_gives_its_labels_keys_of_their_own(po):
 
 
 @pytest.mark.parametrize("po", LANGUAGES, ids=lambda po: "msgids" if po is None else po.stem)
-def test_each_file_dialog_gives_its_buttons_keys_of_their_own(po):
+def test_each_dialog_gives_its_buttons_keys_of_their_own(po):
     """Cancel and the button beside it share no key, in the msgids and in each catalog (#619).
 
-    The labels are GCM's own since #619: GTK translated only a stock id, and these were
-    plain text. A language words them as it words its other texts, and gives each its key.
+    The labels are GCM's own since #619, and since #661 for the dialog that asks for a text:
+    GTK translated only a stock id, and these were plain text. A language words them as it
+    words its other texts, and gives each its key.
     """
     entries = {} if po is None else catalog_entries(po)
     for dialog, labels in DIALOG_BUTTONS.items():
@@ -695,13 +698,13 @@ def test_no_catalog_keeps_an_entry_nothing_uses(po: Path) -> None:
 # line, every text the windows draw: labels, buttons, menu items, tooltips, tab names and
 # titles. Then it opens the three file dialogs as the code does, Import and Export, which
 # are `show_open_dialog`, and Save Buffer, and reads each one's two buttons: the label given
-# and the text drawn (#619). The JSON is ASCII, so that a locale whose encoding is not UTF-8
-# cannot break it (#618). It runs in a clean interpreter, as conftest stubs gi for the whole
-# session.
+# and the text drawn (#619). It reads those of the dialog that asks for a text too (#661).
+# The JSON is ASCII, so that a locale whose encoding is not UTF-8 cannot break it (#618). It
+# runs in a clean interpreter, as conftest stubs gi for the whole session.
 _ENGLISH_SCRIPT = r'''
 """Start GCM as it starts itself, open Preferences and the Add Host dialog through their
-actions, read the buttons of the three file dialogs, and print every text the windows draw
-and each dialog's buttons as JSON (the last line of stdout)."""
+actions, read the buttons of the three file dialogs and of the dialog that asks for a text,
+and print every text the windows draw and those buttons as JSON (the last line of stdout)."""
 import faulthandler, json, locale, os, sys, tempfile, time, traceback
 faulthandler.dump_traceback_later(75, exit=True)
 os.environ["HOME"] = tempfile.mkdtemp(); os.environ.pop("XDG_CONFIG_HOME", None)
@@ -847,6 +850,13 @@ file_dialogs = {
     "buffer": read_file_dialog(
         lambda: controller.save_text_to_file("text", name="gcm.txt", folder=os.environ["HOME"])),
 }
+# The dialog that asks for a text, or a password: its two buttons, OK first (#661).
+asking = app.EntryDialog("Rename console", "Enter new name", parent=controller.wMain)
+file_dialogs["text"] = {
+    name: [button.get_label(), first_label(button)]
+    for name, button in zip(("accept", "cancel"), asking.action_area.get_children())
+}
+asking.destroy()
 print(json.dumps({"locale_ok": locale_ok, "windows": windows, "menus": sorted(set(menus)),
                   "file_dialogs": file_dialogs}))
 sys.stdout.flush()
@@ -858,13 +868,15 @@ _SCRUBBED = {"LANG", "LANGUAGE", "GCM_DATA_DIR", "GCM_GLADE_DIR", "GCM_SCRIPTS_D
 
 
 def expected_file_dialogs(entries: dict[str, str] | None) -> dict[str, dict[str, list[str]]]:
-    """The buttons of the three file dialogs as GCM draws them, for the scenario to match (#619).
+    """The buttons of the three file dialogs and of the dialog that asks for a text, as GCM
+    draws them, for the scenario to match (#619, #661).
 
     Each is `[the label given, the text drawn]`. `entries` is a catalog's msgid -> msgstr,
     or None for English, which has no catalog and draws the msgids. The label is the
     catalog's text where it has one, else the msgid, and the text drawn is the label
     without its underscore, which GTK takes for the access key: Korean's `취소(_C)` draws as
-    `취소(C)`. Import is the dialog that opens, Export and Save Buffer the ones that save.
+    `취소(C)`. Import is the dialog that opens, Export and Save Buffer the ones that save,
+    and `text` is `EntryDialog`.
     """
 
     def button(msgid: str) -> list[str]:
@@ -875,6 +887,7 @@ def expected_file_dialogs(entries: dict[str, str] | None) -> dict[str, dict[str,
         "open": {"cancel": button("_Cancel"), "accept": button("_Open")},
         "save": {"cancel": button("_Cancel"), "accept": button("_Save")},
         "buffer": {"cancel": button("_Cancel"), "accept": button("_Save")},
+        "text": {"cancel": button("_Cancel"), "accept": button("_OK")},
     }
 
 
@@ -948,8 +961,9 @@ def test_gcm_shows_english_where_it_reads_no_catalog(lang, language):
     assert {"Add", "Edit", "Remove", "Add new host"} <= set(windows["Gnome Connection Manager"])
     assert {"Word separator", "Buffer size", "Logs path"} <= set(windows["Preferences"])
     assert {"Name", "Port", "Private key"} <= set(windows["Edit Host"])
-    # The file dialogs' buttons are the msgids: Cancel, Open and Save, where they read
-    # `_Cancel`, `document-open` and `document-save` (#619).
+    # The buttons of the file dialogs are the msgids: Cancel, Open and Save, where they read
+    # `_Cancel`, `document-open` and `document-save` (#619), and those of the dialog that
+    # asks for a text are OK and Cancel (#661).
     assert shown["file_dialogs"] == expected_file_dialogs(None), where
 
 
@@ -1008,8 +1022,9 @@ def test_gcm_draws_no_german_under_c_utf8_with_language_de():
     assert {"Add", "Edit", "Remove", "Add new host"} <= set(windows["Gnome Connection Manager"])
     assert {"Word separator", "Buffer size", "Logs path"} <= set(windows["Preferences"])
     assert {"Name", "Port", "Private key"} <= set(windows["Edit Host"])
-    # The file dialogs' buttons come from GCM's catalog as the rest of GCM's texts do, so
-    # under `C` they are English too, and not GTK's, which read LANGUAGE (#619).
+    # The buttons of the file dialogs, and of the dialog that asks for a text, come from
+    # GCM's catalog as the rest of GCM's texts do, so under `C` they are English too, and
+    # not GTK's, which read LANGUAGE (#619, #661).
     assert shown["file_dialogs"] == expected_file_dialogs(None)
 
 
@@ -1219,7 +1234,8 @@ def test_gcm_shows_spanish_where_it_reads_the_catalog(lang, language, tmp_path):
     assert {entries[m] for m in ("Word separator", "Buffer size", "Logs path")} <= set(
         windows[entries["Preferences"]]
     )
-    # The file dialogs' buttons are the catalog's too: Cancelar, Abrir and Guardar (#619).
+    # The file dialogs' buttons are the catalog's too: Cancelar, Abrir and Guardar (#619),
+    # and the text dialog's, Aceptar and Cancelar (#661).
     assert shown["file_dialogs"] == expected_file_dialogs(entries)
 
 
@@ -1309,7 +1325,7 @@ def test_gcm_draws_in_a_locale_that_is_not_utf8_what_it_draws_in_utf8(
         assert add in drawn, f"{lang} did not draw {add!r}"
     for what in ("windows", "menus", "file_dialogs"):
         assert shown[what] == expected[what], f"{legacy} draws {what} as {utf8} does not"
-    # And the file dialogs' buttons are the catalog's, as the Spanish scenario holds them.
+    # And the buttons of those dialogs are the catalog's, as the Spanish scenario holds them.
     assert expected["file_dialogs"] == expected_file_dialogs(entries)
 
 
@@ -1346,6 +1362,18 @@ class Assignments(Calls):
 
     def visit_AugAssign(self, node: ast.AugAssign) -> None:
         self._keep(node.target, node.value)
+        self.generic_visit(node)
+
+    def visit_For(self, node: ast.For) -> None:
+        """A loop over rows written out gives each name of its target what stands in its place
+        in each row, as in `for label, handler in ((_("Close"), f), ...)`, which is how
+        `BufferViewer` makes its buttons."""
+        for row in node.iter.elts if isinstance(node.iter, ast.Tuple | ast.List) else []:
+            if isinstance(node.target, ast.Tuple) and isinstance(row, ast.Tuple | ast.List):
+                for target, value in zip(node.target.elts, row.elts, strict=False):
+                    self._keep(target, value)
+            else:
+                self._keep(node.target, row)
         self.generic_visit(node)
 
     def names(self, where: str) -> dict[str, list[ast.expr]]:
@@ -1417,25 +1445,23 @@ def literals(
     ]
 
 
-# -- no button's text is an icon name (#619) --
+# -- no button's text is a literal nobody translated (#619, #661) --
 
-# What GTK names an icon: lowercase words joined by hyphens, `document-save` and
-# `edit-copy-symbolic`. A button draws one as the text it is, hyphen and all. A `gtk-` name is
-# a stock id, which GTK translates, and is left alone.
-ICON_NAME = re.compile(r"^[a-z][a-z0-9]*(-[a-z0-9]+)+$")
-# The calls whose first argument is a button's text, and the classes that take it as `label=`.
-BUTTON_TEXT_FIRST = frozenset({"add_button", "new_with_label", "new_with_mnemonic"})
-BUTTON_LABEL_CLASSES = frozenset(
-    {"Button", "ToggleButton", "CheckButton", "RadioButton", "LinkButton"}
-)
+# A button draws the text it is given as it stands: `_Cancel` as Cancel in every language, and
+# an icon's name, `document-save`, hyphen and all. A `gtk-` name is a stock id, which GTK
+# translates, and is left alone.
+# The calls whose first argument is a button's text. `set_label` is read whatever it is
+# called on, a button, a menu item or a label: each draws what it is given, and GCM translates
+# what it draws.
+BUTTON_TEXT_FIRST = frozenset({"add_button", "new_with_label", "new_with_mnemonic", "set_label"})
 
 
 def button_texts(parsed: Assignments) -> list[tuple[str, int, ast.expr]]:
     """Each text a source hands to a button, as (where, line, the expression that is the text).
 
-    `add_button`, `new_with_label` and `new_with_mnemonic` take it as their first argument;
-    `add_buttons` as every argument at an even place, each other one being a response; and
-    `Gtk.Button` and its four kinds as `label=`.
+    `add_button`, `new_with_label`, `new_with_mnemonic` and `set_label` take it as their first
+    argument; `add_buttons` as every argument at an even place, each other one being a
+    response; and each Gtk class whose name ends in `Button` as `label=`.
     """
     found: list[tuple[str, int, ast.expr]] = []
     for where, call in parsed.calls:
@@ -1444,33 +1470,35 @@ def button_texts(parsed: Assignments) -> list[tuple[str, int, ast.expr]]:
             found.append((where, call.lineno, call.args[0]))
         elif name == "add_buttons":
             found.extend((where, call.lineno, each) for each in call.args[::2])
-        elif gtk_attribute(call.func) in BUTTON_LABEL_CLASSES:
+        elif (gtk_attribute(call.func) or "").endswith("Button"):
             found.extend(
                 (where, call.lineno, each.value) for each in call.keywords if each.arg == "label"
             )
     return found
 
 
-def icon_named_texts(source: str) -> list[Finding]:
-    """The texts `source` hands to a button that read as an icon name, each text a finding."""
+def untranslated_button_texts(source: str) -> list[Finding]:
+    """The text literals `source` hands to a button without a call of `_`, stock ids aside."""
     parsed = parse_source(source)
     found = {
         Finding(where, line, text)
         for where, line, expression in button_texts(parsed)
         for text in literals(expression, parsed.names(where))
-        if ICON_NAME.match(text) and not text.startswith("gtk-")
+        if holds_text(text) and not text.startswith("gtk-")
     }
     return sorted(found, key=lambda each: (each.line, each.what))
 
 
-def test_no_button_text_in_app_is_an_icon_name() -> None:
+def test_no_button_text_in_app_is_untranslated() -> None:
     """`show_open_dialog` and Save Buffer gave `document-open` and `document-save` as their
-    buttons' text, which drew as it stands: an icon name is no stock id (#619)."""
-    found = icon_named_texts(APP.read_text(encoding="utf-8"))
+    buttons' text, which drew as it stands: an icon name is no stock id (#619). `EntryDialog`
+    and Save Transcript's progress gave `_OK` and `_Cancel` with no `_()`, so they read as
+    English in every language (#661)."""
+    found = untranslated_button_texts(APP.read_text(encoding="utf-8"))
 
     assert not found, (
-        "these buttons are given an icon name as their text, which they draw as written; "
-        "give a translated label, as add_file_dialog_buttons does (#619):\n  "
+        "these buttons are given a text with no call of _(), which they draw as written in "
+        "every language; translate it and add it to every catalog (#619, #661):\n  "
         + "\n  ".join(map(str, found))
     )
 
@@ -1482,7 +1510,7 @@ def test_app_hands_the_rule_some_button_texts() -> None:
     assert len(texts) >= 4, [(where, line) for where, line, _ in texts]
 
 
-ICON_NAMED = {
+UNTRANSLATED_BUTTONS = {
     "a literal": ('d.add_button("document-save", 1)', ["document-save"]),
     "the label of a Gtk.Button": ('Gtk.Button(label="edit-copy-symbolic")', ["edit-copy-symbolic"]),
     "every text add_buttons is given": (
@@ -1507,13 +1535,23 @@ ICON_NAMED = {
     ),
     "a label with a mnemonic": ('Gtk.Button.new_with_mnemonic("go-next")', ["go-next"]),
     "a check button's label": ('Gtk.CheckButton(label="view-refresh")', ["view-refresh"]),
+    "a plain label": ('d.add_button("_Cancel", 1)', ["_Cancel"]),
+    "a label that is a word": ('Gtk.Button(label="Cancel")', ["Cancel"]),
+    "a menu button's label": ('Gtk.MenuButton(label="Snippets")', ["Snippets"]),
+    "a label set later": ('button.set_label("Stop")', ["Stop"]),
+    "a label marked and not translated": ('Gtk.Button(label=N_("Stop"))', ["Stop"]),
+    "text beside a name": ('Gtk.Button(label=f"Copy {name}")', ["Copy "]),
+    "a row of a loop": (
+        'def f():\n    for label, act in ((_("Close"), g), ("Copy all", h)):\n'
+        "        Gtk.Button(label=label)\n",
+        ["Copy all"],
+    ),
 }
 
-NOT_ICON_NAMED = {
+TRANSLATED_BUTTONS = {
     "a stock id, which GTK translates": 'd.add_button("gtk-save", 1)',
     "a translated label": 'd.add_button(_("_Save"), 1)',
     "a translated label in either arm": 'd.add_button(_("_Save") if a else _("_Open"), 1)',
-    "a plain label": 'd.add_button("_Cancel", 1)',
     "a button made from an icon": 'Gtk.Button.new_from_icon_name("edit-copy", 1)',
     "an image of an icon": 'Gtk.Image.new_from_icon_name("document-save", 1)',
     "a name the function translates over the module's": (
@@ -1522,27 +1560,32 @@ NOT_ICON_NAMED = {
     "a name that is assigned from another": (
         "def f(d):\n    a = b\n    b = a\n    d.add_button(a, 1)\n"
     ),
-    "a label that is a word": 'Gtk.Button(label="Cancel")',
+    "a label of names and signs": 'Gtk.CheckButton(label=f"{key.title()} ({program})")',
+    "a loop over translated labels": (
+        'def f():\n    for label, act in ((_("Copy all"), g),):\n        Gtk.Button(label=label)\n'
+    ),
     "a label of another widget": 'Gtk.Label(label="document-save")',
 }
 
 
-@pytest.mark.parametrize(("source", "texts"), list(ICON_NAMED.values()), ids=list(ICON_NAMED))
-def test_the_icon_name_rule_flags_an_icon_name_however_it_is_given(
+@pytest.mark.parametrize(
+    ("source", "texts"), list(UNTRANSLATED_BUTTONS.values()), ids=list(UNTRANSLATED_BUTTONS)
+)
+def test_the_button_rule_flags_a_text_with_no_translation_however_it_is_given(
     source: str, texts: list[str]
 ) -> None:
-    assert [each.what for each in icon_named_texts(source)] == texts
+    assert [each.what for each in untranslated_button_texts(source)] == texts
 
 
-@pytest.mark.parametrize("source", list(NOT_ICON_NAMED.values()), ids=list(NOT_ICON_NAMED))
-def test_the_icon_name_rule_leaves_a_label_alone(source: str) -> None:
-    assert icon_named_texts(source) == []
+@pytest.mark.parametrize("source", list(TRANSLATED_BUTTONS.values()), ids=list(TRANSLATED_BUTTONS))
+def test_the_button_rule_leaves_a_translated_label_alone(source: str) -> None:
+    assert untranslated_button_texts(source) == []
 
 
-def test_the_icon_name_rule_names_the_line_and_the_function() -> None:
+def test_the_button_rule_names_the_line_and_the_function() -> None:
     source = "x = 1\n\n\ndef f(d):\n    y = 2\n    d.add_button('document-save', 1)\n"
 
-    assert icon_named_texts(source) == [Finding("f", 6, "document-save")]
+    assert untranslated_button_texts(source) == [Finding("f", 6, "document-save")]
 
 
 # -- what GCM says before its window opens is translated (#639) --

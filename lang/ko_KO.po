@@ -162,6 +162,9 @@ msgstr "열기(_O)"
 msgid "_Save"
 msgstr "저장(_S)"
 
+msgid "_OK"
+msgstr "확인(_O)"
+
 #: ../gnome_connection_manager.py:788 ../gnome_connection_manager.py:799
 #: ../gnome_connection_manager.py:919 ../gnome_connection_manager.py:1047
 #: ../gnome_connection_manager.py:1135 ../gnome_connection_manager.py:1209

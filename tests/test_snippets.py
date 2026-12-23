@@ -598,6 +598,43 @@ if scenario == "the-menus-list-snippets-by-name-in-folders":
     menubar = find(w.menubar, "Snippets")
     assert drawn(menubar) == expected, drawn(menubar)
 
+elif scenario == "a-zero-in-a-key-or-a-name-changes-no-style":
+    # Pango.parse_markup takes a character that marks an access key, and "0" is one: it was
+    # dropped from the text measured and what followed it was underlined (#653).
+    keys_and_names = [
+        ("F9", "restart web"),  # no 0 at all
+        ("F10", "restart web"),
+        ("F9", "restart web01"),
+        ("F10", "restart web01"),
+        ("CTRL+00", "restart web"),  # two in a row, which Pango takes for one
+        ("F9", "restart web00"),
+        ("CTRL+00", "restart web00x"),
+    ]
+    app.snippets = [
+        Snippet("%08x" % number, name, "x\r", key)
+        for number, (key, name) in enumerate(keys_and_names, 1)
+    ]
+    w.populateCommandsMenu()
+    pump()
+    items = [item.get_child() for item in w.popupMenu.mnuCommands.get_children()[2:]]
+    # What the label is given: (start, end, attribute), counted in bytes, which are the
+    # characters here.
+    styles = {
+        label.get_text(): sorted(
+            (int(start), int(end), kind)
+            for start, end, kind, _value in (
+                line.split(" ", 3) for line in label.get_attributes().to_string().splitlines()
+            )
+        )
+        for label in items
+    }
+    assert styles == {
+        "[%s] %s" % (key, name): [
+            (0, len(key) + 2, "foreground"), (0, len(key) + 2, "scale")
+        ]
+        for key, name in keys_and_names
+    }, styles
+
 elif scenario == "a-menu-sends-a-snippet-filled-in-for-the-tab":
     terminal = open_host()
     app.snippets = [Snippet("00000001", "where", "echo {user}@{address} {name} {?Port}\r")]
@@ -877,6 +914,7 @@ print("OK")
     "scenario",
     [
         "the-menus-list-snippets-by-name-in-folders",
+        "a-zero-in-a-key-or-a-name-changes-no-style",
         "a-menu-sends-a-snippet-filled-in-for-the-tab",
         "a-label-is-asked-once-and-cancelling-sends-nothing",
         "a-snippets-key-sends-it",

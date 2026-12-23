@@ -2713,6 +2713,40 @@ def when_reported(
     timer = GLib.timeout_add(wait_ms, give_up)
 
 
+def show_on_visual(window: Gtk.Window, visual: Gdk.Visual) -> None:
+    """Put `window` on `visual`, keeping the size and place it has (#660).
+
+    A window takes a visual as it is realized, and a window realized again is a new X window,
+    which GTK opens at its natural size and the window manager places: measured under
+    openbox, one of 1000x700 at (300, 200) came back as 1213x700 at (352, 176). So both are
+    read first and given back before the window is shown again. A hidden window stays hidden.
+    One already on `visual` is left alone: made again, it would be a new X window each time a
+    compositor restarts.
+    """
+    window.set_visual(visual)
+    drawn = window.get_window()
+    if drawn is not None and drawn.get_visual() == visual:
+        return
+    size, place = window.get_size(), window.get_position()
+    # Each RDP desktop puts `holder`, and FreeRDP's window in it, out of this window before it
+    # is destroyed, which the desktop's own unrealize cannot be left to: a Gtk.Paned destroys
+    # the windows of what it holds before it unrealizes them. Measured on GTK 3.24.52, that
+    # unrealize then ran with the desktop's GDK window destroyed and `holder` gone with
+    # FreeRDP's window, and FreeRDP went on running with nothing to draw in. The notebooks of
+    # the main window are under a Gtk.Paned and a console window's is not, where the desktop
+    # survived without this. A Gtk.Stack and a Gtk.Viewport do as a Gtk.Paned does, measured in
+    # a window of GTK's alone, so this does not rest on what is above the notebooks.
+    for desktop in rdp_desktops(window):
+        desktop.release()
+    window.unrealize()
+    window.realize()
+    if window.get_visible():
+        window.hide()
+        window.resize(*size)
+        window.move(*place)
+        window.show()
+
+
 def fit_when_placed(window: Gtk.Window) -> None:
     """Fit `window` to its monitor once the window manager has reported where it placed it.
 
@@ -3453,7 +3487,9 @@ class Wmain(GladeComponent):
         self.window.connect("style-updated", self.enable_window_transparency)
 
         self.update_visual()
-        self.get_widget("wMain").get_screen().connect("composited-changed", self.update_visual)
+        self.get_widget("wMain").get_screen().connect(
+            "composited-changed", self.on_composited_changed
+        )
 
         if conf.WINDOW_WIDTH != -1 and conf.WINDOW_HEIGHT != -1:
             # The saved geometry may come from a larger monitor than this one.
@@ -3537,6 +3573,29 @@ class Wmain(GladeComponent):
             sys.stderr.write(_("System doesn't support transparency") + "\n")
             window.transparency = False
             window.set_visual(screen.get_system_visual())
+
+    def on_composited_changed(self, screen: Gdk.Screen) -> None:
+        """Follow a compositor that starts or stops while GCM runs (#660).
+
+        On X11 GDK emits `composited-changed` as one takes or gives up the screen's
+        `_NET_WM_CM_S0` selection. `update_visual` is for start-up, when the main window is
+        not shown yet, with no size or place to keep, and no console is open. Here each
+        window that holds consoles goes on the RGBA visual that their transparency needs,
+        keeping its size and place (`show_on_visual`), the window in use last, as the window
+        shown last gets the keyboard (measured under openbox). When the compositor has
+        stopped, `update_visual` turns transparency off. Either way each console is then
+        given its background again: until now only a new console, or Preferences' OK, read
+        whether there is a compositor.
+        """
+        window, visual = self.get_widget("wMain"), screen.get_rgba_visual()
+        if visual and screen.is_composited():
+            window.transparency = True
+            # False sorts before True, so the window in use comes last.
+            for each in sorted((window, *self.console_windows), key=lambda one: one.is_active()):
+                show_on_visual(each, visual)
+        else:
+            self.update_visual()
+        self.apply_settings_to_open_consoles()
 
     def enable_window_transparency(self, window):
         # hack to allow transparent widgets inside a opaque window
@@ -4852,10 +4911,12 @@ class Wmain(GladeComponent):
     def createMenuItem(self, shortcut, label):
         menuItem = Gtk.MenuItem(label="")
         text = f"[{shortcut}] {label}"
+        # "\0" is Pango's marker for no access key. Any other character, as "0" was, is dropped
+        # from the text it measures and the one after it underlined, wherever it stands (#653).
         attrs = Pango.parse_markup(
             f"<span foreground='blue'  size='x-small'>[{GLib.markup_escape_text(shortcut, -1)}]</span> {GLib.markup_escape_text(label, -1)}",
             -1,
-            "0",
+            "\0",
         )
         menuItem.get_children()[0].set_attributes(attrs[1])
         menuItem.get_children()[0].set_label(text)
@@ -7874,7 +7935,7 @@ class Wmain(GladeComponent):
             return None
         dialog = Gtk.Dialog(title=_("Rebuilding transcript"), parent=dialog_parent(), modal=True)
         dialog.set_icon_from_file(ICON_PATH)
-        dialog.add_button("_Cancel", Gtk.ResponseType.CANCEL)
+        dialog.add_button(_("_Cancel"), Gtk.ResponseType.CANCEL)
         bar = Gtk.ProgressBar()
         bar.set_show_text(True)
         bar.set_margin_start(12)
@@ -12208,10 +12269,13 @@ class RdpDesktop(Gtk.DrawingArea):
 
     FreeRDP draws into `holder`, a window of GCM's made for the tab and given to FreeRDP
     as `/parent-window:`. Each realize puts it inside this widget's own window, and each
-    unrealize puts it back at the root. Moving a tab between panes or windows makes the
-    widget a new window, measured. FreeRDP 3 kept running with nothing to draw in once
-    its window went with the old one, and FreeRDP 2 ended. So the window FreeRDP draws in
-    is never one GTK can destroy, which also serves Reconnect.
+    unrealize puts it back at the root (`release`). Moving a tab between panes or windows
+    makes the widget a new window, measured. FreeRDP 3 kept running with nothing to draw
+    in once its window went with the old one, and FreeRDP 2 ended. So the window FreeRDP
+    draws in is never one GTK can destroy, which also serves Reconnect. A window that is
+    unrealized as a whole, as `show_on_visual` does (#660), must release its desktops
+    first: a Gtk.Paned above them destroys their windows before it unrealizes them,
+    measured, so this widget's own unrealize ran with `holder` already gone.
 
     FreeRDP makes its window the session's size and never follows its parent's, measured,
     so each allocation resizes both windows to this widget. FreeRDP takes that as it takes
@@ -12226,7 +12290,11 @@ class RdpDesktop(Gtk.DrawingArea):
     in GCM, X's comes back to GCM's window: GTK does not notice FreeRDP has it, measured.
     A key pressed with the pointer on the desktop goes to the desktop whatever has the
     focus, as X gives it to the window under the pointer within the one that has it. A
-    click on the desktop gives it GTK's focus, through ClickToFocus (#373).
+    click on the desktop gives it GTK's focus, through ClickToFocus (#373). A window made
+    again is a new X window that GTK takes for the old one: measured, its toplevel focus
+    and its being active stayed on through the unrealize and the realize, so when the
+    window manager gave the new window the keyboard GTK sent this widget no focus-in. The
+    toplevel's own focus-in event still comes, and `on_toplevel_focus_in` acts on it.
     """
 
     def __init__(self, terminal, scrollbar):
@@ -12246,6 +12314,9 @@ class RdpDesktop(Gtk.DrawingArea):
         self.desktop = None
         self.watch = None
         self.settle = 0.0
+        # The window this widget is realized in, and the handler on its focus-in event.
+        self.toplevel = None
+        self.toplevel_focus_in = 0
         self.connect("realize", self.on_realize)
         self.connect("unrealize", self.on_unrealize)
         self.connect("size-allocate", self.on_size_allocate)
@@ -12328,12 +12399,28 @@ class RdpDesktop(Gtk.DrawingArea):
         self.x11.put(self.holder, GdkX11.X11Window.get_xid(window))
         self.fit()
         self.x11.show(self.holder, True)
+        self.toplevel = self.get_toplevel()
+        self.toplevel_focus_in = self.toplevel.connect("focus-in-event", self.on_toplevel_focus_in)
 
-    def on_unrealize(self, _widget):
-        # Before GTK destroys this widget's window, and FreeRDP's with it.
+    def release(self) -> None:
+        """Put `holder`, and FreeRDP's window in it, back at the root, unmapped, where GTK
+        destroying this widget's window cannot reach them.
+
+        Every unrealize does, and a window about to be unrealized as a whole does first
+        (`show_on_visual`, #660). Safe to repeat, and where the widget is not realized.
+        """
         self.x11.show(self.holder, False)
         root = self.get_screen().get_root_window()
         self.x11.put(self.holder, GdkX11.X11Window.get_xid(root))
+
+    def on_unrealize(self, _widget):
+        # Before GTK destroys this widget's window, and FreeRDP's with it, unless a
+        # Gtk.Paned above has already (see the class's docstring).
+        self.release()
+        if self.toplevel is not None and self.toplevel.handler_is_connected(self.toplevel_focus_in):
+            self.toplevel.disconnect(self.toplevel_focus_in)
+        self.toplevel = None
+        self.toplevel_focus_in = 0
 
     def on_size_allocate(self, _widget, _allocation):
         self.fit()
@@ -12347,6 +12434,17 @@ class RdpDesktop(Gtk.DrawingArea):
         if self.desktop is not None:
             self.x11.focus(self.desktop)
         self.clicks.hold(self.holder, False)
+        return False
+
+    def on_toplevel_focus_in(self, _window: Gtk.Window, _event: Gdk.EventFocus) -> bool:
+        """The window has the keyboard: where this widget has GTK's focus, FreeRDP's window
+        is to have X's, as `on_focus_in` gives it when GTK's focus arrives.
+
+        For a window made again, whose focus-in GTK never sends the widget (see the
+        class's docstring). Where it does, this only repeats what `on_focus_in` does.
+        """
+        if self.is_focus():
+            self.on_focus_in(self, None)
         return False
 
     def on_focus_out(self, _widget, _event):
@@ -12363,6 +12461,15 @@ class RdpDesktop(Gtk.DrawingArea):
         self.stop_watching()
         self.clicks.forget(self.holder)
         self.x11.destroy(self.holder)
+
+
+def rdp_desktops(widget: Gtk.Widget) -> list[RdpDesktop]:
+    """Every RDP desktop under `widget`, in every page of its notebooks, in sight or not."""
+    if isinstance(widget, RdpDesktop):
+        return [widget]
+    if not isinstance(widget, Gtk.Container):
+        return []
+    return [found for child in widget.get_children() for found in rdp_desktops(child)]
 
 
 # Pages GCM draws a host's tab with, by the type's id, where a type's tab is not a
@@ -12684,7 +12791,7 @@ class ConsoleWindow(Gtk.Window):
         if application is not None:
             self.set_application(application)
         # The main window's visual: a console's transparency needs the RGBA one where there
-        # is a compositor, which update_visual gives the main window.
+        # is a compositor, which update_visual and on_composited_changed give the main window.
         self.set_visual(main.get_visual())
         self.set_default_size(width, height)
         with contextlib.suppress(Exception):
@@ -12745,14 +12852,14 @@ class EntryDialog(Gtk.Dialog):
         box.pack_start(self.entry, True, True, 0)
         self.entry.show()
         self.entry.grab_focus()
-        button = Gtk.Button.new_with_mnemonic("_OK")
+        button = Gtk.Button.new_with_mnemonic(_("_OK"))
         button.connect("clicked", self.click)
         self.entry.connect("activate", self.click)
         button.set_can_default(True)
         self.action_area.pack_start(button, True, True, 0)
         button.show()
         button.grab_default()
-        button = Gtk.Button.new_with_mnemonic("_Cancel")
+        button = Gtk.Button.new_with_mnemonic(_("_Cancel"))
         button.connect("clicked", self.quit)
         button.set_can_default(True)
         self.action_area.pack_start(button, True, True, 0)

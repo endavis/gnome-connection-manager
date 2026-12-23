@@ -143,7 +143,11 @@ first. `rdp_display` reads In its tab as In a window, Size and all, without a
 in the terminal, and takes its place once FreeRDP's window appears in `holder`, a
 window of GCM's own, which each realize puts into the widget's window and each
 unrealize back at the root. Moving a tab remakes the widget's window, measured, and
-FreeRDP 3 then kept running with nothing to draw in, where FreeRDP 2 ended.
+FreeRDP 3 then kept running with nothing to draw in, where FreeRDP 2 ended. A window
+unrealized as a whole, as `show_on_visual` does where a compositor starts (#660), has
+each desktop in it released first, `RdpDesktop.release`: a `Gtk.Paned` above the
+notebooks destroys the windows of what it holds before it unrealizes them, measured on
+GTK 3.24.52, so the desktop's own unrealize ran with `holder` already gone.
 `spawn_command` builds the command again at each spawn, Reconnect's included, for the
 tab's size then, and `keyboard_of` gives the keyboard to the desktop shown, never the
 terminal hidden behind it, whose keys would reach FreeRDP's terminal. FreeRDP never
@@ -157,7 +161,10 @@ GDK's error trap: measured, an X error GDK did not trap there ended GTK with sta
 GTK's focus on the desktop gives FreeRDP's window X's. Focus leaving it within GCM
 gives X's back to the toplevel, which `has_toplevel_focus` tells, not `is_active`:
 GTK changes that only after the desktop's focus-out, measured, and GCM took the
-keyboard back from another window. X still gives a key to the window under the
+keyboard back from another window. A window made again keeps both as they were,
+measured, so GTK sends the desktop no focus-in when the window manager gives the new
+window the keyboard: `on_toplevel_focus_in` gives it from the window's own focus-in
+event, where the desktop has GTK's focus. X still gives a key to the window under the
 pointer, so a key typed with the pointer on the desktop goes to it, whatever has the
 keyboard. A click on the desktop gives it GTK's focus through `ClickToFocus` (#373),
 since FreeRDP's window takes the press and GTK never sees it. GCM holds buttons 1 to 3

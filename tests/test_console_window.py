@@ -1248,6 +1248,85 @@ elif scenario == "a-tab-comes-back-at-the-release-of-a-drag-that-never-ended":
     assert w.dragged_tab is None
     assert seen == [("drag-failed", Gtk.DragResult.ERROR), ("drag-end", None)], seen
 
+elif scenario == "a-compositor-that-starts-later-gives-transparency":
+    # On X11 GTK takes the owner of the selection _NET_WM_CM_S0 for the compositor. So a second
+    # client that takes it, and gives it up, has the real screen emit the real signal, as
+    # picom's start and end do (#660).
+    gdk_screen = Gdk.Screen.get_default()
+    rgba = gdk_screen.get_rgba_visual()
+    assert rgba is not None and not gdk_screen.is_composited()
+    selection = Gdk.Atom.intern("_NET_WM_CM_S0", False)
+    compositor = Gtk.Clipboard.get_for_display(Gdk.Display.open(os.environ["DISPLAY"]), selection)
+
+    def start():
+        compositor.set_text("compositor", -1)
+        assert until(gdk_screen.is_composited)
+        pump(0.5)
+
+    def stop():
+        compositor.clear()
+        assert until(lambda: not gdk_screen.is_composited())
+        pump(0.5)
+
+    def drawn(window):
+        return window.get_window().get_visual()
+
+    def kept(window):
+        """What the start of a compositor must leave as it is."""
+        return window.get_visible(), window.get_mapped(), window.get_size(), window.get_position()
+
+    def alpha(name):
+        return round(terminal(name).get_color_background_for_draw().alpha, 2)
+
+    app.conf.TRANSPARENCY = 30
+    open_tabs("A", "B", "C")
+    for name in "ABC":
+        run(name, "KEPT=" + name + "; echo ready", "ready")
+    w.toggle_console_window(page_of("B"))
+    windows = (w.wMain, window_of("B"))
+    for number, window in enumerate(windows, 1):
+        window.move(40 * number, 30 * number)
+    use(w.wMain)
+    w.wMain.set_focus(terminal("A"))
+    pump(0.5)
+    before = [kept(window) for window in windows]
+    assert before[0][3] == (40, 30), before  # not where one shown again would go, (0, 0)
+    assert [drawn(window) == rgba for window in windows] == [False, False]
+    assert [alpha(name) for name in "ABC"] == [1, 1, 1]
+
+    start()
+    assert [drawn(window) == rgba for window in windows] == [True, True]
+    assert [kept(window) for window in windows] == before, [kept(window) for window in windows]
+    # A window manager gives the keyboard to the window shown last, measured under openbox. There
+    # is none here, so this reads that the active window is the X window made last.
+    main, console = (window.get_window().get_xid() for window in windows)
+    assert main > console, (main, console)
+    # Every console shows through, those already open too, and none has lost its session.
+    assert [alpha(name) for name in "ABC"] == [0.7, 0.7, 0.7]
+    assert w.wMain.get_focus() is terminal("A"), w.wMain.get_focus()
+    for name in "ABC":
+        assert "ready" in screen(name), screen(name)
+        run(name, "echo still-$KEPT", "still-" + name)
+
+    stop()
+    assert [alpha(name) for name in "ABC"] == [1, 1, 1]
+
+    # A window that is hidden stays so. One already on the visual is not made again, which
+    # would bring it to the front each time a compositor restarts.
+    w.toggle_console_window(page_of("C"))
+    hidden = window_of("C")
+    hidden.hide()
+    pump()
+    assert drawn(hidden) != rgba
+    same = w.wMain.get_window()
+    start()
+    assert drawn(hidden) == rgba and not hidden.get_visible() and not hidden.get_mapped()
+    assert w.wMain.get_window() is same
+    assert [kept(window) for window in windows] == before, [kept(window) for window in windows]
+    assert [alpha(name) for name in "ABC"] == [0.7, 0.7, 0.7]
+    hidden.show()
+    run("C", "echo back-$KEPT", "back-C")
+
 elif scenario == "untraced-catches-no-user-signal":
     # GCM_TRACE is unset: no handler for SIGUSR1 or SIGUSR2 is installed, which only the
     # process's own table of caught signals shows (#507).
@@ -1348,6 +1427,7 @@ def _run_scenario(scenario, tmp_path, **extra):
         "a-tab-reorders-after-a-drag-that-never-ended",
         "a-tab-comes-back-from-a-drag-that-never-ended",
         "a-tab-comes-back-at-the-release-of-a-drag-that-never-ended",
+        "a-compositor-that-starts-later-gives-transparency",
         "untraced-catches-no-user-signal",
     ],
 )
