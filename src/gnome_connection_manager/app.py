@@ -5648,19 +5648,20 @@ class Wmain(GladeComponent):
 
             GLib.timeout_add(200, self.focus_again, scrollPane, v)
 
-            # Waits for the terminal's first layout, so that its program starts at the tab's
-            # size. Measured for #632 on X11 with no window manager, on GTK 3.24.52 with VTE
-            # 0.84 and on GTK 3.24.41 with VTE 0.76: without it, the program of every local
-            # tab read 24x80 and not the tab's size, as the first tab, a later one, in a
-            # split pane, in a console window and as the startup tab. It is not enough in a
-            # burst: ten hosts opened at once, six times over, still had 37 of 60 tabs on
-            # the first system and 46 of 60 on the second spawned at 80x24, as the loop ends
-            # when nothing is ready, before GTK's layout pass is due.
-            # `notebook.get_toplevel().check_resize()` first made that 0 of 60, but it
-            # leaves the startup tab unallocated at the spawn, so it cannot replace this.
-            # tests/test_event_loops.py holds all but the startup tab, a tab at a time.
+            # A program starts at its tab's size only once GTK has laid its terminal out. The loop
+            # does the layout that is due, which the startup tab needs and a tab opened alone is
+            # served by (#632). It ends when nothing is ready, before GTK's layout pass is due, so
+            # in a burst of tabs a terminal can still have no size (an allocated width of 1), and
+            # its program starts at 80x24: 37 of 60 programs on GTK 3.24.52 with VTE 0.84, and
+            # 46 of 60 on GTK 3.24.41 with VTE 0.76, on X11 with no window manager. Then the
+            # window lays itself out at once, which made that 0 of 60 (#688).
+            # tests/test_event_loops.py holds all but the startup tab.
             while Gtk.events_pending():
                 Gtk.main_iteration()
+            if v.get_allocated_width() <= 1:
+                toplevel = v.get_toplevel()
+                if toplevel.is_toplevel():
+                    toplevel.check_resize()
 
             if kind.remote:
                 # Before the command before connecting runs, so that Reconnect has it
