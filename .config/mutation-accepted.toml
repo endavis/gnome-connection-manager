@@ -15,3 +15,21 @@
 # -        with self.path.open("a", encoding="utf-8") as handle:
 # +        with self.path.open("a", encoding="UTF-8") as handle:
 # '''
+
+[[accepted]]
+module = "gnome_connection_manager.utils.keyfile"
+function = "x_read"
+reason = "Python's codec lookup is case-insensitive, so UTF-8 and utf-8 open the same codec: codecs.lookup() gives one codec for both, measured."
+diff = '''
+-        with path.open(encoding="utf-8") as f:
++        with path.open(encoding="UTF-8") as f:
+'''
+
+[[accepted]]
+module = "gnome_connection_manager.utils.keyfile"
+function = "x_write_key"
+reason = "Python's codec lookup is case-insensitive, so UTF-8 and utf-8 open the same codec: codecs.lookup() gives one codec for both, measured."
+diff = '''
+-    with os.fdopen(handle, "w", encoding="utf-8") as f:
++    with os.fdopen(handle, "w", encoding="UTF-8") as f:
+'''

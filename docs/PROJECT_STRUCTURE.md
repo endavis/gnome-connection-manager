@@ -41,6 +41,7 @@ gnome-connection-manager/
 │           ├── crypto.py         # Encryption of stored passwords
 │           ├── folders.py        # The folder tree hosts are filed under
 │           ├── hosts.py          # The host record, read from and written to gcm.conf
+│           ├── keyfile.py        # The key file: read, made whole, and what a password is read with
 │           ├── logpaths.py       # Session log names and layout, and tab labels
 │           ├── menuplacement.py  # Where a pop-up menu goes so that it stays on the screen
 │           ├── osc52.py          # OSC 52 clipboard writes found in a byte stream
@@ -48,6 +49,7 @@ gnome-connection-manager/
 │           ├── remotefiles.py    # A host's files: its sftp:// address, sshfs mounts
 │           ├── shortcuts.py      # Custom keys, font scale, a snippet's key
 │           ├── snippets.py       # The snippet library
+│           ├── store.py          # gcm.conf's options as data, read into values and written from them
 │           ├── tabcolors.py      # The colour a host's tabs and tree row are marked with
 │           ├── tabnames.py       # What a host's tab is called
 │           ├── trace.py          # GCM_TRACE: trace lines for drags and menus

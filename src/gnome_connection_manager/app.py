@@ -40,12 +40,13 @@
 
 """GCM's windows and what they share: the configuration (class `conf`), the main window
 (`Wmain`), the host dialog (`Whost`), Preferences (`Wconfig`), the application that owns
-them (`GcmApplication`), the encryption key file, and the consoles' VTE terminals.
+them (`GcmApplication`), the encryption key in use, and the consoles' VTE terminals.
 
 Large by design. The window classes are wired to the glade file by handler name and share
 mutable module globals, so splitting them relocates the coupling without reducing it.
 What does come out is pure logic, into `utils/`, as the crypto primitives, `Host` and
-`HostUtils`, the naming of session logs and the shortcut helpers did (#137 to #140).
+`HostUtils`, the naming of session logs and the shortcut helpers did (#137 to #140), and as
+the key file (`utils/keyfile.py`) and the options of gcm.conf (`utils/store.py`) did (#629).
 """
 
 import base64
@@ -62,7 +63,6 @@ import logging
 import os
 import pwd
 import re
-import secrets
 import shlex
 import shutil
 import signal
@@ -158,11 +158,13 @@ from gnome_connection_manager.utils import (  # noqa: E402  # laid out below the
     configpaths,
     connections,
     crypto,
+    keyfile,
     logpaths,
     menuplacement,
     osc52,
     placeholders,
     remotefiles,
+    store,
     tabcolors,
     tabnames,
     trace,
@@ -1034,12 +1036,9 @@ def place_copy(original, copy):
 # What `load_encryption_key` found of the key file (#599), and after it exactly one of these three
 # is set: `enc_passwd`, the key file's text; `key_missing`, where there is no key file, so one
 # is to be made; or `key_problem`, why the key file that is there gives no key.
-NO_KEY = ""
-enc_passwd = NO_KEY
+enc_passwd = keyfile.NO_KEY
 key_missing = False
 key_problem = ""
-# A key GCM makes begins with this, and no key a GCM up to 2.3.0 made does: see `reading_keys`.
-AES_KEY_PREFIX = "aes-"
 # Each host's `pass` text as `loadConfig` read it, by the host's id. A save writes it back as it
 # is while there is no key to encrypt with (#599).
 stored_texts: dict[str, str] = {}
@@ -1234,58 +1233,10 @@ class conf:  # noqa: N801  # a settings namespace, referenced as conf.X througho
     RDP_CLIENT = "freerdp"
 
 
-# Every option stored in gcm.conf: (conf attribute, section, option, type).
-# Keep this in step with the `conf` defaults above and with writeConfig.
-CONFIG_OPTIONS = (
-    ("WORD_SEPARATORS", "options", "word-separators", str),
-    ("BUFFER_LINES", "options", "buffer-lines", int),
-    ("CONFIRM_ON_EXIT", "options", "confirm-exit", bool),
-    ("FONT_COLOR", "options", "font-color", str),
-    ("BACK_COLOR", "options", "back-color", str),
-    ("TRANSPARENCY", "options", "transparency", int),
-    ("PASTE_ON_RIGHT_CLICK", "options", "paste-right-click", bool),
-    ("CONFIRM_ON_CLOSE_TAB", "options", "confirm-close-tab", bool),
-    ("CONFIRM_ON_CLOSE_TAB_MIDDLE", "options", "confirm-close-tab-middle", bool),
-    ("CHECK_UPDATES", "options", "check-updates", bool),
-    ("FONT", "options", "font", str),
-    ("HIDE_DONATE", "options", "donate", bool),
-    ("DISABLE_HOSTS_STRIPES", "options", "disable-hosts-stripes", bool),
-    ("AUTO_COPY_SELECTION", "options", "auto-copy-selection", bool),
-    ("BELL_MARK_TAB", "options", "bell-mark-tab", bool),
-    ("BELL_NOTIFY", "options", "bell-notify", bool),
-    ("BELL_AUDIBLE", "options", "bell-audible", bool),
-    ("QUIET_MARK_SECONDS", "options", "quiet-mark-seconds", int),
-    ("ENDED_MARK_TAB", "options", "ended-mark-tab", bool),
-    ("RECONNECT_ATTEMPTS", "options", "reconnect-attempts", int),
-    ("COPY_SCREEN_IF_NO_SELECTION", "options", "copy-screen-if-no-selection", bool),
-    ("PASTE_STRIP_TRAILING_NEWLINE", "options", "paste-strip-trailing-newline", bool),
-    ("PASTE_CONFIRM_LINES", "options", "paste-confirm-lines", int),
-    ("PASTE_CONFIRM_BYTES", "options", "paste-confirm-bytes", int),
-    ("LOG_PATH", "options", "log-path", str),
-    ("LOG_LOCAL", "options", "log-local", bool),
-    ("STARTUP_LOCAL", "options", "startup-local", bool),
-    ("VERSION", "options", "version", str),
-    ("AUTO_CLOSE_TAB", "options", "auto-close-tab", int),
-    ("CYCLE_TABS", "options", "cycle-tabs", bool),
-    ("TERM", "options", "term", str),
-    ("UPDATE_TITLE", "options", "update-title", bool),
-    ("SHOW_STATUS_BAR", "options", "status-bar", bool),
-    ("TAB_TITLE_FROM_TERMINAL", "options", "tab-title-from-terminal", bool),
-    ("TAB_NAME", "options", "tab-name", str),
-    ("PREFIX_KEYS", "options", "prefix-keys", str),
-    ("EDITOR_COMMAND", "options", "editor-command", str),
-    ("OSC52_ENABLED", "options", "osc52-clipboard", bool),
-    ("RAW_SESSION_LOG", "options", "raw-session-log", bool),
-    ("APP_TITLE", "options", "app-title", str),
-    ("RDP_CLIENT", "options", "rdp-client", str),
-    ("COLLAPSED_FOLDERS", "window", "collapsed-folders", str),
-    ("COLLAPSED_FOLDER_IDS", "window", "collapsed-folder-ids", str),
-    ("LEFT_PANEL_WIDTH", "window", "left-panel-width", int),
-    ("WINDOW_WIDTH", "window", "window-width", int),
-    ("WINDOW_HEIGHT", "window", "window-height", int),
-    ("SHOW_PANEL", "window", "show-panel", bool),
-    ("SHOW_TOOLBAR", "window", "show-toolbar", bool),
-)
+# Every option stored in gcm.conf: (conf attribute, section, option, type). The table is in
+# `utils/store.py`, in the order a load reads; it stays a name here because the `conf`
+# defaults above are what it must be kept in step with.
+CONFIG_OPTIONS = store.CONFIG_OPTIONS
 
 
 # Path separators, the control range and the Windows-reserved set must never reach a
@@ -1852,25 +1803,22 @@ def session_file_for(terminal, suffix):
     return stem + suffix
 
 
-def read_config_option(cp, section, option, kind, default):
-    """Read one option, degrading to `default` rather than aborting its neighbours.
+def option_values() -> dict[str, object]:
+    """Each option of `store.CONFIG_OPTIONS` as `conf` holds it now, by the attribute's name."""
+    return {attr: getattr(conf, attr) for attr, _section, _option, _kind in store.CONFIG_OPTIONS}
 
-    Options are read individually so that a single absent or malformed entry cannot
-    discard every setting after it, which would then be written back over the user's
-    file on the next save. The malformed entry itself comes back as a
-    `configfile.Unread` beside the default, so the save can keep it too (#173).
-    """
-    value, unread = configfile.read_option(cp, section, option, kind, default)
-    if unread:
-        # unread.reason is the error's class: its text would quote the value (#522).
-        logger.error(
-            "%s: [%s] %s: %s",
-            _("Invalid entry in configuration file"),
-            section,
-            option,
-            unread.reason,
-        )
-    return value, unread
+
+def log_unread_option(unread: configfile.Unread) -> None:
+    """Log an option of gcm.conf that could not be read, as `store.read_options` returns it:
+    the section, the option and the error's class, never the value (#173)."""
+    # unread.reason is the error's class: its text would quote the value (#522).
+    logger.error(
+        "%s: [%s] %s: %s",
+        _("Invalid entry in configuration file"),
+        unread.section,
+        unread.option,
+        unread.reason,
+    )
 
 
 def modal_window() -> Gtk.Window | None:
@@ -3095,26 +3043,17 @@ def get_password() -> str:
     return (get_username() or "") + enc_passwd
 
 
-def reading_keys() -> tuple[str, str | None]:
-    """What a password of gcm.conf is read with, and what is tried where that does not read it.
-
-    A password is stored with the login name and the key. One stored while there was no key file
-    has the login name and no key, and that is the second try, for AES only: its reading tells
-    a wrong passphrase (#599).
-
-    An XOR text, from a gcm.conf with no `version`, has one reading, as nothing tells a wrong
-    one from a password. A key that begins with AES_KEY_PREFIX was made by a GCM that never
-    writes XOR, so XOR beside it was stored before that key was made, while there was no key
-    file, and the login name reads it. Beside any other key the login name and the key read it,
-    as they always did. Where the key file gives no key, "" reads nothing, and each text stays
-    as it is.
-    """
-    login = get_username() or ""
-    if conf.VERSION != 0:
-        return get_password(), (login if enc_passwd else None)
-    if key_problem:
-        return "", None
-    return (login if enc_passwd.startswith(AES_KEY_PREFIX) else get_password()), None
+def take_key(found: keyfile.KeyRead) -> None:
+    """Set the three globals from what `utils/keyfile.py` found of the key file: exactly one of
+    them is set. The two reasons the system has no words for are told here, where `_` is."""
+    global enc_passwd, key_missing, key_problem
+    enc_passwd, key_missing = found.text, found.missing
+    if found.problem is keyfile.Flaw.NOT_TEXT:
+        key_problem = _("The file is not text")
+    elif found.problem is keyfile.Flaw.EMPTY:
+        key_problem = _("The file is empty")
+    else:
+        key_problem = found.problem
 
 
 def load_encryption_key() -> None:
@@ -3125,61 +3064,7 @@ def load_encryption_key() -> None:
     gives no key. An empty file gives none: it is there, so GCM writes nothing into it, and no
     password is stored under an empty key.
     """
-    global enc_passwd, key_missing, key_problem
-    enc_passwd, key_missing, key_problem = NO_KEY, False, ""
-    path = Path(KEY_FILE)
-    try:
-        with path.open(encoding="utf-8") as f:
-            enc_passwd = f.read()
-    except FileNotFoundError as error:
-        # `open` finds no file behind a link to nothing either, but the name is in use there:
-        # no key file can be made, and none can be read.
-        key_missing = not path.is_symlink()
-        key_problem = "" if key_missing else str(error.strerror)
-    except OSError as error:
-        key_problem = str(error.strerror or error)
-    except UnicodeError:
-        key_problem = _("The file is not text")
-    else:
-        key_problem = "" if enc_passwd else _("The file is empty")
-
-
-def write_key(handle: int, key: str) -> None:
-    """Write `key` into the open file `handle`, down to the disk, and close it."""
-    with os.fdopen(handle, "w", encoding="utf-8") as f:
-        f.write(key)
-        f.flush()
-        os.fsync(f.fileno())
-
-
-def make_key_file(key: str) -> None:
-    """Make the key file holding `key`, where there is none, whole or not at all (#599).
-
-    The key is written to a file of its own in the same folder, mode 0600, and `os.link` gives
-    that file the key file's name too. It fails where the name is in use, so a key file that is
-    there is never written to, and the name never holds half a key. A FileExistsError says that
-    the name is in use, and any other OSError that no key file can be made.
-    """
-    # See writeConfig: the directory is main()'s job, but this must not depend on it (#118).
-    folder = configpaths.ensure(Path(KEY_FILE).parent)
-    handle, name = tempfile.mkstemp(prefix=".gcm.key.", dir=folder)
-    try:
-        write_key(handle, key)
-        try:
-            os.link(name, KEY_FILE)
-        except FileExistsError:
-            raise
-        except OSError:
-            # A file system without hard links: the key file is made where it stands instead,
-            # and O_EXCL keeps it from a name in use. A write that fails removes it again.
-            handle = os.open(KEY_FILE, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            try:
-                write_key(handle, key)
-            except OSError:
-                Path(KEY_FILE).unlink()
-                raise
-    finally:
-        Path(name).unlink()
+    take_key(keyfile.read(Path(KEY_FILE)))
 
 
 def initialise_encyption_key() -> None:
@@ -3190,20 +3075,11 @@ def initialise_encyption_key() -> None:
     or the disk refuses the file, or a file that gives no key has turned up. `key_missing` stays
     set then, and the next save tries again and says why where it cannot.
     """
-    global enc_passwd, key_missing, key_problem
-    # `secrets`, not `random`, whose numbers follow from a seed taken from the clock (bandit
-    # B311). The key is 32 characters, as a GCM up to 2.3.0 writes: where gcm.conf has no
-    # `version` it writes its own over the key file in place, and leaves a longer key half there.
-    key = AES_KEY_PREFIX + secrets.token_urlsafe(21)
     try:
-        make_key_file(key)
+        take_key(keyfile.initialise(Path(KEY_FILE)))
     except FileExistsError:
-        load_encryption_key()
-        if not enc_passwd:
-            key_missing, key_problem = True, ""
-            raise
-    else:
-        enc_passwd, key_missing = key, False
+        take_key(keyfile.KeyRead(missing=True))
+        raise
 
 
 def encrypt(passw: str, string: str) -> str:
@@ -6323,15 +6199,12 @@ class Wmain(GladeComponent):
             )
 
         # Leer configuracion general
-        unread_options = []
-        for attr, section, option, kind in CONFIG_OPTIONS:
-            value, unread = read_config_option(cp, section, option, kind, getattr(conf, attr))
+        options_read = store.read_options(cp, option_values(), app_name)
+        for attr, value in options_read.values.items():
             setattr(conf, attr, value)
-            # Only [options] holds settings someone chose. [window] is GCM's own record of
-            # the window, and a save writes what the window is now.
-            if unread and section == "options":
-                unread_options.append(unread)
-        conf.APP_TITLE = conf.APP_TITLE or app_name
+        for unread_option in options_read.unread:
+            log_unread_option(unread_option)
+        unread_options = options_read.settings
 
         # setup shortcuts
         scuts: dict = {}
@@ -6366,7 +6239,9 @@ class Wmain(GladeComponent):
         read = []
         texts = []
         unread_hosts = []
-        passphrase, also = reading_keys()
+        passphrase, also = keyfile.reading_keys(
+            get_username() or "", enc_passwd, bool(key_problem), conf.VERSION != 0
+        )
         for section in cp.sections():
             if not section.startswith("host "):
                 continue
@@ -6642,69 +6517,23 @@ class Wmain(GladeComponent):
         # never writes survives -- [keys] (#163).
         cp = carried_config()
 
-        cp.add_section("options")
-        cp.set("options", "word-separators", conf.WORD_SEPARATORS)
-        cp.set("options", "buffer-lines", conf.BUFFER_LINES)
-        cp.set("options", "startup-local", conf.STARTUP_LOCAL)
-        cp.set("options", "log-local", conf.LOG_LOCAL)
-        cp.set("options", "confirm-exit", conf.CONFIRM_ON_EXIT)
-        cp.set("options", "font-color", conf.FONT_COLOR)
-        cp.set("options", "back-color", conf.BACK_COLOR)
-        cp.set("options", "term", conf.TERM)
-        cp.set("options", "transparency", conf.TRANSPARENCY)
-        cp.set("options", "paste-right-click", conf.PASTE_ON_RIGHT_CLICK)
-        cp.set("options", "confirm-close-tab", conf.CONFIRM_ON_CLOSE_TAB)
-        cp.set("options", "confirm-close-tab-middle", conf.CONFIRM_ON_CLOSE_TAB_MIDDLE)
-        cp.set("options", "check-updates", conf.CHECK_UPDATES)
-        cp.set("options", "font", conf.FONT)
-        cp.set("options", "donate", conf.HIDE_DONATE)
-        cp.set("options", "disable-hosts-stripes", conf.DISABLE_HOSTS_STRIPES)
-        cp.set("options", "auto-copy-selection", conf.AUTO_COPY_SELECTION)
-        cp.set("options", "bell-mark-tab", conf.BELL_MARK_TAB)
-        cp.set("options", "bell-notify", conf.BELL_NOTIFY)
-        cp.set("options", "bell-audible", conf.BELL_AUDIBLE)
-        cp.set("options", "quiet-mark-seconds", conf.QUIET_MARK_SECONDS)
-        cp.set("options", "ended-mark-tab", conf.ENDED_MARK_TAB)
-        cp.set("options", "reconnect-attempts", conf.RECONNECT_ATTEMPTS)
-        cp.set("options", "copy-screen-if-no-selection", conf.COPY_SCREEN_IF_NO_SELECTION)
-        cp.set("options", "paste-strip-trailing-newline", conf.PASTE_STRIP_TRAILING_NEWLINE)
-        cp.set("options", "paste-confirm-lines", conf.PASTE_CONFIRM_LINES)
-        cp.set("options", "paste-confirm-bytes", conf.PASTE_CONFIRM_BYTES)
-        cp.set("options", "log-path", conf.LOG_PATH)
-        # A file from before `version` keeps none while there is no key: each of its passwords
-        # is written as it was read, XOR, and a `version` would have the next start read it as
-        # AES (#599).
-        if conf.VERSION != 0 or not key_problem:
-            cp.set("options", "version", app_fileversion)
-        cp.set("options", "auto-close-tab", conf.AUTO_CLOSE_TAB)
-        cp.set("options", "cycle-tabs", conf.CYCLE_TABS)
-        cp.set("options", "update-title", conf.UPDATE_TITLE)
-        cp.set("options", "status-bar", conf.SHOW_STATUS_BAR)
-        cp.set("options", "tab-title-from-terminal", conf.TAB_TITLE_FROM_TERMINAL)
-        cp.set("options", "tab-name", conf.TAB_NAME)
-        cp.set("options", "prefix-keys", conf.PREFIX_KEYS)
-        cp.set("options", "editor-command", conf.EDITOR_COMMAND)
-        cp.set("options", "osc52-clipboard", conf.OSC52_ENABLED)
-        cp.set("options", "raw-session-log", conf.RAW_SESSION_LOG)
-        cp.set("options", "app-title", conf.APP_TITLE or app_name)
-        cp.set("options", "rdp-client", conf.RDP_CLIENT)
-        # A value that could not be read stays as written while its setting still holds
-        # the default used in its place, rather than the default replacing it (#173).
-        current = {
-            (section, option): getattr(conf, attr)
-            for attr, section, option, _kind in CONFIG_OPTIONS
-        }
-        unread_options = configfile.put_back_unread(cp, unread_options, current)
-
-        collapsed_folders = ",".join(self.get_collapsed_nodes())
-        cp.add_section("window")
-        cp.set("window", "collapsed-folders", collapsed_folders)
-        cp.set("window", "collapsed-folder-ids", ",".join(self.get_collapsed_folder_ids()))
-        cp.set("window", "left-panel-width", self.hpMain.get_position())
-        cp.set("window", "window-width", -1 if self.wMain.is_maximized() else conf.WINDOW_WIDTH)
-        cp.set("window", "window-height", -1 if self.wMain.is_maximized() else conf.WINDOW_HEIGHT)
-        cp.set("window", "show-panel", conf.SHOW_PANEL)
-        cp.set("window", "show-toolbar", conf.SHOW_TOOLBAR)
+        # [options] and [window] are `utils/store.py`'s, with the settings that could not be
+        # read put back. What the window is now is asked of the widgets here.
+        window = store.WindowState(
+            rows=self.get_collapsed_nodes(),
+            folders=self.get_collapsed_folder_ids(),
+            panel_width=self.hpMain.get_position(),
+            maximized=self.wMain.is_maximized(),
+        )
+        unread_options = store.write_options(
+            cp,
+            option_values(),
+            window,
+            unread_options,
+            title=app_name,
+            version=app_fileversion,
+            key_problem=bool(key_problem),
+        )
 
         # So no host is written with a group that disagrees with its folder.
         sync_folders()

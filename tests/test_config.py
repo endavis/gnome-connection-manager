@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from gnome_connection_manager.utils import crypto
+from gnome_connection_manager.utils import crypto, store
 from tests.test_configfile import MODE_BITS, UMASKS, mode_of, umask
 
 if TYPE_CHECKING:
@@ -373,10 +373,15 @@ def test_config_options_table_matches_the_conf_defaults(app_module):
         seen.add((section, option))
 
 
-def _written_options(app_module):
-    source = Path(app_module.__file__).read_text()
-    body = source.split("def writeConfig", 1)[1].split("def ", 1)[0]
-    return set(re.findall(r'cp\.set\(\s*"(options|window)",\s*"([a-z0-9-]+)"', body))
+def _written_options(app_module: types.ModuleType) -> set[tuple[str, str]]:
+    """The (section, option) of each option a save writes, as `store.options_written` gives
+    them for the settings as they are, a window that is not maximized and a key file with no
+    problem, so that `version` is one of them."""
+    window = store.WindowState([], [], 0, False)
+    written = store.options_written(
+        app_module.option_values(), window, title="t", version="1", key_problem=False
+    )
+    return {(section, option) for section, options in written.items() for option in options}
 
 
 def test_config_options_table_covers_everything_write_config_persists(app_module):
@@ -1463,14 +1468,46 @@ def test_the_error_for_an_unreadable_option_names_its_class_and_no_value(
     config = configparser.RawConfigParser()
     config.add_section("options")
     config.set("options", "font-size", "hunter2")
-    with caplog.at_level(logging.ERROR, logger="gnome_connection_manager"):
-        value, unread = app_module.read_config_option(config, "options", "font-size", int, 10)
-
+    value, unread = app_module.configfile.read_option(config, "options", "font-size", int, 10)
     assert value == 10
     assert unread is not None
+    with caplog.at_level(logging.ERROR, logger="gnome_connection_manager"):
+        app_module.log_unread_option(unread)
+
     [message] = [r.getMessage() for r in caplog.records if "Invalid entry" in r.getMessage()]
     assert "[options] font-size: ValueError" in message
     assert "hunter2" not in caplog.text
+
+
+def test_a_load_logs_each_unread_option_in_the_tables_order(
+    tmp_path: Path,
+    app_module: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """One line for each option the file gives a value that cannot be read, [window]'s too, in
+    the order of CONFIG_OPTIONS and not the file's, naming the section, the option and the
+    error's class and no value (#522). Only the two of [options] are kept to be put back by a
+    save and told in the window: [window] is GCM's record of its own window (#173)."""
+    path = with_options(tmp_path, "confirm-exit = maybe", "buffer-lines = hunter2")
+    with path.open("a") as handle:
+        handle.write("\n[window]\nleft-panel-width = wide\n")
+
+    with caplog.at_level(logging.ERROR, logger="gnome_connection_manager"):
+        load_hosts(app_module, monkeypatch, path)
+
+    told = app_module._("Invalid entry in configuration file")
+    assert [record.getMessage() for record in caplog.records] == [
+        f"{told}: [options] buffer-lines: ValueError",
+        f"{told}: [options] confirm-exit: ValueError",
+        f"{told}: [window] left-panel-width: ValueError",
+    ]
+    for value in ("hunter2", "maybe", "wide"):
+        assert value not in caplog.text
+    assert [(each.section, each.option) for each in app_module.unread_options] == [
+        ("options", "buffer-lines"),
+        ("options", "confirm-exit"),
+    ]
 
 
 def test_the_dialog_for_a_word_in_a_number_names_the_option_and_no_value(

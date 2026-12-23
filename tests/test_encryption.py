@@ -1,8 +1,9 @@
-"""Tests for the key-file lifecycle and the config-aware crypto wrappers in app.py.
+"""Tests for the passphrase app.py takes from the key file, and its config-aware crypto wrappers.
 
 The primitives themselves moved to utils/crypto.py in #137 and are tested in
-tests/test_crypto.py, without the `gi` stub. What stays here is what genuinely belongs
-to the application: the passphrase file, and the `conf.VERSION` read that decides
+tests/test_crypto.py, without the `gi` stub; the key file itself moved to utils/keyfile.py in
+#629 and is tested in tests/test_keyfile.py. What stays here is what genuinely belongs to the
+application: the passphrase it takes from that file, and the `conf.VERSION` read that decides
 whether a stored value is legacy.
 """
 
