@@ -530,6 +530,11 @@ def test_a_display_of_its_own_replaces_the_callers_desktop(tmp_path: Path) -> No
 # --- --xvfb (#509): a display of the run's own, and nothing left once it ends ----------
 
 needs_xvfb = pytest.mark.skipif(shutil.which("Xvfb") is None, reason="needs Xvfb")
+# What `xdisplay.end_with_parent` starts an Xvfb through (#628). It comes with util-linux, and
+# so with an Ubuntu image: CI fails on a skip, so one here would say that the image is wrong.
+needs_setpriv = pytest.mark.skipif(
+    shutil.which("setpriv") is None, reason="needs setpriv, from util-linux"
+)
 
 FAKE_GCM = """#!/bin/sh
 {
@@ -544,6 +549,7 @@ fail) exit 3 ;;
 sleep) exec sleep 60 ;;
 term) kill -TERM $PPID; exec sleep 60 ;;
 int) kill -INT $PPID; exec sleep 60 ;;
+kill) kill -KILL $PPID; exec sleep 60 > /dev/null 2>&1 ;;
 esac
 """
 
@@ -584,6 +590,32 @@ def kill_leftovers(pids: list[int]) -> None:
     for pid in pids:
         if is_running(pid):
             os.kill(pid, signal.SIGKILL)
+
+
+def left_behind(servers: dict[int, int], seconds: float = 10.0) -> list[str]:
+    """What is left of Xvfbs whose starters have ended: any still running, and their locks.
+
+    `servers` maps a display's number to its Xvfb's pid. It waits until none runs, or for
+    `seconds`, then ends what is left and removes the lock that names it, by those pids
+    alone, so that a test failing on it leaves nothing behind and takes no number from the
+    next run. An Xvfb ended without clean-up leaves a socket beside its lock: that goes
+    first, while the lock still keeps `xdisplay.free_number()` off the number, and only
+    where the lock names the pid.
+    """
+    deadline = time.monotonic() + seconds
+    while any(map(is_running, servers.values())) and time.monotonic() < deadline:
+        time.sleep(0.02)
+    left: list[str] = []
+    for number, pid in servers.items():
+        if is_running(pid):
+            left.append(f"the Xvfb of :{number}, PID {pid}")
+            kill_leftovers([pid])
+        lock = xdisplay.lock_file(number)
+        if xdisplay.holder(lock) == pid:
+            left.append(f"{lock}, which names PID {pid}")
+            Path(f"/tmp/.X11-unix/X{number}").unlink(missing_ok=True)
+            lock.unlink(missing_ok=True)
+    return left
 
 
 def kill_run(record: Path, out: str) -> None:
@@ -725,6 +757,34 @@ def test_xvfb_leaves_nothing_when_only_doit_is_signalled(
 
         assert not any(is_running(pid) for pid in pids)
         assert xdisplay.holder(xdisplay.lock_file(number)) != pids[1]
+    finally:
+        kill_run(record, out)
+
+
+@needs_xvfb
+@needs_setpriv
+def test_the_xvfb_ends_with_a_doit_that_is_killed(
+    checkout: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A SIGKILL of doit runs no handler, and the Xvfb ends all the same (#628).
+
+    The fake kills its parent, doit, with SIGKILL, so `_run_on_display`'s `finally` never
+    runs, and only the Xvfb's own end with doit (`xdisplay.end_with_parent`) can take it
+    down. The fake is no X client, so it outlives the display: it sleeps with its output
+    closed, or `run_driver` would wait on the pipes it shares with doit until the sleep
+    ended, and `kill_run` ends it. SIGKILL also loses what the driver had not flushed, the
+    Xvfb's pid among it, so the driver is unbuffered.
+    """
+    monkeypatch.setenv("PYTHONUNBUFFERED", "1")
+    record = fake_gcm(checkout, monkeypatch, "kill")
+    out = ""
+    try:
+        done = run_driver(checkout)
+        out = done.stdout
+        assert done.returncode == -signal.SIGKILL, done.stderr
+        pids, number = nothing_left(out, record)
+
+        assert left_behind({number: pids[1]}) == []
     finally:
         kill_run(record, out)
 

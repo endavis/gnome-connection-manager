@@ -14,6 +14,9 @@ xdist, and in front of GTK itself, which alone shows that the pin is needed. Non
 display of the developer's in reach: each names a stand-in, and the only socket GTK may look
 for is a scratch one.
 
+The Xvfb the hook starts ends with the pytest that started it, one ended by SIGKILL
+included (#628): a test here kills a pytest of its own, run plain and under xdist.
+
 Nothing here imports the package or takes `app_module`, and it tests no code mutmut mutates,
 so it is not among the tests mutmut runs (`tests/test_mutmut_config.py` keeps that list).
 """
@@ -24,10 +27,12 @@ import contextlib
 import os
 import shlex
 import shutil
+import signal
 import socket
 import subprocess
 import sys
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -35,6 +40,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from tests import conftest, xdisplay
+from tests.test_sandbox import left_behind, needs_setpriv, needs_xvfb
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -254,35 +260,45 @@ def test_that_sees_no_display_and_the_x11_backend():
 """
 
 
-def run_a_pytest_without_xvfb(
-    tmp_path: Path, options: list[str]
-) -> subprocess.CompletedProcess[str]:
-    """Run `CHILD_TESTS` under a copy of the real `tests/conftest.py`, on a PATH with no Xvfb.
+def a_child_run(tmp_path: Path, tests: str) -> dict[str, str]:
+    """Set up a pytest of its own under a copy of `tests/conftest.py`, and give its environment.
 
-    The environment is this process's, less what would make the child another run: every
-    `PYTEST_` variable but `PYTEST_ADDOPTS`, so the child is no xdist worker but still gets
-    the plugin blocks this process's pytest needs; `GCM_TEST_REAL_DISPLAY` and
+    `tmp_path` gets the copy of `tests/conftest.py`, a `tests` package holding the copy of
+    `tests/xdisplay.py` it imports, and `test_child.py`, written from the `tests` given.
+    What comes back is this process's environment, less what would make the child another
+    run: every `PYTEST_` variable but `PYTEST_ADDOPTS`, so the child is no xdist worker but
+    still gets the plugin blocks this process's pytest needs; `GCM_TEST_REAL_DISPLAY` and
     `MUTANT_UNDER_TEST`, which end the hook early; and `GDK_BACKEND`, which this process has
     pinned if its own run started an Xvfb: passed on, it would let the child's check of the
-    pin pass without the hook. `DISPLAY` and `WAYLAND_DISPLAY` are stand-ins that name
-    nothing, and `XDG_RUNTIME_DIR` is dropped beside them: the child runs no GTK, but no
-    compositor's socket should be in its reach.
+    pin pass without the hook. `XDG_RUNTIME_DIR` is dropped beside them: the child runs no
+    GTK, but no compositor's socket should be in its reach. The PATH is this process's own.
     """
     shutil.copy(CONFTEST, tmp_path / "conftest.py")
     # conftest.py imports `tests.xdisplay`, so the copy needs a `tests` package to find it in.
     (tmp_path / "tests").mkdir()
     (tmp_path / "tests" / "__init__.py").touch()
     shutil.copy(XDISPLAY, tmp_path / "tests" / "xdisplay.py")
-    (tmp_path / "test_child.py").write_text(CHILD_TESTS, encoding="utf-8")
-    no_tools = tmp_path / "no-tools"
-    no_tools.mkdir()
-    environment = {
+    (tmp_path / "test_child.py").write_text(tests, encoding="utf-8")
+    return {
         key: value
         for key, value in os.environ.items()
         if (not key.startswith("PYTEST_") or key == "PYTEST_ADDOPTS")
         and key not in {"GCM_TEST_REAL_DISPLAY", "MUTANT_UNDER_TEST", "GDK_BACKEND"}
         and key != "XDG_RUNTIME_DIR"
     }
+
+
+def run_a_pytest_without_xvfb(
+    tmp_path: Path, options: list[str]
+) -> subprocess.CompletedProcess[str]:
+    """Run `CHILD_TESTS` under a copy of the real `tests/conftest.py`, on a PATH with no Xvfb.
+
+    The environment is `a_child_run`'s, but for its PATH, which names an empty folder, and
+    `DISPLAY` and `WAYLAND_DISPLAY`, which are stand-ins that name nothing.
+    """
+    environment = a_child_run(tmp_path, CHILD_TESTS)
+    no_tools = tmp_path / "no-tools"
+    no_tools.mkdir()
     environment.update(
         PATH=str(no_tools), DISPLAY="unix:4242", WAYLAND_DISPLAY="gcm-test-no-such-wayland"
     )
@@ -333,6 +349,105 @@ def test_a_pytest_with_no_xvfb_skips_what_needs_a_display_and_says_why_once(
     assert "1 passed, 1 skipped" in result.stdout, output
     assert "needs a display" in result.stdout, output
     assert result.stderr.count(MESSAGE_PREFIX) == 1, output
+
+
+# The tests of the pytest that is killed, which holds each Xvfb it started until it is: the
+# run's own, which the hook starts, and one a test starts for itself. A plain run holds in its
+# first test. xdist gives two tests to two workers in turn, and each holds in its one.
+HOLDING_TESTS = """
+import os
+import time
+from pathlib import Path
+
+import pytest
+
+from tests import xdisplay
+
+
+@pytest.mark.parametrize("worker", [1, 2])
+def test_that_holds_its_displays(worker):
+    displays = f"{os.environ['DISPLAY']} {xdisplay.start()[1]}"
+    name = os.environ.get("PYTEST_XDIST_WORKER", "plain")
+    part = Path(__file__).with_name(f"{name}.part")
+    part.write_text(displays, encoding="utf-8")
+    part.rename(part.with_suffix(".held"))
+    time.sleep(120)
+"""
+
+
+@needs_xvfb
+@needs_setpriv
+@pytest.mark.parametrize(
+    ("options", "holders"),
+    [pytest.param([], 1, id="plain"), pytest.param(["-n", "2"], 2, id="xdist")],
+)
+def test_a_pytest_ended_with_sigkill_leaves_no_xvfb(
+    tmp_path: Path, options: list[str], holders: int
+) -> None:
+    """A pytest killed outright takes each Xvfb that it, or a worker of it, started (#628).
+
+    `pytest_unconfigure` stopped the run's Xvfb on every end but a SIGKILL or the OOM killer's,
+    which ran nothing, so the server stayed up with its lock and its display number. The real
+    hook starts one in a pytest of its own, and each holder starts another from a test, as a
+    worker does for a private display. Once every holder is holding, the run is killed, and
+    `left_behind` must find that none of those servers is running or has left its lock. The
+    last takes xdist's workers, which end some seconds after their controller, and their own
+    servers with them.
+    """
+    if options:
+        pytest.importorskip("xdist")
+    environment = a_child_run(tmp_path, HOLDING_TESTS)
+    output = tmp_path / "output.txt"
+    with output.open("wb") as stream:
+        run = subprocess.Popen(
+            [
+                sys.executable,
+                "-m",
+                "pytest",
+                "-p",
+                "no:cacheprovider",
+                "-p",
+                "no:platformdirs",
+                *options,
+                "test_child.py",
+            ],
+            cwd=tmp_path,
+            env=environment,
+            stdout=stream,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+    servers: dict[int, int] = {}
+    left: list[str] = []
+    try:
+        deadline = time.monotonic() + 60
+        held = sorted(tmp_path.glob("*.held"))
+        while len(held) < holders and run.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.05)
+            held = sorted(tmp_path.glob("*.held"))
+        said = output.read_text(encoding="utf-8", errors="replace")
+        assert len(held) == holders, f"{len(held)} of {holders} held; the run said:\n{said}"
+        # The run's display is in every file: a set counts it once.
+        numbers = {
+            int(display.removeprefix(":"))
+            for path in held
+            for display in path.read_text(encoding="utf-8").split()
+        }
+        for number in sorted(numbers):
+            pid = xdisplay.holder(xdisplay.lock_file(number))
+            assert pid is not None, f"the lock of :{number} names no process; the run said:\n{said}"
+            servers[number] = pid
+        assert len(servers) == 1 + holders, f"one for the run and one for each holder: {servers}"
+        run.kill()
+        left = left_behind(servers, 30)
+    finally:
+        # The run is not reaped before this, so that its number is still its own, the group's
+        # too, and what the run left in its group, a worker or a server, goes by SIGTERM.
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(run.pid, signal.SIGTERM)
+        run.wait()
+        left_behind(servers, 10)
+    assert left == [], f"left by a pytest killed outright: {left}"
 
 
 @dataclass

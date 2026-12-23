@@ -180,8 +180,9 @@ def run(out: Path, deadline: float = DEADLINE) -> bool:
     that exited 0 within `deadline` seconds, printed no traceback and wrote a PNG of `SIZE`:
     a run can write a PNG of that size with the tree empty, and one can fail in a callback
     and never end. The Xvfb is stopped on every way out Python handles: a failure, Ctrl+C
-    and the deadline. Unlike `doit app_sandbox --xvfb` (#527), it does not handle a SIGTERM sent
-    to this process alone, which leaves the Xvfb running.
+    and the deadline. Unlike `doit app_sandbox --xvfb` (#527), it has no handler for a SIGTERM
+    sent to this process alone, and the Xvfb then ends with this process (#628), as it does
+    for a SIGKILL.
     """
     from tests import xdisplay
 

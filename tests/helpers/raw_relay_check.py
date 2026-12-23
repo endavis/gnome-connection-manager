@@ -44,15 +44,27 @@ assert b"\x1b[31m" in data, data
 # The recording is the stream, not an interpretation of it.
 assert data == result.stdout, (data[:120], result.stdout[:120])
 
-# A recording is only opened when asked for.
-quiet = Path(tempfile.mkdtemp()) / "unused.raw"
-subprocess.run(
+# A recording is only opened when asked for. The folder is where this relay runs, its HOME
+# and its temporary folder, so one opened anyway, under a name of its own, is in it.
+quiet = Path(tempfile.mkdtemp())
+unasked = subprocess.run(
     [sys.executable, "-m", "gnome_connection_manager.relay", "--", "/bin/sh", "-c", "printf hi"],
     capture_output=True,
-    env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[2] / "src")},
+    cwd=quiet,
+    env={
+        **os.environ,
+        "PYTHONPATH": str(Path(__file__).resolve().parents[2] / "src"),
+        "HOME": str(quiet),
+        "TMPDIR": str(quiet),
+    },
     timeout=60,
 )
-assert not quiet.exists()
+# That it ran, or an empty folder would say nothing. This is a script, not a pytest test, so
+# the message carries what the assertion compared.
+ran = (unasked.returncode, unasked.stdout)
+assert ran == (0, b"hi"), (ran, unasked.stderr[-500:])
+opened = sorted(str(path.relative_to(quiet)) for path in quiet.rglob("*"))
+assert not opened, opened
 
 # An unwritable destination must not take the session down with it.
 blocked = subprocess.run(

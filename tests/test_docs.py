@@ -28,21 +28,19 @@ USER_GUIDES = (*GUIDES, DOC.with_name("WSL-SETUP.md"))
 # The design notes moved out of AGENTS.md (#430), held to the checks AGENTS.md is held to.
 DESIGN_NOTES = tuple(sorted(DOC.with_name("design").glob("*.md")))
 
-# Settings Preferences draws a control for that no guide names, and why not. Every one of
-# these predates the documentation this list was written with (#193); nothing added since
-# belongs here without a reason that survives being read aloud. Documenting one means
-# deleting its line, not editing it.
+# Settings Preferences draws a control for that no guide names, by its key or by its label in
+# bold, and why not. Every one of these predates the documentation this list was written
+# with (#193); nothing added since belongs here without a reason that survives being read
+# aloud. Documenting one means deleting its line, not editing it.
 UNDOCUMENTED_SETTINGS = {
     "check-updates": "whether GCM phones home at startup; nothing to do with a terminal",
     "confirm-close-tab": "confirmation dialogs, application behaviour",
     "confirm-close-tab-middle": "confirmation dialogs, application behaviour",
-    "confirm-exit": "confirmation dialogs, application behaviour",
     "cycle-tabs": "whether Next Console wraps at the end; window behaviour",
     "disable-hosts-stripes": "striping in the server tree; appearance of the panel",
     "donate": "whether the donate button is shown",
     "startup-local": "whether a local console opens at startup",
     "transparency": "terminal background transparency; belongs in the terminal guide",
-    "update-title": "whether the window title follows the console; window behaviour",
 }
 
 # Symbols the doc spells the way a user reads them, mapped to GDK's key names.
@@ -241,6 +239,19 @@ def _preference_labels(app_module):
     return {attr: msgid for msgid, attr in pairs}
 
 
+def _names_control(guides: str, label: str) -> bool:
+    """Whether a guide names a control: its whole label in bold, `**label**`, or the same
+    with the label's parenthetical dropped, which the prose may do.
+
+    It is no substring search of the label, which would count a label that is only part of
+    a longer word or sentence. "Title" is in "Titles and status bars", and "Confirm on close
+    console" is the start of "Confirm on close console with middle click", a control of its
+    own that a guide may name without the first (#628). The bold run ends where the label
+    does, so neither counts.
+    """
+    return any(f"**{form}**" in guides for form in (label, label.split(" (")[0]))
+
+
 def _parsed(kind, value):
     """What an `[options]` value means, read strictly: no inline comment survives this."""
     if kind is bool:
@@ -288,30 +299,83 @@ def test_every_setting_preferences_draws_is_named_in_a_guide(app_module):
 
     UNDOCUMENTED_SETTINGS is the deliberate remainder. Adding a line to it is a decision
     about a reader, so it needs a reason; the assertion below refuses a blank one.
+
+    A guide names a setting by its `gcm.conf` key, or by the label of its control in bold
+    (`_names_control`), and one rule decides that for both lists below (#628). The label was
+    once looked for as plain text, so "Title" was found in any sentence with the word.
     """
     options = _options(app_module)
     labels = _preference_labels(app_module)
     guides = " ".join(" ".join(path.read_text(encoding="utf-8").split()) for path in GUIDES)
     key_for = {attr: key for key, (attr, _kind) in options.items()}
+    label_for = {key_for[attr]: label for attr, label in labels.items()}
 
     for key, reason in sorted(UNDOCUMENTED_SETTINGS.items()):
         assert key in options, f"UNDOCUMENTED_SETTINGS names `{key}`, which GCM does not read"
+        assert key in label_for, (
+            f"UNDOCUMENTED_SETTINGS names `{key}`, with no control in Preferences"
+        )
         assert reason.strip(), f"{key}: say why it is left out"
 
-    missing = sorted(
-        key_for[attr]
-        for attr, label in labels.items()
-        if key_for[attr] not in UNDOCUMENTED_SETTINGS
-        and key_for[attr] not in guides
-        and label not in guides
-    )
+    named = {
+        key for key, label in label_for.items() if key in guides or _names_control(guides, label)
+    }
+    missing = sorted(label_for.keys() - named - UNDOCUMENTED_SETTINGS.keys())
     assert not missing, (
-        "settings with a control in Preferences that no guide names by key or by label: "
-        f"{missing}. Document them, or add each to UNDOCUMENTED_SETTINGS with a reason."
+        "settings with a control in Preferences that no guide names by key, or by its label "
+        f"in bold: {missing}. Document them, or add each to UNDOCUMENTED_SETTINGS with a reason."
     )
 
-    documented = sorted(key for key in UNDOCUMENTED_SETTINGS if key in guides)
-    assert not documented, f"documented after all, so drop from UNDOCUMENTED_SETTINGS: {documented}"
+    # The check for a stale entry once looked at keys alone, so `confirm-exit` and
+    # `update-title` stayed listed for as long as the guides named only their labels.
+    documented = sorted(named & UNDOCUMENTED_SETTINGS.keys())
+    assert not documented, (
+        "documented after all, by key, or by its label in bold, so drop each from "
+        f"UNDOCUMENTED_SETTINGS: {documented}"
+    )
+
+
+@pytest.mark.parametrize(
+    ("guides", "label", "named"),
+    [
+        pytest.param("Set **Title** in Preferences.", "Title", True, id="the-label-in-bold"),
+        pytest.param("Titles and status bars", "Title", False, id="a-word-that-starts-with-it"),
+        pytest.param("Title and status bar", "Title", False, id="a-sentence-that-starts-with-it"),
+        pytest.param("**Titles**", "Title", False, id="bold-but-longer"),
+        pytest.param(
+            "**Record the raw session (includes escape sequences)**",
+            "Record the raw session (includes escape sequences)",
+            True,
+            id="parenthetical-written",
+        ),
+        pytest.param(
+            "**Record the raw session**",
+            "Record the raw session (includes escape sequences)",
+            True,
+            id="parenthetical-dropped",
+        ),
+        pytest.param(
+            "**Confirm on close console with middle click**",
+            "Confirm on close console",
+            False,
+            id="the-start-of-another-label",
+        ),
+        pytest.param(
+            "**Confirm on close console with middle click**",
+            "Confirm on close console with middle click",
+            True,
+            id="the-longer-label-itself",
+        ),
+    ],
+)
+def test_a_guide_names_a_control_by_its_whole_label_in_bold(
+    guides: str, label: str, named: bool
+) -> None:
+    """Which wording names a control, and which only looks as if it does.
+
+    The check above rests on this rule. One that counted too much would let a control go
+    unmentioned while that check passed, as plain text did for "Title" (#628)."""
+    assert _names_control(guides, label) is named
 
 
 @pytest.mark.parametrize(

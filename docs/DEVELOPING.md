@@ -160,7 +160,8 @@ foreground with `DISPLAY` set, `GDK_BACKEND=x11`, and `WAYLAND_DISPLAY` and your
 `GDK_DPI_SCALE` removed (`--scale` still applies), so no window reaches your desktop. It implies
 `--wait`, so the checkout's other doit tasks fail while it runs, and the task's status is GCM's.
 GCM and the Xvfb are both stopped however the task ends: GCM quits, Ctrl+C, `kill` of the
-task, or `timeout`. It needs the `xvfb` package.
+task, or `timeout`. A `kill -9` of doit's own process runs no handler, and the Xvfb ends with
+doit all the same, and GCM, its display gone, with it (#628). It needs the `xvfb` package.
 
 ```bash
 timeout 12 uv run doit app_sandbox --xvfb --fresh
@@ -192,8 +193,8 @@ The file is replaced only after a run that exited 0 within 60 s, printed no trac
 wrote a 1180x700 PNG; after any other run it is as it was. `--out <file>` writes the PNG
 elsewhere, which is how to try the command without replacing the README's shot. The Xvfb is
 stopped however the run ends in Python: a failure, Ctrl+C or the deadline. Unlike
-`doit app_sandbox --xvfb` (#527), it does not handle a SIGTERM sent to doit alone, which leaves the
-Xvfb running. `tools/screenshot.py` holds the code, and
+`doit app_sandbox --xvfb` (#527), it has no handler for a SIGTERM sent to doit alone, and the
+Xvfb then ends with doit (#628). `tools/screenshot.py` holds the code, and
 [Probing GCM Outside the Test Suite](PROBING.md) what the shot is made of and how a run
 compared with the committed one.
 
@@ -307,6 +308,12 @@ you want when measuring against the compositor GCM actually ships on -- set:
 ```bash
 GCM_TEST_REAL_DISPLAY=1 doit code_test
 ```
+
+The suite's Xvfb ends with the pytest that started it, one ended by `kill -9` included
+(#628), so a killed run leaves no server running and no display number taken. It is started
+through `setpriv --pdeathsig=TERM`, from util-linux, which Ubuntu installs by default; where
+there is none, it starts as it did, and a killed run leaves it. Under `-n` the workers end a
+few seconds after a killed controller, and their own displays with them.
 
 Note that WSLg sets both `DISPLAY` and `WAYLAND_DISPLAY`. It sets no scale, but a launcher
 that scales GCM for a high-DPI screen, as

@@ -129,7 +129,8 @@ def _run_on_display(command: list[str], env: dict[str, str], xvfb_process: Any) 
     them as they reach doit. A SIGTERM to doit alone does not, so a handler for the run
     ends both, SIGINT's as well as SIGTERM's (#527); it is idempotent, as `timeout` has been
     measured to deliver the signal twice through `uv run`. Whatever the way out, GCM is then waited for and killed if it will
-    not go, and the Xvfb stopped.
+    not go, and the Xvfb stopped. A SIGKILL leaves no way out: the Xvfb then ends with doit
+    by itself (`xdisplay.end_with_parent`, #628).
     """
     from tests import xdisplay
 
@@ -293,8 +294,8 @@ def task_docs_screenshot() -> dict[str, Any]:
     desktop or your ~/.config/gcm. The console of each tab shows this checkout's `git log`
     and `git status -sb`, so commit first. The file is replaced only after a run that ended
     as it should; after any other it is as it was. Unlike `doit app_sandbox --xvfb` (#527), it
-    does not handle a SIGTERM sent to doit alone, which leaves the Xvfb running; a
-    terminal's Ctrl+C and `timeout` reach the Xvfb and GCM as they reach doit.
+    has no handler for a SIGTERM sent to doit alone, and the Xvfb then ends with doit (#628);
+    a terminal's Ctrl+C and `timeout` reach the Xvfb and GCM as they reach doit.
 
     Options:
         --out: Where to write the PNG (default docs/images/screenshot.png).

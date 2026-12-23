@@ -1,10 +1,18 @@
-"""`tests/xdisplay.py` (#509): an Xvfb of a run's own, shared by the suite and the sandbox."""
+"""`tests/xdisplay.py` (#509): an Xvfb of a run's own, shared by the suite and the sandbox.
+
+An Xvfb also ends with the process that started it, killed or not (#628). The tests of that
+start a process of their own to kill, as one killed in this process would be the run's.
+"""
 
 from __future__ import annotations
 
 import os
+import re
+import select
 import shutil
+import signal
 import subprocess
+import sys
 import time
 from pathlib import Path
 from unittest.mock import call, patch
@@ -12,8 +20,11 @@ from unittest.mock import call, patch
 import pytest
 
 from tests import xdisplay
+from tests.test_sandbox import left_behind, needs_setpriv
 
 needs_xvfb = pytest.mark.skipif(shutil.which("Xvfb") is None, reason="needs Xvfb")
+
+REPO = Path(__file__).resolve().parents[1]
 
 
 def test_holder_reads_the_padded_pid_xvfb_writes(tmp_path: Path) -> None:
@@ -97,7 +108,8 @@ def test_a_display_whose_lock_names_another_process_is_not_ours() -> None:
         # The clock is patched, so `start()` gives up after two sleeps, wherever Xvfb's
         # start-up has got to. Wait here instead, counting real sleeps, until the server is
         # up and so holds its lock: what ends it is then what the test measures (#568).
-        number = int(argv[1].removeprefix(":"))
+        display = next(word for word in argv if re.fullmatch(r":\d+", word))
+        number = int(display.removeprefix(":"))
         for _ in range(500):
             if real_is_up(number) or process.poll() is not None:
                 break
@@ -185,3 +197,120 @@ def test_stop_kills_what_will_not_terminate() -> None:
         process.wait()
         if process.stdout:
             process.stdout.close()
+
+
+# --- an Xvfb ends with the process that started it (#628) ------------------------------
+
+
+@needs_setpriv
+def test_end_with_parent_runs_nothing_where_the_parent_is_another() -> None:
+    """`sh` checks the parent, for one that has ended before `setpriv` has asked (#628).
+
+    That moment is too short to hit on purpose, so the pid named is another's, which `sh`
+    cannot tell from a parent that is gone: the command is a child of this process, finds that
+    `$PPID` is not the pid it was given, and runs nothing. Named as it is by default, with
+    this process, it runs.
+    """
+    command = ["/bin/sh", "-c", "echo ran"]
+    ours = subprocess.run(
+        xdisplay.end_with_parent(command), capture_output=True, text=True, timeout=30, check=False
+    )
+    other = subprocess.run(
+        xdisplay.end_with_parent(command, parent=os.getppid()),
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+
+    assert (ours.returncode, ours.stdout) == (0, "ran\n"), ours.stderr
+    assert (other.returncode, other.stdout) == (1, ""), other.stderr
+
+
+@needs_setpriv
+def test_popen_gives_the_pid_the_command_has_as_its_own() -> None:
+    """`setpriv` and `sh` each exec the next, so `Popen`'s pid is the command's.
+
+    `start()` counts a display as its own only once the lock file names that pid, and an
+    Xvfb writes the pid it has itself.
+    """
+    with subprocess.Popen(
+        xdisplay.end_with_parent(["/bin/sh", "-c", "echo $$"]), stdout=subprocess.PIPE, text=True
+    ) as process:
+        printed, _ = process.communicate(timeout=30)
+
+        assert int(printed) == process.pid
+
+
+def test_end_with_parent_is_the_command_itself_without_setpriv() -> None:
+    """Where util-linux's `setpriv` is not installed, the server starts as it did before."""
+    command = ["/usr/bin/Xvfb", ":95", "-screen", "0", xdisplay.SCREEN]
+
+    def which(name: str) -> str | None:
+        return None if name == "setpriv" else f"/usr/bin/{name}"
+
+    with patch.object(xdisplay.shutil, "which", side_effect=which):
+        assert xdisplay.end_with_parent(command) == command
+        assert xdisplay.end_with_parent(command, parent=1) == command
+
+
+# What a process that starts an Xvfb runs: it says which, then waits for its input to end.
+# It never stops the server, as a process that has been killed cannot.
+STARTS_AN_XVFB = """
+import sys
+
+from tests import xdisplay
+
+started = xdisplay.start()
+assert started is not None, "no Xvfb came up"
+process, display = started
+print(display.removeprefix(":"), process.pid, flush=True)
+sys.stdin.read()
+"""
+
+
+def first_line(process: subprocess.Popen[str], seconds: float = 60.0) -> str:
+    """The first line `process` prints, or "" if it ends without one or is silent for `seconds`."""
+    assert process.stdout is not None
+    ready, _, _ = select.select([process.stdout], [], [], seconds)
+    return process.stdout.readline() if ready else ""
+
+
+@needs_xvfb
+@needs_setpriv
+@pytest.mark.parametrize("how", ["killed", "exits"])
+def test_an_xvfb_ends_with_the_process_that_started_it(how: str) -> None:
+    """The server ends with its starter, which does not stop it, and could not if killed (#628).
+
+    A child Python starts an Xvfb through the real `start()`, says which and waits. It is then
+    killed, which runs nothing of its own, or let go to end as a script does that never stops
+    its server. Either way `left_behind` must find no server running and no lock naming it.
+    """
+    servers: dict[int, int] = {}
+    left: list[str] = []
+    with subprocess.Popen(
+        [sys.executable, "-c", STARTS_AN_XVFB],
+        cwd=REPO,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    ) as starter:
+        try:
+            said = first_line(starter)
+            assert said, f"the starter started no Xvfb, and has ended with {starter.poll()}"
+            number, pid = map(int, said.split())
+            servers[number] = pid
+            if how == "killed":
+                starter.kill()
+            else:
+                assert starter.stdin is not None
+                starter.stdin.close()
+            ended = -signal.SIGKILL if how == "killed" else 0
+            assert starter.wait(timeout=30) == ended
+        finally:
+            # However it ended, nothing is left of the run: a server still up is ended by its
+            # pid, and its lock removed, so that a failure here takes no number from the next run.
+            if starter.poll() is None:
+                starter.kill()
+            left = left_behind(servers)
+    assert left == [], f"left by a starter that {how}: {left}"
