@@ -705,10 +705,15 @@ def write_records(
 
 
 class OpenedExport(NamedTuple):
-    """An export file that its password opens: the file as `configfile` read it, and the one
-    thing its `[gcm]` section says of it."""
+    """An export file that its password opens: the file as `configfile` read it, the password
+    that opened it, and the one thing its `[gcm]` section says of it.
+
+    Never logged or printed as a whole: `password` is in it."""
 
     reading: configfile.Reading
+    # What opened the file, which the hosts' passwords are read with: the password given, or
+    # with the line end an older GCM's prompt kept (#670), as the export was made with it.
+    password: str
     legacy: bool  # its `[gcm]` text is XOR's, as only an export from before AES has (#601)
 
 
@@ -736,19 +741,32 @@ def open_export(path: Path, password: str) -> OpenedExport:
     export's. A file that is no export raises another error: `configfile.UnreadableError`
     where it cannot be read, and a `configparser.Error` where it has no `[gcm]` section, or
     that section has no `gcm` option. The caller tells the first from the rest.
+
+    An older GCM's prompt kept the line end that a pasted password brought, and an export made
+    with it holds that in its password (#670). Where `password` does not read the file, it is
+    tried once more with a line feed added: the prompt got a pasted CR LF as a line feed. It is
+    no way round a wrong password: that is one more text and no other, and a wrong password
+    stays wrong. `OpenedExport.password` is the one that opened the file, for `read_export` to
+    read the hosts' passwords by.
     """
     reading = configfile.load(path)
+    check = reading.config.get("gcm", "gcm")
     # By the export's own text: conf.VERSION is of the gcm.conf GCM started from, and says
     # nothing of this file (#601).
-    legacy = crypto.export_is_legacy(password, reading.config.get("gcm", "gcm"))
-    return OpenedExport(reading, legacy)
+    try:
+        legacy = crypto.export_is_legacy(password, check)
+    except crypto.DecryptionError:
+        password += "\n"
+        legacy = crypto.export_is_legacy(password, check)
+    return OpenedExport(reading, password, legacy)
 
 
 def read_export(reading: configfile.Reading, password: str, *, legacy: bool) -> ExportRead:
     """Read every `[host ...]` section of an export and its folder tree (#629).
 
-    `password` is the export's, and `legacy` what `open_export` found: `load_host_from_export`
-    reads each host's password by them. A host that cannot be read refuses the whole file, its
+    `password` is the export's, as `OpenedExport.password` has it, which is not always the one
+    typed (#670), and `legacy` what `open_export` found: `load_host_from_export` reads each
+    host's password by them. A host that cannot be read refuses the whole file, its
     error passing through, where a load of gcm.conf puts the section aside and goes on
     (`read_hosts`): the import replaces the list, and has nowhere to keep it. A folder id that
     named two records is forgotten, as in a load, so that those hosts are filed by their path.
@@ -1023,9 +1041,11 @@ def made_up(ours0: State, reading: configfile.Reading) -> bool:
 
     True where some id of a host, a folder or a snippet in `ours0` is not in the file `reading`
     parsed, as a host without an `id` is given one, a folder that a host's `group` named is made,
-    and a snippet made of a custom command is: those ids are random, so two GCMs started from
-    one such file would make up different ones. Also true where `reading.kept_apart` is not 0:
-    a repeated folder or snippet section was given a random id while the file was parsed.
+    a snippet made of a custom command is, and so is the second of two snippets whose sections
+    differ only by a space, whose id is the first's (#702): those ids are random, so two GCMs
+    started from one such file would make up different ones. Also true where
+    `reading.kept_apart` is not 0: a repeated folder or snippet section was given a random id
+    while the file was parsed.
     """
     if reading.kept_apart:
         return True

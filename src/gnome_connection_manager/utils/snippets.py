@@ -117,9 +117,17 @@ def one_line(value: str) -> str:
 
 def load(cp: configparser.RawConfigParser) -> list[Snippet]:
     """The snippets gcm.conf records, in the order it holds them. A record without text
-    has nothing to send, and is left out."""
+    has nothing to send, and is left out: it takes no id either, so the next record of its
+    name keeps it.
+
+    A record's id is its section's name less the prefix and the spaces around it, so two
+    sections of names that differ only by a space, which a hand edit or a merge can make,
+    would have one id. The first keeps it and the others get an id of their own, as
+    `HostUtils.ensure_unique_ids` does for hosts, and a save then writes each under it (#702).
+    """
     snippets: list[Snippet] = []
     taken = {section[len(SECTION_PREFIX) :].strip() for section in cp.sections()}
+    seen: set[str] = set()
     for section in cp.sections():
         if not section.startswith(SECTION_PREFIX):
             continue
@@ -128,9 +136,10 @@ def load(cp: configparser.RawConfigParser) -> list[Snippet]:
         if not text:
             continue
         snippet_id = section[len(SECTION_PREFIX) :].strip()
-        if not snippet_id:
+        if not snippet_id or snippet_id in seen:
             snippet_id = new_snippet_id(taken)
             taken.add(snippet_id)
+        seen.add(snippet_id)
         snippets.append(
             Snippet(
                 snippet_id,
@@ -150,7 +159,8 @@ def records(snippets: Iterable[Snippet]) -> dict[str, dict[str, str]]:
 
     Plain data, which `save` puts into a configuration (#629). Two snippets of one id raise
     `DuplicateSectionError`, as writing the second section into a configuration did: a
-    mapping by id would lose one of them without a word.
+    mapping by id would lose one of them without a word. `load` never gives two of one id
+    (#702), so only a caller's own list can raise it.
     """
     found: dict[str, dict[str, str]] = {}
     for snippet in snippets:

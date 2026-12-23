@@ -98,3 +98,62 @@ def test_no_widget_is_constructed_with_an_underscore_label():
     ).read_text(encoding="utf-8")
 
     assert not re.search(r"(?<![A-Za-z0-9])_label\s*=", source)
+
+
+# What a prompt answers (#670). A masked one asks for a password, which a paste may bring a line
+# end with, and dots hide it: it is left out as the host dialog leaves it out of a password, and
+# spaces are kept (#634). A prompt that shows what is typed answers with it as it is. The text
+# goes in as a paste puts it, through the entry's own `insert_text`: no clipboard, which every
+# worker of a run shares.
+_ANSWER_SCRIPT = r"""
+import os, sys, tempfile
+os.environ["HOME"] = tempfile.mkdtemp(); sys.argv = ["gcm"]
+import gi
+gi.require_version("Gtk", "3.0"); gi.require_version("Vte", "2.91")
+from gnome_connection_manager import app
+
+def answer(text, mask):
+    dialog = app.EntryDialog("title", "message", "", mask=mask)
+    dialog.entry.insert_text(text, 0)
+    assert dialog.entry.get_text() == text, (text, dialog.entry.get_text())
+    dialog.click(None)
+    value = dialog.value
+    dialog.destroy()
+    return value
+
+PASSWORDS = {
+    "s3cret\n": "s3cret",
+    "s3cret\r\n": "s3cret",
+    "\ns3cret\n": "s3cret",
+    "\n": "",
+    "   ": "   ",
+    " s3cret ": " s3cret ",
+    "s3\ncret": "s3\ncret",
+}
+for text, password in PASSWORDS.items():
+    assert answer(text, mask=True) == password, ("masked", text, answer(text, mask=True))
+    assert answer(text, mask=False) == text, ("shown", text, answer(text, mask=False))
+print("ENTRY-ANSWERS-OK")
+"""
+
+
+@pytest.mark.skipif(
+    not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"),
+    reason="needs a display for a real window",
+)
+def test_a_password_prompt_leaves_out_a_pasted_line_end():
+    pytest.importorskip("gi", reason="PyGObject not available")
+    from tests.test_connections import glib_complaints
+
+    result = subprocess.run(
+        [sys.executable, "-c", _ANSWER_SCRIPT],
+        capture_output=True,
+        text=True,
+        cwd=Path(__file__).resolve().parents[1],
+        timeout=90,
+    )
+
+    assert result.returncode == 0, result.stderr[-2000:]
+    assert "Traceback" not in result.stderr, result.stderr[-2000:]
+    assert glib_complaints(result.stderr) == []
+    assert "ENTRY-ANSWERS-OK" in result.stdout

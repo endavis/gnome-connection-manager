@@ -1075,8 +1075,7 @@ key_problem = ""
 stored_texts: dict[str, str] = {}
 # What this GCM knows of gcm.conf from its last read or write: its bytes, what a save would have
 # written then, and whether it has kept anything of another GCM's, so that a save can tell what
-# each GCM changed (#612). None until a load has made it, and where one could not be made, which
-# saves as it always did.
+# each GCM changed (#612). None until a load has made it, and a save before that is the plain one.
 seen: merge.Seen | None = None
 
 
@@ -6360,30 +6359,23 @@ class Wmain(GladeComponent):
 
         # Last, once nothing more of the load can change what it holds. What a save would write of
         # it is `ours0`, the window as the load read it: the widgets are not drawn yet (#612).
-        seen = None
         sync_folders()
         values = option_values()
-        try:
-            ours0, _held = store.state_written(
-                values,
-                store.loaded_window(values),
-                title=app_name,
-                version=app_fileversion,
-                key_problem=bool(key_problem),
-                unread=unread_options,
-                groups=groups,
-                folders=folders,
-                shortcuts=shortcuts,
-                unbound=unbound_commands,
-                snippets=snippets,
-                stored=stored_texts if key_problem else None,
-            )
-        except configparser.DuplicateSectionError:
-            # Two snippets of one id, which a save cannot write either: the start must not fail
-            # on what only a save fails on, and with no `seen` that save is the plain one.
-            logger.warning("What gcm.conf holds cannot be saved as it is: a section repeats")
-        else:
-            seen = merge.loaded(raw, ours0, reading)
+        ours0, _held = store.state_written(
+            values,
+            store.loaded_window(values),
+            title=app_name,
+            version=app_fileversion,
+            key_problem=bool(key_problem),
+            unread=unread_options,
+            groups=groups,
+            folders=folders,
+            shortcuts=shortcuts,
+            unbound=unbound_commands,
+            snippets=snippets,
+            stored=stored_texts if key_problem else None,
+        )
+        seen = merge.loaded(raw, ours0, reading)
 
     def is_node_collapsed(self, model, path, iter, nodes):
         if self.treeModel.get_value(iter, 1) is None and not self.treeServers.row_expanded(path):
@@ -9043,7 +9035,9 @@ class Wmain(GladeComponent):
                 ):
                     return
 
-                read = store.read_export(opened.reading, password, legacy=opened.legacy)
+                # By the password that opened it, which an export made with a pasted line end
+                # holds (#670): not always the one typed.
+                read = store.read_export(opened.reading, opened.password, legacy=opened.legacy)
                 if read.fixes:
                     logger.warning("Repaired %d problem(s) in the folder tree", read.fixes)
             except (
@@ -9657,7 +9651,12 @@ class Whost(GladeComponent):
                     control.set_sensitive(key not in ignored)
 
     def fill_type_pages(self, host):
-        """Each type's page from what `host` stored, or the defaults."""
+        """Each type's page from what `host` stored, or the defaults.
+
+        A choice the host stored that the page does not offer, such as one a newer GCM wrote,
+        is an entry of its own, for this host alone and as stored: `settings_of` gives the
+        default for it, which is right to open the host with, and OK would save that (#669).
+        """
         for type_id, (_page, controls) in self.type_pages.items():
             kind = connections.named(type_id)
             values = kind.settings_of(host)
@@ -9666,6 +9665,10 @@ class Whost(GladeComponent):
                 if setting.is_flag:
                     control.set_active(value)
                 elif setting.is_choice:
+                    stored = host.type_settings.get(kind.option(setting.key))
+                    if stored and stored not in setting.values:
+                        control.append(stored, stored)
+                        value = stored
                     control.set_active_id(value)
                 else:
                     control.set_text(value)
@@ -9714,6 +9717,11 @@ class Whost(GladeComponent):
         self.old_unknown_options = dict(host.unknown_options)
         self.txtDescription.set_text(host.description)
         self.txtHost.set_text(host.host)
+        if host.type and not connections.is_known(host.type):
+            # A type this GCM does not know, such as one a newer GCM wrote: an entry of its
+            # own, for this host alone and as the file has it, which the loop below selects.
+            # Left out, OK would save the host as SSH (#669).
+            self.cmbType.append(host.type, host.type)
         i = self.cmbType.get_model().get_iter_first()
         while i is not None:
             if host.type == self.cmbType.get_model()[i][0]:
@@ -12900,7 +12908,11 @@ class EntryDialog(Gtk.Dialog):
         self.destroy()
 
     def click(self, button):
-        self.value = self.entry.get_text()
+        """Answer with the field's text. A masked field's is a password, taken as the host
+        dialog takes one (#670): a pasted line brings its own line end, which dots hide, and
+        spaces are kept. A prompt that shows its text is answered with it as it is."""
+        text = self.entry.get_text()
+        self.value = text if self.entry.get_visibility() else typed_password(text)
         self.response(Gtk.ResponseType.OK)
 
 

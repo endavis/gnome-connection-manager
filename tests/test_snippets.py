@@ -153,6 +153,72 @@ def test_ids_are_minted_apart_from_those_taken():
     assert snippets.new_snippet_id(taken) not in taken
 
 
+# gcm.conf with two snippets whose sections differ only by a space before the bracket, as a hand
+# edit or a merge of two copies leaves it. Both read as the id `a` (#702).
+TWO_OF_ONE_ID = "[snippet a]\nname = one\ntext = ls\n\n[snippet a ]\nname = two\ntext = who\n"
+
+
+def test_two_records_of_one_id_are_two_snippets_and_the_second_has_an_id_of_its_own():
+    config = configparser.RawConfigParser()
+    config.read_string(TWO_OF_ONE_ID)
+    assert config.sections() == ["snippet a", "snippet a "]
+
+    first, second = snippets.load(config)
+
+    assert (first.id, first.name, first.text) == ("a", "one", "ls")
+    assert (second.name, second.text) == ("two", "who")
+    assert second.id != "a"
+    assert len(second.id) == 2 * snippets.ID_BYTES
+
+
+def test_both_are_saved_and_loaded_again_and_the_odd_section_is_gone():
+    """A save raised `DuplicateSectionError` for them, and nothing said so (#702)."""
+    config = configparser.RawConfigParser()
+    config.read_string(TWO_OF_ONE_ID)
+    loaded = snippets.load(config)
+
+    written = configparser.RawConfigParser()
+    snippets.save(written, loaded)
+
+    assert written.sections() == ["snippet a", f"snippet {loaded[1].id}"]
+    assert snippets.load(through_a_file(written)) == loaded
+    assert [(s.name, s.text) for s in loaded] == [("one", "ls"), ("two", "who")]
+
+
+def test_a_record_without_text_takes_no_id():
+    """It is left out, so the next record of its name keeps the id."""
+    config = configparser.RawConfigParser()
+    config.read_string(
+        "[snippet a]\nname = nothing to send\n\n[snippet a ]\nname = two\ntext = who\n"
+    )
+
+    [only] = snippets.load(config)
+
+    assert (only.id, only.name) == ("a", "two")
+
+
+def test_a_repeat_is_minted_an_id_apart_from_every_id_the_file_has(monkeypatch):
+    """Even when the random number is one the file has, or repeats, as it does here. Only an id
+    already given to a snippet makes a repeat: `b` is the file's, and is not given yet when its
+    own section comes."""
+    minted = iter(["a", "b", "b", "cccc", "cccc", "dddd"])
+    monkeypatch.setattr(snippets.secrets, "token_hex", lambda size: next(minted))
+    config = configparser.RawConfigParser()
+    config.read_string(
+        "[snippet a]\ntext = one\n\n[snippet a ]\ntext = two\n\n"
+        "[snippet b]\ntext = three\n\n[snippet a  ]\ntext = four\n"
+    )
+
+    found = snippets.load(config)
+
+    assert [(snippet.id, snippet.text) for snippet in found] == [
+        ("a", "one"),
+        ("cccc", "two"),
+        ("b", "three"),
+        ("dddd", "four"),
+    ]
+
+
 # -- custom commands --------------------------------------------------------------------
 
 

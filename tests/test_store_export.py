@@ -642,3 +642,64 @@ def test_opening_an_export_reads_none_of_its_hosts(tmp_path: Path) -> None:
     assert opened.legacy is False
     with pytest.raises(configparser.NoOptionError):
         store.read_export(opened.reading, PASSWORD, legacy=opened.legacy)
+
+
+# -- an export made with a line end in its password (#670) ----------------------------------
+
+
+def exported_with(path: Path, password: str) -> None:
+    """An export of `a_list()` under `password`, written to `path` as an older GCM wrote one
+    where its prompt kept the line end a pasted password brought: `password` holds it."""
+    groups, tree = a_list()
+    config = store.export_config(groups, tree, password, crypto.encrypt)
+    path.write_text(text_of(config), encoding="utf-8")
+
+
+def test_an_export_made_with_a_line_end_in_its_password_opens_with_the_password_alone(
+    tmp_path: Path,
+) -> None:
+    """The prompt no longer takes the line end in, so nobody can type it: the password is tried
+    once more with a line feed added, and the hosts are read with the one that opened the file."""
+    path = tmp_path / "hosts.ini"
+    exported_with(path, "s3cret\n")
+
+    opened = store.open_export(path, "s3cret")
+
+    assert opened.password == "s3cret\n"
+    assert opened.legacy is False
+    read = store.read_export(opened.reading, opened.password, legacy=opened.legacy)
+    assert {host.name: (host.password, host.unread_pass) for host in read.hosts} == {
+        "web": ("s3cret", ""),
+        "old": ("", ""),
+        "nas": ("contraseña", ""),
+    }
+
+
+def test_an_export_made_without_a_line_end_is_opened_with_the_password_as_typed(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "hosts.ini"
+    exported_with(path, "s3cret")
+
+    opened = store.open_export(path, "s3cret")
+
+    assert opened.password == "s3cret"
+
+
+@pytest.mark.parametrize("made_with", ["s3cret", "s3cret\n"], ids=["without", "with a line end"])
+@pytest.mark.parametrize(
+    "given",
+    ["S3cret", "s3cre", "", " s3cret", "s3cret ", "s3cret\r\n"],
+    ids=["case", "a character short", "none", "a space before", "a space after", "CR LF"],
+)
+def test_a_wrong_password_stays_wrong_whether_or_not_the_export_was_made_with_a_line_end(
+    tmp_path: Path, made_with: str, given: str
+) -> None:
+    """The second try is no way round a wrong password: it adds one line feed to what was given
+    and tries nothing else, so a password is the export's with the line feed or without it, and
+    no other."""
+    path = tmp_path / "hosts.ini"
+    exported_with(path, made_with)
+
+    with pytest.raises(crypto.DecryptionError):
+        store.open_export(path, given)

@@ -766,23 +766,30 @@ def test_a_save_at_the_start_that_fails_is_logged_and_not_tried_again(
     assert gcm.globals["seen"].made_up is True  # the next save is the plain one
 
 
-def test_two_snippets_of_one_id_leave_no_seen_and_the_load_goes_on(
-    fixed_world: World, caplog: pytest.LogCaptureFixture
+def test_two_snippets_of_one_id_are_both_kept_and_the_start_saves_the_second_one_s_new_id(
+    fixed_world: World,
 ) -> None:
-    """#702: a save cannot write both, so there is no `ours0` to make. The start must not fail on
-    what only a save fails on. Two sections whose ids differ only in their spaces read as one."""
+    """#702: two sections whose names differ by a space read as one id. The second is given an
+    id of its own, random as every id a load makes up, so the start saves it like any other (#612),
+    and a GCM that starts after that finds the same two."""
     world = fixed_world
     world.path.write_text(
-        '[snippet abc]\nname = one\ntext = "1"\n\n[snippet  abc]\nname = two\ntext = "2"\n'
+        "[snippet a]\nname = one\ntext = ls\n\n[snippet a ]\nname = two\ntext = who\n"
     )
     gcm = world.gcm()
 
-    with caplog.at_level(logging.WARNING, logger="gnome_connection_manager"):
-        gcm.start()
+    gcm.start()
 
-    assert gcm.globals["seen"] is None
-    assert len(gcm.globals["snippets"]) == 2
-    assert "cannot be saved as it is" in caplog.text
+    ids = [snippet.id for snippet in gcm.globals["snippets"]]
+    assert [(s.name, s.text) for s in gcm.globals["snippets"]] == [("one", "ls"), ("two", "who")]
+    assert ids[0] == "a" and ids[1] != "a"
+    assert gcm.globals["seen"].made_up is False  # the start made the save that is the file now
+    sections = [name for name in world.config().sections() if name.startswith("snippet ")]
+    assert sections == [f"snippet {snippet_id}" for snippet_id in ids]
+    other = world.gcm()
+    other.start()
+    assert [snippet.id for snippet in other.globals["snippets"]] == ids
+    assert other.globals["seen"].made_up is False
 
 
 # -- two GCMs in a process: each is changed and saved in turn ------------------------------

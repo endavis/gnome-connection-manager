@@ -313,7 +313,8 @@ class Host:
 
 def typed_password(text: str) -> str:
     """The password as it was typed (#634) into a field that holds `text`, which OK saves and
-    the box that keeps an unreadable one goes by.
+    the box that keeps an unreadable one goes by, and which the prompts that ask for one take
+    their answer by: an export's, an import's and a VNC desktop's (#670).
 
     Spaces at its ends are the password's own, and so are spaces alone: the login is given
     them as they are. Only a line end at either end is left out: a pasted line brings its
@@ -332,10 +333,11 @@ class DialogValues:
     dialog does not show is not here: `EditedHost` carries it over from the host being edited.
 
     `type` is the one chosen, a blank one settled as ssh, since the dialog must know it to read
-    that type's page, whose settings are `type_values`, by key. A colour is "" where its box
-    says the host has none of its own. `tunnels` is each row of Port forwarding as its text,
-    in the order of the rows. `keep_unread_pass` is whether the box that keeps a password GCM
-    could not read is ticked, and False for a host that has none (#598).
+    that type's page, whose settings are `type_values`, by key. A type this GCM does not know
+    is the host's own, as its box shows it until another is chosen (#669). A colour is "" where
+    its box says the host has none of its own. `tunnels` is each row of Port forwarding as its
+    text, in the order of the rows. `keep_unread_pass` is whether the box that keeps a password
+    GCM could not read is ticked, and False for a host that has none (#598).
     """
 
     group: str
@@ -405,6 +407,11 @@ def host_from_dialog(
     its own, which the dialog translates and shows. Only the first is told, and in this order:
     a blank group, name or address, then the connection type's own settings, then the port.
 
+    A host of a type this GCM does not know (`connections.is_known`), such as one a newer GCM
+    wrote, is asked only for a group and a name, as what it needs cannot be told here: its
+    address and port are kept as they are, and so are its port forwards, whose page is hidden
+    as a Telnet host's is. It is opened as Telnet, but its type and its settings stay (#669).
+
     `programs` says what the host would open in, and so which of its settings are greyed.
     `edited` is the host being edited, or None for a new one, which has an id of its own, no
     place among its folder's hosts yet, and only the settings its type's page holds.
@@ -413,7 +420,10 @@ def host_from_dialog(
     name = values.name.strip()
     address = values.host.strip()
     kind = connections.named(values.type)
-    needs_address = kind.remote and not kind.runs_without_address
+    # `named` gives Telnet for a type it does not know, and Telnet's checks are not those of the
+    # type the host is: a newer GCM's may need no address, or a port that is not a number.
+    known = connections.is_known(values.type)
+    needs_address = known and kind.remote and not kind.runs_without_address
     if group == "" or name == "" or (address == "" and needs_address):
         return connections.N_("Fields group, name and host are required")
     # A greyed setting is checked as if it held its default: only a hand edit gives it
@@ -430,7 +440,8 @@ def host_from_dialog(
     if problem:
         return problem
     port = values.port.strip()
-    if not (port.isdigit() and 1 <= int(port) <= 65535):
+    # isdecimal, not isdigit: a superscript such as "²" is a digit that `int` refuses (#708).
+    if known and not (port.isdecimal() and 1 <= int(port) <= 65535):
         return connections.N_("Invalid port")
 
     host = Host(
@@ -443,8 +454,10 @@ def host_from_dialog(
         values.private_key.strip(),
         port,
         # Only SSH has port forwarding: the page is hidden for the others, and whatever it held
-        # is not saved with them. The last row comes first.
-        ",".join(reversed(values.tunnels)) if kind.ssh_options else "",
+        # is not saved with them. A type this GCM does not know keeps it, as it keeps its port:
+        # its page is hidden too, and what it held would be lost without a word (#669). In the
+        # order of the rows (#708).
+        ",".join(values.tunnels) if kind.ssh_options or not known else "",
         values.type,
         values.commands.strip(),
         values.keep_alive.strip(),

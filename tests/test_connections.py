@@ -89,6 +89,19 @@ def test_a_type_is_found_by_name_and_one_gcm_does_not_know_is_telnet(name, expec
     assert connections.named(name) is expected
 
 
+@pytest.mark.parametrize("kind", connections.CONNECTION_TYPES, ids=lambda kind: kind.id)
+def test_every_type_gcm_has_is_known(kind):
+    assert connections.is_known(kind.id)
+
+
+@pytest.mark.parametrize("name", ["serial", "", "SSH"])
+def test_a_type_gcm_does_not_have_is_not_known_though_it_opens_as_telnet(name):
+    """What a newer GCM wrote, or a hand edit: `named` gives Telnet for it, which is no reason
+    for the host dialog to take it for one (#669). A type's id is matched as it is written."""
+    assert connections.named(name) is TELNET
+    assert not connections.is_known(name)
+
+
 @pytest.mark.parametrize(
     ("ctype", "address", "expected"),
     [
@@ -1140,13 +1153,14 @@ elif scenario == "a-types-page-in-the-host-dialog":
     other.on_okbutton1_clicked(None)
     assert app.groups["Work"][0].type == "telnet" and app.groups["Work"][0].type_settings == {}
 
-    # A choice stored that the type does not offer, such as one a newer GCM saved, opens
-    # as the default.
+    # A choice stored that the type does not offer, such as one a newer GCM saved, shows as
+    # stored, an entry of its own for this host, so that OK keeps it (#669). Opening the host
+    # in a tab still uses the default, which `Setting.value` gives.
     unknown = app.groups["Work"][0]
     unknown.type, unknown.type_settings = "example", {"example.codec": "lossy"}
     edit = app.Whost()
     edit.init("Work", unknown)
-    assert edit.type_pages["example"][1]["codec"].get_active_id() == "tight"
+    assert edit.type_pages["example"][1]["codec"].get_active_id() == "lossy"
 else:
     raise SystemExit("no scenario " + scenario)
 # Nothing still running as the process exits. With the update check on, open-in-browser

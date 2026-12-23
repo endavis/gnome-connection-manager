@@ -578,6 +578,12 @@ def named(name: str | None) -> ConnectionType:
     return next((kind for kind in CONNECTION_TYPES if kind.id == name), TELNET)
 
 
+def is_known(name: str) -> bool:
+    """Whether this GCM has the type called `name`. `named` takes any other for Telnet, such
+    as one a newer GCM wrote (#669)."""
+    return named(name).id == name
+
+
 def edited_settings(
     stored: Mapping[str, str], was: ConnectionType, kind: ConnectionType, values: dict
 ) -> dict[str, str]:
