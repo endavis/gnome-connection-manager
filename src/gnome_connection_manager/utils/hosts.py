@@ -11,11 +11,18 @@ derives from a module global, and whether a stored value predates the v2 format,
 for gcm.conf is `conf.VERSION`. An export says it for itself, by its own texts, and
 `load_host_from_export` reads a host out of one (#601).
 
-Keep `Host.clone`, `save_host_to_ini`, the `Whost` dialogs and import/export in step:
-adding an attribute means touching all four. A connection type's own settings touch none
-of them: all four carry `type_settings`, which holds each under the type's prefix (#228).
-So do the options of a host's section that this GCM does not know, such as one a newer GCM
-wrote: all four carry `unknown_options`, which `HOST_OPTIONS` tells from the host's own (#635).
+Keep `Host.clone`, `host_record`, `load_host_from_ini` and the `Whost` dialogs in step:
+adding an attribute means touching all four. Import and export go through `host_record` and
+`load_host_from_ini`, so they follow. A connection type's own settings touch none of them:
+all four carry `type_settings`, which holds each under the type's prefix (#228). So do the
+options of a host's section that this GCM does not know, such as one a newer GCM wrote: all
+four carry `unknown_options`, which `HOST_OPTIONS` tells from the host's own (#635).
+
+A save is data first and text second (#629). `host_record` gives what people set as the
+options a host's section holds, `kept_pass` says whether its `pass` text is written as it is,
+and `host_section` makes what follows from them: the `group`, the `pass` text itself, and
+`commands` in the form an older GCM reads, with `commands-json` beside it where that is
+not the same text. `HostUtils.save_host_to_ini` puts the three into a configuration.
 
 Every record carries an `id` (ADR-0001). It is the one attribute not derived from what the
 user typed: identity used to be the `(group, name)` pair plus a section number that is
@@ -29,9 +36,13 @@ import configparser
 import contextlib
 import json
 import secrets
+from typing import TYPE_CHECKING
 
 from gnome_connection_manager.utils import crypto
 from gnome_connection_manager.utils.folders import parse_position
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 HOST_ID_BYTES = 4
 
@@ -103,10 +114,11 @@ def copy_name(name, taken):
 # enum, which is the check that catches the value drifting.
 ERASE_BINDING_AUTO = 0
 
-# Every option of a host's own: those `load_host_from_ini` reads and `save_host_to_ini`
-# writes, bar a connection type's settings, which have a dot (#228). One of neither is an
-# option this GCM does not know, such as one a newer GCM wrote, and `Host.unknown_options`
-# keeps it (#635). A new option of the host's goes in here, and two rules follow:
+# Every option of a host's own: those `load_host_from_ini` reads and a save writes, which
+# `host_record` and `host_section` make (#629), bar a connection type's settings, which have
+# a dot (#228). One of neither is an option this GCM does not know, such as one a newer GCM
+# wrote, and `Host.unknown_options` keeps it (#635). A new option of the host's goes in here,
+# and two rules follow:
 # - Left out, a load keeps it as an unknown one too, and a save then writes the text it read
 #   over whatever was set since.
 # - One that restates another is checked against it on load, as `read_commands` checks
@@ -315,6 +327,115 @@ def whole_number(cp, section, option, default):
         raise NotAWholeNumber(option) from None
 
 
+def host_record(host: Host) -> dict[str, str]:
+    """What people set on `host`, as the options its section holds, in the order a save writes
+    them (#629): plain data, which `host_section` makes the section of and `save_host_to_ini`
+    puts into a configuration.
+
+    It holds neither `group`, which follows from the host's folder, nor `commands-json`, which
+    follows from `commands`: `host_section` adds both. `pass` is the host's password as it is,
+    which a save encrypts unless `kept_pass` gives its text, and `commands` is its text as it
+    was typed. Those two are not made into text here: a hand-built host holds None for both,
+    and a save has always failed on it (docs/PROBING.md), where `str()` would write the word
+    None. Every other value is the text `RawConfigParser.write` makes of it, so `True` and
+    `1` are written as they were.
+    """
+    record = {
+        "name": str(host.name),
+        "description": str(host.description),
+        "host": str(host.host),
+        "user": str(host.user),
+        "pass": host.password,
+        "private_key": str(host.private_key),
+        "port": str(host.port),
+        "tunnel": host.tunnel_as_string(),
+        "type": str(host.type),
+        "commands": host.commands,
+        "keepalive": str(host.keep_alive),
+        "font-color": str(host.font_color),
+        "back-color": str(host.back_color),
+        "x11": str(host.x11),
+        "agent": str(host.agent),
+        "compression": str(host.compression),
+        "compression-level": str(host.compressionLevel),
+        "extra_params": str(host.extra_params),
+        "log": str(host.log),
+        "backspace-key": str(host.backspace_key),
+        "delete-key": str(host.delete_key),
+        "term": str(host.term),
+        "commands-enabled": str(host.commands_enabled),
+        "id": str(host.id),
+        "folder": str(host.folder),
+    }
+    if host.position is not None:
+        record["position"] = str(host.position)
+    for option, value in host.type_settings.items():
+        record[option] = str(value)
+    # Only when set, as a position is: a host without them carries no empty options.
+    if host.before_command:
+        record["before-command"] = str(host.before_command)
+    if host.after_command:
+        record["after-command"] = str(host.after_command)
+    # Measured with v2.1.1, an older GCM reads a file holding it, names the host's tabs
+    # by name, and leaves it out when it saves, with the host's other options as they
+    # were, bar the password, which every save encrypts afresh (#349).
+    if host.tab_name:
+        record["tab-name"] = str(host.tab_name)
+    # Only when set, like tab-name (#452); an older GCM ignores it, not measured.
+    if host.prefix_keys:
+        record["prefix-keys"] = str(host.prefix_keys)
+    # v2.1.1 drops this the same way, measured (#350).
+    if host.tab_color:
+        record["tab-color"] = str(host.tab_color)
+    # Last, as the file had them: none of these is an option this GCM writes above (#635).
+    for option, value in host.unknown_options.items():
+        record[option] = str(value)
+    return record
+
+
+def kept_pass(host: Host, *, keep_unread: bool = True, stored: str | None = None) -> str | None:
+    """The `pass` text a save writes as it is, or None where it encrypts the host's password.
+
+    A password that could not be read is written back as the file had it, until one is typed
+    (#598). An export passes `keep_unread` False and gets none: its passwords are encrypted
+    with its own, and this text is not. `stored`, where given, is the `pass` line as it is, for
+    a save while GCM has no key to encrypt with: the host's password is not used then (#599).
+    The text may be empty, which is no reason to encrypt.
+    """
+    if stored is not None:
+        return stored
+    if host.unread_pass and not host.password:
+        return host.unread_pass if keep_unread else ""
+    return None
+
+
+def host_section(record: Mapping[str, str], *, group: str, stored: str) -> dict[str, str]:
+    """A host's section as a save writes it, made of its `record`: the options in the order of
+    `host_record`, with what follows from them put in (#629).
+
+    `group` comes first, then each option of `record`. `stored` is the `pass` text to write,
+    which the caller has from `kept_pass` or has encrypted. `commands` is written in the form an
+    older GCM reads, with `commands-json` after it where that form is not the same text.
+    """
+    section = {"group": group}
+    for option, value in record.items():
+        if option == "pass":
+            section[option] = stored
+        elif option == "commands":
+            # As an older GCM reads them. Where that form would not read back as they are, a
+            # backslash and an n or a carriage return coming back as a new line, or a space
+            # stripped from an end, they are written exactly as well, for a GCM that knows to
+            # read that first (#243). Under a name with no dot, as an option with one is a
+            # connection type's setting.
+            commands: str = legacy_commands(value)
+            section[option] = commands
+            if read_legacy_commands(commands.strip()) != value:
+                section["commands-json"] = json.dumps(value, ensure_ascii=False)
+        else:
+            section[option] = value
+    return section
+
+
 class HostUtils:
     @staticmethod
     def get_val(cp, section, name, default):
@@ -466,68 +587,16 @@ class HostUtils:
         encrypted with its own, and this text is not. `stored`, where given, is the `pass` line
         as it is, for a save while GCM has no key to encrypt with: `pwd` and the host's
         password are not used then (#599).
+
+        The options are `host_record`'s and `host_section`'s, the text of `pass` is
+        `kept_pass`'s, and `crypto.encrypt` is asked only where that gives none (#629).
         """
-        cp.set(section, "group", host.group)
-        cp.set(section, "name", host.name)
-        cp.set(section, "description", host.description)
-        cp.set(section, "host", host.host)
-        cp.set(section, "user", host.user)
-        if stored is not None:
-            cp.set(section, "pass", stored)
-        elif host.unread_pass and not host.password:
-            cp.set(section, "pass", host.unread_pass if keep_unread else "")
-        else:
-            cp.set(section, "pass", crypto.encrypt(pwd, host.password))
-        cp.set(section, "private_key", host.private_key)
-        cp.set(section, "port", host.port)
-        cp.set(section, "tunnel", host.tunnel_as_string())
-        cp.set(section, "type", host.type)
-        # As an older GCM reads them. Where that form would not read back as they are, a
-        # backslash and an n or a carriage return coming back as a new line, or a space
-        # stripped from an end, they are written exactly as well, for a GCM that knows to
-        # read that first (#243). Under a name with no dot, as an option with one is a
-        # connection type's setting.
-        commands = legacy_commands(host.commands)
-        cp.set(section, "commands", commands)
-        if read_legacy_commands(commands.strip()) != host.commands:
-            cp.set(section, "commands-json", json.dumps(host.commands, ensure_ascii=False))
-        cp.set(section, "keepalive", host.keep_alive)
-        cp.set(section, "font-color", host.font_color)
-        cp.set(section, "back-color", host.back_color)
-        cp.set(section, "x11", host.x11)
-        cp.set(section, "agent", host.agent)
-        cp.set(section, "compression", host.compression)
-        cp.set(section, "compression-level", host.compressionLevel)
-        cp.set(section, "extra_params", host.extra_params)
-        cp.set(section, "log", host.log)
-        cp.set(section, "backspace-key", host.backspace_key)
-        cp.set(section, "delete-key", host.delete_key)
-        cp.set(section, "term", host.term)
-        cp.set(section, "commands-enabled", host.commands_enabled)
-        cp.set(section, "id", host.id)
-        cp.set(section, "folder", host.folder)
-        if host.position is not None:
-            cp.set(section, "position", str(host.position))
-        for option, value in host.type_settings.items():
-            cp.set(section, option, value)
-        # Only when set, as a position is: a host without them carries no empty options.
-        if host.before_command:
-            cp.set(section, "before-command", host.before_command)
-        if host.after_command:
-            cp.set(section, "after-command", host.after_command)
-        # Measured with v2.1.1, an older GCM reads a file holding it, names the host's tabs
-        # by name, and leaves it out when it saves, with the host's other options as they
-        # were, bar the password, which every save encrypts afresh (#349).
-        if host.tab_name:
-            cp.set(section, "tab-name", host.tab_name)
-        # Only when set, like tab-name (#452); an older GCM ignores it, not measured.
-        if host.prefix_keys:
-            cp.set(section, "prefix-keys", host.prefix_keys)
-        # v2.1.1 drops this the same way, measured (#350).
-        if host.tab_color:
-            cp.set(section, "tab-color", host.tab_color)
-        # Last, as the file had them: none of these is an option this GCM writes above (#635).
-        for option, value in host.unknown_options.items():
+        group = host.group
+        record = host_record(host)
+        text = kept_pass(host, keep_unread=keep_unread, stored=stored)
+        if text is None:
+            text = crypto.encrypt(pwd, host.password)
+        for option, value in host_section(record, group=group, stored=text).items():
             cp.set(section, option, value)
 
     @staticmethod

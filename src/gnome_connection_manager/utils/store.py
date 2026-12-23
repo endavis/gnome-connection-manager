@@ -1,11 +1,14 @@
-"""gcm.conf's options, as plain data first and text second (#629).
+"""gcm.conf, what a load reads from it and what a save writes to it, as plain data first and
+text second (#629).
 
-So far this holds the options, `[options]` and `[window]`: what a load reads, `read_options`,
-and what a save writes, `options_written` and `write_options`. A save's options are first
-plain data, section by section and option by option, and only then text in a
-`RawConfigParser`, so that what a save writes can be compared before it is written (the work
-that follows, #612). Hosts, folders, shortcuts, snippets and import and export come into it in
-the second part of #629.
+The store holds the options, `[options]` and `[window]`; the commands' keys and the snippets
+that have one, `[shortcuts]` and `[snippet ...]`; and the hosts with the folders they are
+filed under, `[host ...]` and `[folder ...]`. A load takes the file as `configfile` read it
+and gives back what it found: `read_options`, `read_shortcuts` and `read_hosts`. A save is
+first plain data, section by section and option by option: `options_written` for the options,
+`records_written` for the rest, as `Records`. Only then is it text in a `RawConfigParser`,
+`write_options` and `write_records`, so that what a save writes can be compared before it is
+written (the work that follows, #612). Import and export come into it in the last part of #629.
 
 `CONFIG_OPTIONS` is each option's place: the attribute of `conf` in app.py it fills, its
 section and option, and the type it is read as. A load goes through it in its order. A save
@@ -13,19 +16,30 @@ writes the options in the order it always has, which is not the table's, so that
 gcm.conf moves; `tests/test_store.py` holds each where it is.
 
 Pure of GTK and of configuration globals, as `configfile` is: the values and the window are
-arguments, and nothing here shows a message. What could not be read comes back as data,
-`OptionsRead.unread`, and its caller says so. So it is tested directly, with no `gi` stub.
+arguments, and nothing here shows a message or writes a log line. What could not be read comes
+back as data, `OptionsRead.unread` and `HostsRead.sections`, and its caller says so. The
+encryption of a password is an argument too, `encrypt`, which the caller gives the key to. So
+it is tested directly, with no `gi` stub.
 """
 
 from __future__ import annotations
 
+import configparser
 from typing import TYPE_CHECKING, NamedTuple
 
 from gnome_connection_manager.utils import configfile
+from gnome_connection_manager.utils import snippets as snippetlib
+from gnome_connection_manager.utils.folders import SECTION_PREFIX as FOLDER_PREFIX
+from gnome_connection_manager.utils.folders import FolderTree, number, path_in
+from gnome_connection_manager.utils.hosts import HostUtils, host_record, host_section, kept_pass
+from gnome_connection_manager.utils.shortcuts import bound_key, parse_custom_keys
 
 if TYPE_CHECKING:
-    import configparser
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+
+    from gnome_connection_manager.utils.folders import Folder
+    from gnome_connection_manager.utils.hosts import Host
+    from gnome_connection_manager.utils.snippets import Snippet
 
 # Every option stored in gcm.conf: (conf attribute, section, option, type).
 # Keep this in step with the `conf` defaults in app.py and with `options_written`.
@@ -102,6 +116,66 @@ class WindowState(NamedTuple):
     maximized: bool  # saved as no size, -1, which the next start opens maximized
 
 
+class Shortcuts(NamedTuple):
+    """What a load found of the keys: what each key sends, and the commands with none."""
+
+    # By key. A command is the very list the caller gave for it, never a copy: the rest of
+    # GCM reads `command[0]` and tells it from a snippet by `isinstance(x, list)`.
+    bound: dict[str, list[str] | Snippet]
+    unbound: set[str]  # the commands whose line has nothing after the `=`
+    snippets: list[Snippet]  # the whole library, a snippet with no key too
+    keys: dict[str, bytes]  # [keys]: what each key feeds the terminal, bar those refused
+
+
+class HostSection(NamedTuple):
+    """A `[host ...]` section a load went through, and whether it could be read."""
+
+    name: str
+    options: int  # how many it holds, [DEFAULT]'s included, as the trace line of a refusal counts
+    unread: configfile.UnreadHost | None  # why it was refused, None where it was read
+
+
+class HostsRead(NamedTuple):
+    """What a load found of the hosts and the folders they are filed under.
+
+    The counts say what was repaired, and not which hosts: a `Host` carries the stored
+    password, and CodeQL taints every attribute read off one, naming included, so the caller
+    that logs them has only numbers.
+    """
+
+    groups: dict[str, list[Host]]  # by the folder's path, as `sync_folders` files them
+    folders: FolderTree
+    sections: list[HostSection]  # every `[host ...]`, in the file's order
+    unread: list[configfile.UnreadHost]  # those among them that were refused, in that order
+    stored: dict[str, str]  # each host's `pass` text as the file had it, by the id it has now
+    reassigned: int  # hosts given a new id for repeating one
+    unread_texts: int  # hosts whose stored `pass` text could not be read
+    fixes: int  # problems repaired in the folder tree
+    renamed: list[
+        tuple[Host, str]
+    ]  # hosts renamed for repeating a name in their folder, and the name each had
+
+
+class Records(NamedTuple):
+    """What a save writes of the folders, hosts, shortcuts and snippets, as plain data.
+
+    Each record is `{option: text}`, in the order its section is written, and keyed by what
+    names it. Nothing is encrypted yet: `hosts` holds the plain passwords, and `kept` the
+    texts that are written as they are, in place of an encryption. A host has no `group` and
+    no `commands-json` here, as they follow from the rest and `write_servers` makes them. So
+    two saves can be compared before either is text (#612).
+    """
+
+    folders: dict[str, dict[str, str]]  # by folder id, as `FolderTree.records` gives them
+    hosts: dict[str, dict[str, str]]  # as `host_record` gives them, `pass` the plain password
+    kept: dict[str, str]  # the `pass` texts written as they are, by the host's key in `hosts`
+    # {command: key}, "" for no key, in the order written. A snippet with a key stands in it as
+    # `snippet <id>`, marking where its `shortcutN` and `commandN` pair is written, as no
+    # command's name has a space.
+    shortcuts: dict[str, str]
+    snippets: dict[str, dict[str, str]]  # by snippet id, as `snippets.records` gives them
+
+
 def read_options(
     config: configparser.RawConfigParser, defaults: Mapping[str, object], title: str
 ) -> OptionsRead:
@@ -130,6 +204,175 @@ def read_options(
                 settings.append(problem)
     values["APP_TITLE"] = values["APP_TITLE"] or title
     return OptionsRead(values, unread, settings)
+
+
+def bind_snippet_keys(bound: dict[str, list[str] | Snippet], library: Iterable[Snippet]) -> None:
+    """Put each snippet with a key into `bound`, a shortcuts table, under its key (#240).
+
+    After the built-in commands, so that a snippet keeps a key one of them also has, as
+    the custom command it replaced did.
+    """
+    for snippet in library:
+        if snippet.key:
+            bound[snippet.key] = snippet
+
+
+def read_shortcuts(
+    config: configparser.RawConfigParser,
+    commands: Iterable[tuple[str, list[str], str]],
+    reserved: Collection[str],
+) -> Shortcuts:
+    """Read what each key sends, from `[shortcuts]`, the snippets and `[keys]`.
+
+    `commands` is each command with the list that names it and its default key, in the order
+    their keys are written. A command is bound to the key gcm.conf gives it, else to its
+    default. A line with nothing after the `=` gives it no key: it goes in `Shortcuts.unbound`
+    instead, for `Shortcuts.bound`, keyed by the key, could not hold two such commands (#419).
+    `reserved` is the accelerators GCM registers on the window itself, which a `[keys]` entry
+    may not take, as it would never reach the terminal.
+    """
+    bound: dict[str, list[str] | Snippet] = {}
+    unbound: set[str] = set()
+    for command, name, default in commands:
+        try:
+            value: str | None = config.get("shortcuts", command)
+        except (configparser.NoSectionError, configparser.NoOptionError):
+            value = None
+        key = bound_key(value, default)
+        if key:
+            bound[key] = name
+        else:
+            unbound.add(command)
+    # Custom commands are snippets now, taken from [shortcuts] once (#240).
+    library = snippetlib.load(config)
+    library += snippetlib.migrate(config, library)
+    snippetlib.drop_repeated_keys(library)
+    bind_snippet_keys(bound, library)
+    try:
+        entries = dict(config.items("keys"))
+    except configparser.NoSectionError:
+        entries = {}  # pragma: no mutate -- parse_custom_keys reads None as no entries
+    return Shortcuts(
+        bound, unbound, library, parse_custom_keys(entries, set(bound) | set(reserved))
+    )
+
+
+def sync_folders(
+    groups: dict[str, list[Host]], folders: FolderTree
+) -> dict[str, list[Folder | Host]]:
+    """Bind every host to a folder record, rebuild `groups` from the result, and return
+    each folder's children in the order the tree draws them.
+
+    Every edit to the host list -- the dialog, delete, duplicate, import, a drag --
+    changes `groups` or a folder record and then calls updateTree, so doing this there
+    keeps those callers simple. A folder whose last host has gone stays: folders are
+    records now, not a side effect of some host's path. Positions are renumbered here
+    too, so a host that left a folder leaves no gap and one that arrived without a
+    position gets one -- see `number` for when a folder keeps positions at all.
+
+    `groups` is changed in place, as the rest of GCM holds that very dictionary.
+    """
+    hosts = [host for group_hosts in groups.values() for host in group_hosts]
+    folders.bind(hosts)
+    groups.clear()
+    for host in hosts:
+        groups.setdefault(host.group, []).append(host)
+    contents = folders.contents(hosts)
+    for order in contents.values():
+        number(order)
+    return contents
+
+
+def refile_ambiguous_hosts(groups: Mapping[str, list[Host]], ambiguous: Collection[str]) -> None:
+    """Forget a folder id that named two folder records in the file (#161).
+
+    The id cannot say which record a host meant, but the `group` path saved beside it
+    can: with the id cleared, FolderTree.bind files the host by that path instead.
+    """
+    for hosts in groups.values():
+        for host in hosts:
+            if host.folder in ambiguous:
+                host.folder = ""
+
+
+def read_hosts(
+    reading: configfile.Reading, *, passphrase: str, also: str | None, legacy: bool
+) -> HostsRead:
+    """Read every `[host ...]` section, file the hosts under their folders and repair what a
+    hand merge leaves behind, which reads without loss.
+
+    A section that cannot be read comes back as a `HostSection` with its `UnreadHost`, as the
+    file has it, and the others go on: a save puts it back (#499). `passphrase` reads each
+    host's password, and `also` is a second one tried where it does not (#599), as
+    `HostUtils.load_host_from_ini` takes them. `legacy` is whether the file predates the v2
+    format of a password, which for gcm.conf is `conf.VERSION == 0`.
+
+    In this order, each step after the one before it: the repeated ids are told apart in the
+    order of `groups`, and the hosts' `pass` texts are kept by the id each has then; hosts
+    left with an unreadable one are counted; the folder ids that named two records are
+    forgotten, the folder tree read and repaired, and the hosts filed in it; and last the
+    names that repeat within a folder are told apart, in the file's order.
+    """
+    config = reading.config
+    groups: dict[str, list[Host]] = {}
+    read: list[Host] = []
+    texts: list[str] = []
+    unread: list[configfile.UnreadHost] = []
+    sections: list[HostSection] = []
+    for section in config.sections():
+        if not section.startswith(configfile.HOST_PREFIX):
+            continue
+        options = len(config.options(section))
+        try:
+            host = HostUtils.load_host_from_ini(
+                config, section, passphrase, legacy=legacy, also=also
+            )
+            if host.group not in groups:
+                groups[host.group] = []
+            groups[host.group].append(host)
+            read.append(host)
+            texts.append(config.get(section, "pass"))
+            sections.append(HostSection(section, options, None))
+        except (configparser.Error, ValueError, AttributeError) as error:
+            # Only the error's class is kept, as its message may quote a value, a password
+            # among them (#511, #513).
+            refused = configfile.UnreadHost(
+                section,
+                {k: v for k, v in config.items(section) if k not in config.defaults()},
+                type(error).__name__,
+                getattr(error, "option", ""),
+            )
+            unread.append(refused)
+            sections.append(HostSection(section, options, refused))
+
+    # Only now is the whole list known, so only now can a repeated id be seen. A
+    # record with no id of its own already has one by this point -- Host mints it.
+    reassigned = HostUtils.ensure_unique_ids(h for hs in groups.values() for h in hs)
+    # By the id each host has now, once the repeated ones are told apart.
+    stored = {host.id: text for host, text in zip(read, texts, strict=True)}
+
+    unread_texts = sum(1 for filed in groups.values() for host in filed if host.unread_pass)
+
+    refile_ambiguous_hosts(groups, reading.ambiguous_folders)
+    # A config written before ADR-0002 has no folder sections: the tree starts empty
+    # and sync_folders builds it from the hosts' group paths.
+    folders, fixes = FolderTree.load(config)
+    sync_folders(groups, folders)
+    # Once every host is filed, so that the hosts of two folders repair merged are
+    # compared together, and in the file's order, whose first keeps its name: `groups`
+    # is keyed by the group read, which bind can overrule with the folder id (#351).
+    renamed = HostUtils.ensure_unique_names(read)
+    return HostsRead(
+        groups,
+        folders,
+        sections,
+        unread,
+        stored,
+        len(reassigned),
+        unread_texts,
+        len(fixes),
+        renamed,
+    )
 
 
 def options_written(
@@ -248,3 +491,156 @@ def write_options(
     # the default used in its place, rather than the default replacing it (#173).
     current = {(section, option): values[attr] for attr, section, option, _kind in CONFIG_OPTIONS}
     return configfile.put_back_unread(config, unread, current)
+
+
+def server_records(
+    groups: Mapping[str, Iterable[Host]],
+    folders: FolderTree,
+    *,
+    stored: Mapping[str, str] | None = None,
+    keep_unread: bool = True,
+) -> Records:
+    """The folders and the hosts as a save writes them, as data (#629): the folders as
+    `FolderTree.records` gives them and each host as `host_record`, in the order of `groups`.
+
+    A host is keyed by its id. Two hosts of one id are both kept, as writing both into a
+    configuration lost neither: the second takes the key `configfile.free_name` finds, and its
+    `id` option is what it was. Where a host's `pass` is a text written as it is and not the
+    encryption of its password, `hosts.kept_pass` says which, and `Records.kept` holds it.
+
+    `stored`, where given, is each host's `pass` text by its id. It is given while the key file
+    gives no key, so that no password is encrypted under a key it does not hold: each host's
+    `pass` line is then what the file had, or empty for a host with none, and a password typed
+    in this session is not saved (#599). `keep_unread` False is an export's: it holds no text
+    it could not read.
+    """
+    host_records: dict[str, dict[str, str]] = {}
+    kept: dict[str, str] = {}
+    taken: set[str] = set()
+    for filed in groups.values():
+        for host in filed:
+            key = configfile.free_name(host.id, taken)
+            taken.add(key)
+            host_records[key] = host_record(host)
+            text = kept_pass(
+                host,
+                keep_unread=keep_unread,
+                stored=None if stored is None else stored.get(host.id, host.unread_pass),
+            )
+            if text is not None:
+                kept[key] = text
+    return Records(folders.records(), host_records, kept, {}, {})
+
+
+def records_written(
+    groups: Mapping[str, Iterable[Host]],
+    folders: FolderTree,
+    shortcuts: Mapping[str, list[str] | Snippet],
+    unbound: Iterable[str],
+    snippets: Iterable[Snippet],
+    *,
+    stored: Mapping[str, str] | None = None,
+) -> Records:
+    """Everything a save writes but the options, as data: `server_records`, and with it the
+    `[shortcuts]` and the snippets (#629).
+
+    `shortcuts` is the table of keys as `read_shortcuts` gives it, `unbound` the commands with
+    no key, and `snippets` the library. Two snippets of one id raise `DuplicateSectionError`,
+    as writing both did.
+    """
+    written: dict[str, str] = {}
+    for key, bound in shortcuts.items():
+        if isinstance(bound, list):
+            written[bound[0]] = key
+        else:
+            # A snippet with a key, written as the custom command it was as well, for an older
+            # GCM to read. migrate() knows the copy by its key (#240).
+            written[snippetlib.SECTION_PREFIX + bound.id] = key
+    # A command without a key as `<command> =`, which a load reads as no key, where no line at
+    # all is its default (#419).
+    for command in sorted(unbound):
+        written.setdefault(command, "")
+    return server_records(groups, folders, stored=stored)._replace(
+        shortcuts=written, snippets=snippetlib.records(snippets)
+    )
+
+
+def shortcut_options(
+    shortcuts: Mapping[str, str], snippets: Mapping[str, Mapping[str, str]]
+) -> dict[str, str]:
+    """The options of `[shortcuts]` as a save writes them, in order, from `Records.shortcuts`.
+
+    A command is `<command> = <key>`. A snippet with a key, which `Records.shortcuts` marks as
+    `snippet <id>`, is the pair an older GCM reads as a custom command: `shortcutN` with the key
+    the entry has, and `commandN` with the text of the snippet's record in `snippets`, numbered
+    from 1 in that order. The key is the entry's, not the snippet's record's, which joins a key
+    written on two lines.
+    """
+    options: dict[str, str] = {}
+    pair = 1
+    for command, key in shortcuts.items():
+        if command.startswith(snippetlib.SECTION_PREFIX):
+            snippet = snippets[command[len(snippetlib.SECTION_PREFIX) :]]
+            options[f"shortcut{pair}"] = key
+            options[f"command{pair}"] = snippetlib.legacy_encode(snippetlib.decode(snippet["text"]))
+            pair += 1
+        else:
+            options[command] = key
+    return options
+
+
+def write_servers(
+    config: configparser.RawConfigParser, records: Records, encrypt: Callable[[str], str]
+) -> None:
+    """Write the folders and the hosts of `records` into `config`: `[folder <id>]` for each
+    folder, then `[host N]` for each host from 1.
+
+    The `group` of a host is the path of its folder in `records.folders`, as `path_for` gives
+    it, so that no host is written with a group that disagrees with its folder. Its `pass` is
+    the text in `records.kept` where there is one, and else `encrypt` of its password, which
+    is asked once for each host that needs it, in order. `add_section` is the plain one, so a
+    section left in `config` raises rather than being written into twice.
+    """
+    for folder_id, options in records.folders.items():
+        section = FOLDER_PREFIX + folder_id
+        config.add_section(section)
+        for option, text in options.items():
+            config.set(section, option, text)
+    for host_number, (key, record) in enumerate(records.hosts.items(), 1):
+        section = f"{configfile.HOST_PREFIX}{host_number}"
+        config.add_section(section)
+        stored = records.kept[key] if key in records.kept else encrypt(record["pass"])
+        group = path_in(records.folders, record["folder"])
+        for option, text in host_section(record, group=group, stored=stored).items():
+            config.set(section, option, text)
+
+
+def write_records(
+    config: configparser.RawConfigParser,
+    records: Records,
+    unread: list[configfile.UnreadHost],
+    encrypt: Callable[[str], str],
+) -> None:
+    """Write everything of `records` into `config`, in the order of a save: the folders and
+    the hosts (`write_servers`), the hosts gcm.conf has that GCM could not read, `[shortcuts]`,
+    and `[snippet <id>]` for each snippet.
+
+    `unread` is `HostsRead.unread` from the load, kept as they are (#499): a save renumbers
+    the hosts, so each goes after them, under the next free number. `add_section` is the plain
+    one here too.
+    """
+    write_servers(config, records, encrypt)
+    configfile.put_back_hosts(config, unread, len(records.hosts) + 1)
+    config.add_section("shortcuts")
+    for option, text in shortcut_options(records.shortcuts, records.snippets).items():
+        # A command without a key comes last, and only one that no line has yet gets one: a
+        # `[DEFAULT]` section naming the command gives `[shortcuts]` that option already, as
+        # `has_option` counts it, and the line is left out as it always was (#419).
+        if text == "" and config.has_option("shortcuts", option):
+            continue
+        config.set("shortcuts", option, text)
+    for snippet_id, options in records.snippets.items():
+        section = snippetlib.SECTION_PREFIX + snippet_id
+        config.add_section(section)
+        for option, text in options.items():
+            config.set(section, option, text)

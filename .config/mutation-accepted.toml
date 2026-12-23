@@ -33,3 +33,57 @@ diff = '''
 -    with os.fdopen(handle, "w", encoding="utf-8") as f:
 +    with os.fdopen(handle, "w", encoding="UTF-8") as f:
 '''
+
+[[accepted]]
+module = "gnome_connection_manager.utils.hosts"
+function = "x_host_section"
+reason = "json.dumps tests `if ensure_ascii:`, so None, like False, leaves non-ASCII text as it is: both give the same text for a list of `é`, `日本` and `plain`, measured."
+diff = '''
+-                section["commands-json"] = json.dumps(value, ensure_ascii=False)
++                section["commands-json"] = json.dumps(value, ensure_ascii=None)
+'''
+
+[[accepted]]
+module = "gnome_connection_manager.utils.store"
+function = "x_write_records"
+reason = "Nothing in [shortcuts] is written twice, so `has_option(\"shortcuts\", option)` is true only where [DEFAULT] has the option, which is all `has_option(None, option)` asks: both are true for an option [DEFAULT] names and false for one it does not, measured."
+diff = '''
+-        if text == "" and config.has_option("shortcuts", option):
++        if text == "" and config.has_option(None, option):
+'''
+
+[[accepted]]
+module = "gnome_connection_manager.utils.store"
+function = "x_read_hosts"
+reason = "RawConfigParser lowercases an option's name before it looks it up (`optionxform`), so `PASS` reads the `pass` option: both gave `abc` for a section holding `Pass = abc`, measured."
+diff = '''
+-            texts.append(config.get(section, "pass"))
++            texts.append(config.get(section, "PASS"))
+'''
+
+[[accepted]]
+module = "gnome_connection_manager.utils.store"
+function = "x_read_hosts"
+reason = "`read` and `texts` are appended to together, and the `pass` text appended is the one `load_host_from_ini` has just read, so the two are one length and `strict` has nothing to refuse."
+diff = '''
+-    stored = {host.id: text for host, text in zip(read, texts, strict=True)}
++    stored = {host.id: text for host, text in zip(read, texts, strict=None)}
+'''
+
+[[accepted]]
+module = "gnome_connection_manager.utils.store"
+function = "x_read_hosts"
+reason = "`read` and `texts` are appended to together, and the `pass` text appended is the one `load_host_from_ini` has just read, so the two are one length and `strict` has nothing to refuse."
+diff = '''
+-    stored = {host.id: text for host, text in zip(read, texts, strict=True)}
++    stored = {host.id: text for host, text in zip(read, texts, )}
+'''
+
+[[accepted]]
+module = "gnome_connection_manager.utils.store"
+function = "x_read_hosts"
+reason = "`read` and `texts` are appended to together, and the `pass` text appended is the one `load_host_from_ini` has just read, so the two are one length and `strict` has nothing to refuse."
+diff = '''
+-    stored = {host.id: text for host, text in zip(read, texts, strict=True)}
++    stored = {host.id: text for host, text in zip(read, texts, strict=False)}
+'''

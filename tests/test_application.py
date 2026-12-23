@@ -11,6 +11,8 @@ from pathlib import Path
 
 import pytest
 
+from gnome_connection_manager.utils.shortcuts import parse_custom_keys
+
 
 class TerminalStub:
     def __init__(self):
@@ -634,7 +636,7 @@ def test_a_custom_key_on_an_application_accelerator_is_refused(app_module):
     reserved = set(app_module.RESERVED_ACCELERATORS)
     assert "CTRL+SHIFT+U" in reserved, "cluster mode is an accelerator a console never gets first"
 
-    accepted = app_module.parse_custom_keys({"CTRL+SHIFT+U": "\\n"}, reserved=reserved)
+    accepted = parse_custom_keys({"CTRL+SHIFT+U": "\\n"}, reserved=reserved)
 
     assert accepted == {}
 
@@ -643,7 +645,7 @@ def test_a_custom_key_on_one_a_console_is_given_first_is_accepted(app_module):
     """The console gets Ctrl+R before the accelerator does, so a sequence on it is sent (#419)."""
     reserved = set(app_module.RESERVED_ACCELERATORS)
 
-    accepted = app_module.parse_custom_keys({"CTRL+R": "\\x1b[A", "F9": "\\n"}, reserved=reserved)
+    accepted = parse_custom_keys({"CTRL+R": "\\x1b[A", "F9": "\\n"}, reserved=reserved)
 
     assert accepted == {"CTRL+R": b"\x1b[A", "F9": b"\n"}
 

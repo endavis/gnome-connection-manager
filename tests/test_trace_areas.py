@@ -6,7 +6,9 @@ a marker nobody could mistake and asserts it is nowhere in the output.
 """
 
 import ast
+import configparser
 import io
+import logging
 import re
 import types
 from pathlib import Path
@@ -27,6 +29,22 @@ def out():
     trace.configure({"GCM_TRACE": "all"}, stream=stream)
     yield stream
     trace.configure({})
+
+
+@pytest.fixture
+def logged(out):
+    """What GCM logs, as `<LEVEL> <message>` into the buffer `out` holds, so that its lines and
+    the trace's come in one stream, in the order they happen. The logger is the process's, so
+    its handler and its level go back after."""
+    logger = logging.getLogger(trace.ROOT_LOGGER)
+    handler = logging.StreamHandler(out)
+    handler.setFormatter(logging.Formatter("%(levelname)s %(message)s"))
+    level = logger.level
+    logger.setLevel(logging.DEBUG)
+    logger.addHandler(handler)
+    yield
+    logger.removeHandler(handler)
+    logger.setLevel(level)
 
 
 def lines(stream: io.StringIO) -> list[str]:
@@ -391,7 +409,6 @@ def test_a_refused_host_is_named_by_section_and_class_not_by_value(
     conf_file.write_text(f"[host 7]\nname = {SECRET}\nport = {SECRET}\n", encoding="utf-8")
     monkeypatch.setattr(app_module, "CONFIG_FILE", str(conf_file))
     monkeypatch.setattr(app_module, "get_password", lambda: "")
-    monkeypatch.setattr(app_module, "sync_folders", lambda: {})
     wmain = object.__new__(app_module.Wmain)
 
     try:
@@ -402,6 +419,75 @@ def test_a_refused_host_is_named_by_section_and_class_not_by_value(
     text = out.getvalue()
     assert "load: host section [host 7] refused, NoOptionError, 2 option(s)" in text
     assert SECRET not in text
+
+
+A_FILE_WITH_EACH_THING_A_LOAD_FINDS = """\
+[options]
+version = 1
+
+[folder f1]
+name = a/b
+
+[host 1]
+id = twin
+group = ops
+name = alpha
+host = one.example.com
+user = netops
+pass =
+
+[host 2]
+group = ops
+name = broken
+host = two.example.com
+user = netops
+
+[host 3]
+id = twin
+group = ops
+name = beta
+host = three.example.com
+user = netops
+pass =
+
+[host 4]
+group = ops
+name = alpha
+host = four.example.com
+user = netops
+pass = stored under a key this one is not
+"""
+
+
+def test_a_load_says_what_it_found_in_this_order(
+    app_module, monkeypatch, tmp_path, out, logged
+) -> None:
+    """The log's lines and the trace's, a section at a time and then in counts, as someone
+    reading them would see them (#513, #629). One file holds a refused host between two read
+    ones, a repeated host id, a password the key does not read, a folder named with a `/` and
+    a repeated name in one folder, and each count comes only where it is not 0."""
+    config_file = tmp_path / "gcm.conf"
+    config_file.write_text(A_FILE_WITH_EACH_THING_A_LOAD_FINDS, encoding="utf-8")
+    key_file = tmp_path / "keyfile"
+    key_file.write_text("the key", encoding="utf-8")
+    monkeypatch.setattr(app_module, "CONFIG_FILE", str(config_file))
+    monkeypatch.setattr(app_module, "KEY_FILE", str(key_file))
+    monkeypatch.setenv("USER", "tester")
+    app_module.load_encryption_key()
+
+    object.__new__(app_module.Wmain).loadConfig()
+
+    assert lines(out) == [
+        "config: load: host section [host 1] read",
+        "ERROR Invalid entry in configuration file: [host 2] NoOptionError",
+        "config: load: host section [host 2] refused, NoOptionError, 4 option(s)",
+        "config: load: host section [host 3] read",
+        "config: load: host section [host 4] read",
+        "WARNING Reassigned 1 duplicate host id(s)",
+        "WARNING Could not read 1 stored password(s); each is kept as it is",
+        "WARNING Repaired 1 problem(s) in the folder tree",
+        "WARNING Renamed 1 host(s) that repeated a name in their folder",
+    ]
 
 
 # -- notifications ----------------------------------------------------------------------
@@ -495,6 +581,89 @@ def test_a_save_names_the_sections_it_writes_and_drops_and_no_value(
     assert SECRET not in out.getvalue()
 
 
+A_FILE_WITH_HOSTS_AND_AN_OPTION_A_SAVE_PUTS_BACK = f"""\
+[options]
+buffer-lines = {SECRET}
+
+[keys]
+SHIFT+RETURN = \\n
+
+[host 1]
+group = ops
+name = alpha
+host = one.example.com
+user = netops
+pass =
+
+[host 2]
+group = ops
+name = refused-one
+host = two.example.com
+user = netops
+
+[host 3]
+group = dev
+name = beta
+host = three.example.com
+user = netops
+pass =
+
+[host 4]
+group = dev
+name = refused-two
+host = four.example.com
+pass =
+
+[host 5]
+group = dev
+name = gamma
+host = five.example.com
+user = netops
+pass =
+"""
+
+
+def test_a_save_counts_the_hosts_it_writes_and_those_it_puts_back(
+    app_module, monkeypatch, tmp_path, out
+) -> None:
+    """Three counts, each a number of its own so that none can stand for another: the hosts
+    written, the refused hosts put back after them (#499) and the options put back as the file
+    had them (#173). The hosts put back are numbered after those written, not from 1 (#629)."""
+    config_file = tmp_path / "gcm.conf"
+    config_file.write_text(A_FILE_WITH_HOSTS_AND_AN_OPTION_A_SAVE_PUTS_BACK, encoding="utf-8")
+    monkeypatch.setattr(app_module, "CONFIG_FILE", str(config_file))
+    monkeypatch.setattr(app_module.crypto, "encrypt", lambda _passw, text: text)
+    wmain = object.__new__(app_module.Wmain)
+    wmain.hpMain = types.SimpleNamespace(get_position=lambda: 1)
+    wmain.wMain = types.SimpleNamespace(is_maximized=lambda: False)
+    wmain.get_collapsed_nodes = lambda: []
+    wmain.get_collapsed_folder_ids = lambda: []
+    wmain.loadConfig()
+    out.seek(0)
+    out.truncate()
+
+    wmain.writeConfig()
+
+    assert lines(out) == [
+        "config: save: 3 host(s) written, 2 refused host(s) put back, 1 unread option(s) put "
+        "back, sections carried: keys, options, window, shortcuts, sections dropped: none"
+    ]
+    saved = configparser.RawConfigParser()
+    saved.read(config_file, encoding="utf-8")
+    assert [
+        (section, saved.get(section, "name"))
+        for section in saved.sections()
+        if section.startswith("host ")
+    ] == [
+        ("host 1", "alpha"),
+        ("host 2", "beta"),
+        ("host 3", "gamma"),
+        ("host 4", "refused-one"),
+        ("host 5", "refused-two"),
+    ]
+    assert saved.get("options", "buffer-lines") == SECRET
+
+
 def test_gcm_started_with_the_config_area_traces_its_own_load(
     app_module, monkeypatch, tmp_path, capsys
 ) -> None:
@@ -508,7 +677,6 @@ def test_gcm_started_with_the_config_area_traces_its_own_load(
     monkeypatch.setattr(app_module, "groups", {})
     monkeypatch.setattr(app_module, "shortcuts", {})
     monkeypatch.setattr(app_module.crypto, "decrypt", lambda _pwd, value, **_kw: value)
-    monkeypatch.setattr(app_module, "sync_folders", lambda: {})
     monkeypatch.setattr(app_module, "sync_shortcut_accels", lambda: None)
     monkeypatch.setattr(app_module, "start_trace", lambda *_a: None)
     monkeypatch.setenv("GCM_TRACE", "config")

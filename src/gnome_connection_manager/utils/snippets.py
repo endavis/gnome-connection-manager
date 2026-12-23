@@ -17,18 +17,21 @@ holding a backslash and an n came back changed, measured. `migrate` reads the pa
 GCM always has, which is what it has been sending, and a save writes its copies the same
 way, for an older GCM to read as it always has.
 
+A save writes the library as data first: `records` gives each snippet as the options its
+section holds, and `save` puts them into a configuration (#629).
+
 Pure of GTK and of configuration globals, so it is tested directly.
 """
 
 from __future__ import annotations
 
+import configparser
 import json
 import secrets
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    import configparser
     from collections.abc import Collection, Iterable
 
 SECTION_PREFIX = "snippet "
@@ -137,17 +140,34 @@ def load(cp: configparser.RawConfigParser) -> list[Snippet]:
     return snippets
 
 
-def save(cp: configparser.RawConfigParser, snippets: Iterable[Snippet]) -> None:
-    """Write each snippet as a record. An empty key, folder or description is left out."""
+def records(snippets: Iterable[Snippet]) -> dict[str, dict[str, str]]:
+    """Each snippet as the options its section holds, keyed by id, in the order a save writes
+    them: `name` and `text`, then `key`, `folder` and `description` where not empty.
+
+    Plain data, which `save` puts into a configuration (#629). Two snippets of one id raise
+    `DuplicateSectionError`, as writing the second section into a configuration did: a
+    mapping by id would lose one of them without a word.
+    """
+    found: dict[str, dict[str, str]] = {}
     for snippet in snippets:
-        section = SECTION_PREFIX + snippet.id
-        cp.add_section(section)
-        cp.set(section, "name", one_line(snippet.name))
-        cp.set(section, "text", encode(snippet.text))
+        if snippet.id in found:
+            raise configparser.DuplicateSectionError(SECTION_PREFIX + snippet.id)
+        options = {"name": one_line(snippet.name), "text": encode(snippet.text)}
         for option in ("key", "folder", "description"):
             value = one_line(getattr(snippet, option))
             if value:
-                cp.set(section, option, value)
+                options[option] = value
+        found[snippet.id] = options
+    return found
+
+
+def save(cp: configparser.RawConfigParser, snippets: Iterable[Snippet]) -> None:
+    """Write each snippet as a record. An empty key, folder or description is left out."""
+    for snippet_id, options in records(snippets).items():
+        section = SECTION_PREFIX + snippet_id
+        cp.add_section(section)
+        for option, text in options.items():
+            cp.set(section, option, text)
 
 
 def legacy_commands(cp: configparser.RawConfigParser) -> list[tuple[str, str]]:
