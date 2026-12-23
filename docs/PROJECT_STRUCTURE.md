@@ -49,7 +49,7 @@ gnome-connection-manager/
 │           ├── remotefiles.py    # A host's files: its sftp:// address, sshfs mounts
 │           ├── shortcuts.py      # Custom keys, font scale, a snippet's key
 │           ├── snippets.py       # The snippet library
-│           ├── store.py          # gcm.conf's options as data, read into values and written from them
+│           ├── store.py          # gcm.conf as data: what a load reads, and what a save writes
 │           ├── tabcolors.py      # The colour a host's tabs and tree row are marked with
 │           ├── tabnames.py       # What a host's tab is called
 │           ├── trace.py          # GCM_TRACE: trace lines for drags and menus

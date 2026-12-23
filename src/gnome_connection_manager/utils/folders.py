@@ -18,6 +18,11 @@ subfolders and hosts together, and a folder whose children carry none is drawn i
 order -- as every folder was before ordering existed. ``number`` decides when positions
 are kept.
 
+A save writes the folders as data first: `FolderTree.records` gives each as the options its
+section holds, `save` puts them into a configuration, and `path_in` derives a folder's path
+from that data as `path_for` does from the tree, so that what is written can be compared
+before it is (#629).
+
 Pure: no GTK and no configuration globals, so it is tested directly rather than through
 the ``gi`` stub in tests/conftest.py.
 """
@@ -29,7 +34,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     import configparser
-    from collections.abc import Collection, Iterable
+    from collections.abc import Callable, Collection, Iterable, Mapping
 
     from gnome_connection_manager.utils.hosts import Host
 
@@ -167,6 +172,37 @@ def place(
     number(arranged(order, item, beside, after=after))
 
 
+def joined_path(folder_id: str, find: Callable[[str], tuple[str, str] | None]) -> str:
+    """The `/`-joined names from the top down, found from `folder_id` up through each parent.
+
+    `find` gives a folder's name and its parent's id, or None for an id that names no folder,
+    where the walk ends. `FolderTree.path_for` and `path_in` both walk through here, so that
+    the path a host is filed under and the one derived from a save's data cannot part.
+    """
+    names: list[str] = []
+    seen: set[str] = set()
+    # `seen` only matters for a tree that skipped repair(); a cycle must not hang.
+    while folder_id not in seen and (found := find(folder_id)) is not None:
+        seen.add(folder_id)
+        name, folder_id = found
+        names.append(name)
+    return SEPARATOR.join(reversed(names))
+
+
+def path_in(records: Mapping[str, Mapping[str, str]], folder_id: str) -> str:
+    """What `FolderTree.path_for` gives, from `FolderTree.records`' data instead of the tree.
+
+    So that a save's records alone say which path each host is written under, with no tree
+    beside them (#629): `records` is keyed by folder id, each with its `name` and `parent`.
+    """
+
+    def find(each: str) -> tuple[str, str] | None:
+        record = records.get(each)
+        return None if record is None else (record["name"], record["parent"])
+
+    return joined_path(folder_id, find)
+
+
 class FolderTree:
     """Every folder, keyed by id. A parent of `ROOT` means top level."""
 
@@ -209,15 +245,11 @@ class FolderTree:
 
     def path_for(self, folder_id: str) -> str:
         """The `/`-joined names from the top down: what `host.group` holds."""
-        names = []
-        seen = set()
-        # `seen` only matters for a tree that skipped repair(); a cycle must not hang.
-        while folder_id in self.folders and folder_id not in seen:
-            seen.add(folder_id)
-            folder = self.folders[folder_id]
-            names.append(folder.name)
-            folder_id = folder.parent
-        return SEPARATOR.join(reversed(names))
+        return joined_path(folder_id, self._name_and_parent)
+
+    def _name_and_parent(self, folder_id: str) -> tuple[str, str] | None:
+        folder = self.folders.get(folder_id)
+        return None if folder is None else (folder.name, folder.parent)
 
     def ensure_path(self, path: str) -> str:
         """The folder at `path`, creating any part of it that is missing.
@@ -394,15 +426,28 @@ class FolderTree:
             )
         return tree, tree.repair()
 
-    def save(self, cp: configparser.RawConfigParser) -> None:
+    def records(self) -> dict[str, dict[str, str]]:
+        """Each folder as the options its section holds, keyed by id, in the order a save
+        writes them: `name` and `parent`, then `position` and `tab-color` where set.
+
+        Plain data, which `save` puts into a configuration; `path_in` finds a folder's path
+        in it (#629).
+        """
+        records: dict[str, dict[str, str]] = {}
         for folder in self.folders.values():
-            section = SECTION_PREFIX + folder.id
-            cp.add_section(section)
-            cp.set(section, "name", folder.name)
-            cp.set(section, "parent", folder.parent)
+            options = {"name": folder.name, "parent": folder.parent}
             if folder.position is not None:
-                cp.set(section, "position", str(folder.position))
+                options["position"] = str(folder.position)
             # Only when set, as a host's is: measured with v2.1.1, an older GCM reads the
             # record and leaves it out of what it saves (#350).
             if folder.tab_color:
-                cp.set(section, "tab-color", folder.tab_color)
+                options["tab-color"] = folder.tab_color
+            records[folder.id] = options
+        return records
+
+    def save(self, cp: configparser.RawConfigParser) -> None:
+        for folder_id, options in self.records().items():
+            section = SECTION_PREFIX + folder_id
+            cp.add_section(section)
+            for option, text in options.items():
+                cp.set(section, option, text)

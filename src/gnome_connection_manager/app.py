@@ -46,7 +46,9 @@ Large by design. The window classes are wired to the glade file by handler name 
 mutable module globals, so splitting them relocates the coupling without reducing it.
 What does come out is pure logic, into `utils/`, as the crypto primitives, `Host` and
 `HostUtils`, the naming of session logs and the shortcut helpers did (#137 to #140), and as
-the key file (`utils/keyfile.py`) and the options of gcm.conf (`utils/store.py`) did (#629).
+the key file (`utils/keyfile.py`) and gcm.conf (`utils/store.py`) did (#629): the store reads
+the file into data and writes it from data, and `loadConfig` and `writeConfig` here keep the
+globals, the log lines and the dialogs.
 """
 
 import base64
@@ -181,7 +183,6 @@ from gnome_connection_manager.utils.folders import (  # noqa: E402  # gi pins
     FolderError,
     FolderTree,
     arranged,
-    number,
     place,
 )
 from gnome_connection_manager.utils.folders import ROOT as ROOT_FOLDER  # noqa: E402  # gi pins
@@ -196,13 +197,11 @@ from gnome_connection_manager.utils.shortcuts import (  # noqa: E402  # gi pins
     CONSOLE_FIRST_KEYS,
     FONT_SCALE_STEP,
     MODIFIER_KEY_NAMES,
-    bound_key,
     captured_key,
     clamp_font_scale,
     console_prefix_keys,
     format_prefix_keys,
     kept_bindings,
-    parse_custom_keys,
     parse_prefix_keys,
     preference_rows,
     prefix_step,
@@ -757,16 +756,10 @@ def menu_label(text):
     return text.replace("_", "__")
 
 
-def bind_snippet_keys(bound, library):
-    """Put each snippet with a key into `bound`, a shortcuts table, under its key (#240).
-
-    After the built-in commands, so that a snippet keeps a key one of them also has, as
-    the custom command it replaced did.
-    """
-    for snippet in library:
-        if snippet.key:
-            bound[snippet.key] = snippet
-
+# Put each snippet with a key into a shortcuts table, under its key (#240). After the built-in
+# commands, so that a snippet keeps a key one of them also has, as the custom command it
+# replaced did. A load does it in `store.read_shortcuts`; Preferences does it here.
+bind_snippet_keys = store.bind_snippet_keys
 
 ICON_PATH = str(Path(BASE_PATH) / "icon.png")
 
@@ -824,16 +817,11 @@ def sync_folders():
     records now, not a side effect of some host's path. Positions are renumbered here
     too, so a host that left a folder leaves no gap and one that arrived without a
     position gets one -- see `number` for when a folder keeps positions at all.
+
+    The work is `store.sync_folders`', on the two globals `groups` and `folders`, which stay
+    as they are: `groups` is changed in place, as the rest of GCM holds that dictionary.
     """
-    hosts = [host for group_hosts in groups.values() for host in group_hosts]
-    folders.bind(hosts)
-    groups.clear()
-    for host in hosts:
-        groups.setdefault(host.group, []).append(host)
-    contents = folders.contents(hosts)
-    for order in contents.values():
-        number(order)
-    return contents
+    return store.sync_folders(groups, folders)
 
 
 def configured_host(host, hosts):
@@ -908,18 +896,6 @@ REPORTED_HOSTS = 10
 def hosts_with_unread_pass() -> list[Host]:
     """The hosts whose stored password could not be read, and is kept as it was (#598)."""
     return [host for filed in groups.values() for host in filed if host.unread_pass]
-
-
-def refile_ambiguous_hosts(groups_by_path, ambiguous_folders):
-    """Forget a folder id that named two folder records in the file (#161).
-
-    The id cannot say which record a host meant, but the `group` path saved beside it
-    can: with the id cleared, FolderTree.bind files the host by that path instead.
-    """
-    for hosts in groups_by_path.values():
-        for host in hosts:
-            if host.folder in ambiguous_folders:
-                host.folder = ""
 
 
 def carried_config():
@@ -6019,30 +5995,6 @@ class Wmain(GladeComponent):
                 return True
         return False
 
-    def add_shortcut(
-        self,
-        cp: configparser.RawConfigParser,
-        scuts: dict,
-        command: str,
-        name: list[str],
-        default: str,
-        unbound: set[str],
-    ) -> None:
-        """Bind `command`, as `name`, in `scuts` to the key gcm.conf gives it, else to `default`.
-
-        A line with nothing after the `=` gives it no key: it goes in `unbound` instead,
-        for `scuts`, keyed by the key, could not hold two such commands (#419).
-        """
-        try:
-            value: str | None = cp.get("shortcuts", command)
-        except (configparser.NoSectionError, configparser.NoOptionError):
-            value = None
-        key = bound_key(value, default)
-        if key:
-            scuts[key] = name
-        else:
-            unbound.add(command)
-
     def report_unread_options(self):
         """Say which [options] values in gcm.conf could not be read (#173).
 
@@ -6249,106 +6201,60 @@ class Wmain(GladeComponent):
         unread_options = options_read.settings
 
         # setup shortcuts
-        scuts: dict = {}
-        unbound: set[str] = set()
-        for command, name, default in SHORTCUT_DEFAULTS:
-            self.add_shortcut(cp, scuts, command, name, default, unbound)
-
-        # shortcuts para cambiar consola1-consola9
-        for x in range(1, 10):
-            self.add_shortcut(
-                cp, scuts, f"console_{x}", globals()[f"_CONSOLE_{x}"], f"ALT+{x}", unbound
-            )
-        # Custom commands are snippets now, taken from [shortcuts] once (#240).
-        global snippets
-        snippets = snippetlib.load(cp)
-        snippets += snippetlib.migrate(cp, snippets)
-        snippetlib.drop_repeated_keys(snippets)
-        bind_snippet_keys(scuts, snippets)
-        global shortcuts, unbound_commands
-        shortcuts = scuts
-        unbound_commands = unbound
-
-        global custom_keys
-        try:
-            entries = dict(cp.items("keys"))
-        except configparser.NoSectionError:
-            entries = {}
-        custom_keys = parse_custom_keys(entries, set(scuts) | set(RESERVED_ACCELERATORS))
+        commands = [
+            *SHORTCUT_DEFAULTS,
+            # shortcuts para cambiar consola1-consola9
+            *((f"console_{x}", globals()[f"_CONSOLE_{x}"], f"ALT+{x}") for x in range(1, 10)),
+        ]
+        keys_read = store.read_shortcuts(cp, commands, RESERVED_ACCELERATORS)
+        global snippets, shortcuts, unbound_commands, custom_keys
+        snippets = keys_read.snippets
+        shortcuts = keys_read.bound
+        unbound_commands = keys_read.unbound
+        custom_keys = keys_read.keys
 
         # Leer lista de hosts
-        groups = {}
-        read = []
-        texts = []
-        unread_hosts = []
         passphrase, also = keyfile.reading_keys(
             get_username() or "", enc_passwd, bool(key_problem), conf.VERSION != 0
         )
-        for section in cp.sections():
-            if not section.startswith("host "):
-                continue
-            host = cp.options(section)
-            try:
-                host = HostUtils.load_host_from_ini(
-                    cp, section, passphrase, legacy=conf.VERSION == 0, also=also
-                )
+        hosts_read = store.read_hosts(
+            reading, passphrase=passphrase, also=also, legacy=conf.VERSION == 0
+        )
+        groups = hosts_read.groups
+        folders = hosts_read.folders
+        unread_hosts = hosts_read.unread
+        stored_texts = hosts_read.stored
+        renamed_hosts = hosts_read.renamed
 
-                if host.group not in groups:
-                    groups[host.group] = []
-
-                groups[host.group].append(host)
-                read.append(host)
-                texts.append(cp.get(section, "pass"))
+        # The store logs nothing: what it found is said here, in the order it found it, each
+        # section first and then each repair, where there was one.
+        for section in hosts_read.sections:
+            if section.unread is None:
                 # The section only: a host's name and fields are values (#513).
-                trace.note(trace.CONFIG, lambda: f"load: host section [{section}] read")  # noqa: B023  # note() calls the lambda at once, before the loop moves on
-            except (configparser.Error, ValueError, AttributeError) as e:
+                trace.note(trace.CONFIG, lambda: f"load: host section [{section.name}] read")  # noqa: B023  # note() calls the lambda at once, before the loop moves on
+            else:
                 # The section and the error's class; its message may quote a value, a
                 # password among them (#511, #513).
-                error_class = type(e).__name__
+                name, error_class = section.name, section.unread.reason
                 logger.error(
-                    "%s: [%s] %s", _("Invalid entry in configuration file"), section, error_class
+                    "%s: [%s] %s", _("Invalid entry in configuration file"), name, error_class
                 )
                 # `note` runs the lambda at once, so the loop's `section` is still this one.
                 refusal = trace.refused_host_line
-                options = len(cp.options(section))
-                trace.note(trace.CONFIG, lambda: refusal(section, error_class, options))  # noqa: B023  # note() calls the lambda at once, before the loop moves on
-                unread_hosts.append(
-                    configfile.UnreadHost(
-                        section,
-                        {k: v for k, v in cp.items(section) if k not in cp.defaults()},
-                        error_class,
-                        getattr(e, "option", ""),
-                    )
-                )
-
-        # Only now is the whole list known, so only now can a repeated id be seen. A
-        # record with no id of its own already has one by this point -- Host mints it.
-        reassigned = HostUtils.ensure_unique_ids(h for hs in groups.values() for h in hs)
-        if reassigned:
+                options = section.options
+                trace.note(trace.CONFIG, lambda: refusal(name, error_class, options))  # noqa: B023  # note() calls the lambda at once, before the loop moves on
+        if hosts_read.reassigned:
             # A count rather than which entries: a Host carries the stored password, and
             # CodeQL taints every attribute read off one, naming included.
-            logger.warning("Reassigned %d duplicate host id(s)", len(reassigned))
-        # By the id each host has now, once the repeated ones are told apart.
-        stored_texts = {host.id: text for host, text in zip(read, texts, strict=True)}
-
-        unread = hosts_with_unread_pass()
-        if unread:
+            logger.warning("Reassigned %d duplicate host id(s)", hosts_read.reassigned)
+        if hosts_read.unread_texts:
             # A count, for the same reason.
             logger.warning(
-                "Could not read %d stored password(s); each is kept as it is", len(unread)
+                "Could not read %d stored password(s); each is kept as it is",
+                hosts_read.unread_texts,
             )
-
-        refile_ambiguous_hosts(groups, reading.ambiguous_folders)
-        # A config written before ADR-0002 has no folder sections: the tree starts empty
-        # and sync_folders builds it from the hosts' group paths.
-        folders, fixes = FolderTree.load(cp)
-        if fixes:
-            logger.warning("Repaired %d problem(s) in the folder tree", len(fixes))
-        sync_folders()
-        # Once every host is filed, so that the hosts of two folders repair merged are
-        # compared together, and in the file's order, whose first keeps its name: `groups`
-        # is keyed by the group read, which bind can overrule with the folder id (#351).
-        renamed_hosts = HostUtils.ensure_unique_names(read)
+        if hosts_read.fixes:
+            logger.warning("Repaired %d problem(s) in the folder tree", hosts_read.fixes)
         if renamed_hosts:
             logger.warning(
                 "Renamed %d host(s) that repeated a name in their folder", len(renamed_hosts)
@@ -6579,48 +6485,30 @@ class Wmain(GladeComponent):
 
         # So no host is written with a group that disagrees with its folder.
         sync_folders()
-        folders.save(cp)
-        i = 1
-        for grupo in groups:
-            for host in groups[grupo]:
-                section = "host " + str(i)
-                cp.add_section(section)
-                # While the key file gives no key a password is not encrypted: each host's `pass`
-                # line is what the file had, or empty for a host with none, and a password typed
-                # in this session is not saved (#599).
-                kept = stored_texts.get(host.id, host.unread_pass) if key_problem else None
-                HostUtils.save_host_to_ini(cp, section, host, get_password(), stored=kept)
-                i += 1
-        # Hosts gcm.conf has that GCM could not read, kept as they are (#499).
-        configfile.put_back_hosts(cp, unread_hosts, i)
-        i_hosts = i
-        cp.add_section("shortcuts")
-        i = 1
-        for s in shortcuts:
-            if isinstance(shortcuts[s], list):
-                cp.set("shortcuts", shortcuts[s][0], s)
-            else:
-                # A snippet with a key, written as the custom command it was as well, for
-                # an older GCM to read. migrate() knows the copy by its key (#240).
-                cp.set("shortcuts", f"shortcut{i}", s)
-                cp.set("shortcuts", f"command{i}", snippetlib.legacy_encode(shortcuts[s].text))
-                i = i + 1
-        # A command without a key as `<command> =`, which a load reads as no key, where no
-        # line at all is its default (#419).
-        for command in sorted(unbound_commands):
-            if not cp.has_option("shortcuts", command):
-                cp.set("shortcuts", command, "")
-        snippetlib.save(cp, snippets)
+        records = store.records_written(
+            groups,
+            folders,
+            shortcuts,
+            unbound_commands,
+            snippets,
+            # While the key file gives no key a password is not encrypted: each host's `pass`
+            # line is what the file had, or empty for a host with none, and a password typed
+            # in this session is not saved (#599).
+            stored=stored_texts if key_problem else None,
+        )
+        # Hosts gcm.conf has that GCM could not read, kept as they are (#499), go after these.
+        store.write_records(
+            cp, records, unread_hosts, lambda plain: crypto.encrypt(get_password(), plain)
+        )
 
         # main() has made it already; this is for every other way in. A write into a
         # directory that is not there fails, and each of these failures ends at a modal
         # dialog nobody may be there to click (#118).
         configpaths.ensure(CONFIG_DIRECTORY.path)
-        host_count = i_hosts
         trace.note(
             trace.CONFIG,
             lambda: trace.save_line(
-                host_count - 1,
+                len(records.hosts),
                 len(unread_hosts),
                 len(unread_options),
                 [name for name in cp.sections() if not name.startswith(configfile.RECORD_PREFIXES)],
@@ -9004,7 +8892,7 @@ class Wmain(GladeComponent):
 
                     grupos[host.group].append(host)
                     imported.append(host)
-                refile_ambiguous_hosts(grupos, reading.ambiguous_folders)
+                store.refile_ambiguous_hosts(grupos, reading.ambiguous_folders)
                 imported_folders, fixes = FolderTree.load(cp)
                 if fixes:
                     logger.warning("Repaired %d problem(s) in the folder tree", len(fixes))

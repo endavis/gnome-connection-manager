@@ -40,7 +40,7 @@ Notes for future coding agents working on Gnome Connection Manager (GCM).
   argument. Notes: its docstrings, and those of `app.py`'s `mount_files` and `list_mounts`.
 - `src/gnome_connection_manager/utils/folders.py` – the folder tree hosts are filed under
   (ADR-0002). `host.group` is a path derived from the host's folder, true only while no two
-  folders share a path. Notes: its docstrings, and `app.py`'s `sync_folders`.
+  folders share a path. Notes: its docstrings, and `store.sync_folders`.
 - `src/gnome_connection_manager/utils/configfile.py` – how gcm.conf and an imported export
   are read, never by `cp.read` (#161). A section a save writes goes in `WRITTEN_SECTIONS`,
   a new kind of record in `RECORD_PREFIXES` (#163). Notes: its docstrings and comments.
@@ -48,7 +48,9 @@ Notes for future coding agents working on Gnome Connection Manager (GCM).
   `.gcm.key` (#192). Nothing is migrated, and `resolve` creates nothing: a directory made
   before the choice would be the one chosen. Notes: its docstrings and `require_config_dir`'s.
 - `src/gnome_connection_manager/utils/keyfile.py`, `src/gnome_connection_manager/utils/store.py` –
-  the key file, and gcm.conf's options as data (#629), with no `gi` and no global of `app.py`.
+  the key file; gcm.conf's options, folders, hosts, shortcuts and snippets, read into data and
+  written from it: a save's data is `Records`, a host's `host_record` (#629). Neither has `gi` or
+  a global of `app.py`. Notes: their docstrings.
 - `src/gnome_connection_manager/utils/crypto.py` – password encryption for stored hosts, and
   the older formats it must still read. OFB, not CTR: a port in CTR reads a password
   shorter than 16 bytes and garbles any longer one (#206). Notes: its docstrings.
@@ -315,8 +317,7 @@ flakiness unless asked.
   tests now assert the real class has each method the fake offers; extend that pattern.
 - **Baseline the linters.** The repo carries pre-existing lint and typecheck drift, so
   compare against a `git stash` baseline instead of reading absolute counts. Formatting is
-  not drift: the tree is ruff-formatted and `doit code_check` enforces it, so `doit code_format`
-  should be a no-op on a clean checkout.
+  not drift: `doit code_format` should be a no-op on a clean checkout.
 - **The glade file is a shared namespace.** Deleting a block can remove widgets referenced
   elsewhere. Sweep every `get_widget("...")` id in the source against the glade. Its
   handlers are connected by name, and vulture skips every `on_*` name, so a handler whose
@@ -330,9 +331,8 @@ flakiness unless asked.
 
 ## Configuration & Data Flow
 - User data lives in `~/.config/gcm/`, or in `~/.gcm/` where that was already there
-  (`configpaths.resolve`). `gcm.conf` (INI) holds options, window state, shortcuts, and
-  serialized `Host` entries (`HostUtils.load_host_from_ini` / `HostUtils.save_host_to_ini`).
-  A save starts from the file, read through `configfile.load`, not from nothing.
+  (`configpaths.resolve`). `gcm.conf` (INI) holds options, window state, folders, hosts,
+  shortcuts and snippets. A save starts from it, read by `configfile.load`, not from nothing.
 - `.gcm.key` stores the per-user passphrase used by `pyaes`, mode 0600. `load_encryption_key` and
   `initialise_encyption_key` read and make it through `keyfile`.
 - Defaults live in the `conf` class in `app.py`. Every stored option is listed in the store's
@@ -352,11 +352,11 @@ flakiness unless asked.
   terminal overrides, clipboard/logging flags, colors, command sequences, commands to run on
   this computer before connecting and after disconnecting, a tab name and a tab colour of
   its own, and SSH options.
-  Keep `Host.clone`, `HostUtils.save_host_to_ini`, the `Whost` dialogs, and import/export in
-  sync. The dialog rebuilds the record rather than mutating it, so an edit carries the id
+  Keep `Host.clone`, `host_record`, `load_host_from_ini`, the `Whost` dialogs and import/export
+  in sync. The dialog rebuilds the record rather than mutating it, so an edit carries the id
   across in `Whost.oldId` -- dropping that would make every edit look like a new host --
   and the position in `Whost.oldPosition`, while the host stays in the same folder.
-  The first two now live in `src/gnome_connection_manager/utils/hosts.py` and the dialogs
+  The first three live in `src/gnome_connection_manager/utils/hosts.py` and the dialogs
   in `app.py`, so adding an attribute crosses both files. A setting of one connection
   type's own is not an attribute: it goes in the type's `settings`, and all of those
   carry it already (#228).
@@ -440,8 +440,7 @@ flakiness unless asked.
   a question opens with `¿`, and a translation that reads as its msgid must be listed in
   `SAME_IN_SPANISH`, with its reason. The rules, and what was measured of glibc, Python's
   `gettext` and GtkBuilder, are in `docs/design/translations.md`.
-- Visible strings in Python and glade should be wrapped with `_()` so gettext picks them
-  up, and written in English: the text is the msgid.
+- Visible strings in Python and glade should be wrapped with `_()` so gettext picks them up.
 
 ## Packaging & Release Flow
 - `uv run make`, `uv run make deb`, `uv run make rpm` use `fpm`: build translations, stage

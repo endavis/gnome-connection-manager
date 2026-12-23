@@ -566,15 +566,15 @@ those improvements "in the rewrite instead" means building the substrate first.
 
 #### Effort
 
-Measured from the current tree: `app.py` is 13,591 lines with ~719 direct toolkit calls
-(514 `Gtk.`, 164 `Gdk.`, 41 `Vte.`), plus 2,667 lines of Glade and 93,503 lines of tests,
+Measured from the current tree: `app.py` is 13,479 lines with ~719 direct toolkit calls
+(514 `Gtk.`, 164 `Gdk.`, 41 `Vte.`), plus 2,667 lines of Glade and 96,023 lines of tests,
 not counting the template's own in `tests/template/`.
 The code that imports no toolkit — `relay.py`, the `utils` package and the entry points —
-is 6,779 lines, and the `conf` class inside `app.py` another 69. So about 66% of the
+is 7,309 lines, and the `conf` class inside `app.py` another 69. So about 65% of the
 application is rewritten, before the new scope this spec adds.
 
 These figures have grown substantially since first measured in 490670f, when `app.py` was
-4,865 lines and the tests were 2,104: `app.py` by 179% and the tests by 4,344%. That
+4,865 lines and the tests were 2,104: `app.py` by 177% and the tests by 4,464%. That
 strengthens rather than weakens the conclusion below: there is more to rebuild than when
 the recommendation was made, and more test coverage that a port would have to re-earn.
 

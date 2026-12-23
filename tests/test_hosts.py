@@ -19,11 +19,11 @@ from gnome_connection_manager.utils import configfile, crypto, hosts
 def reread(cp):
     """Serialize and parse back, the way writeConfig and loadConfig actually do it.
 
-    Not a detour: `save_host_to_ini` hands `cp.set` real bools, and `RawConfigParser`
-    stores them as-is, so `getboolean` chokes on them in memory. Writing to a file
-    stringifies them first, which is why production never hits that. Round-tripping
-    through text here tests the path the application takes instead of patching
-    `RawConfigParser.set` to paper over the difference.
+    Not a detour: it tests the path the application takes, through the file's text.
+    `save_host_to_ini` sets text, as `RawConfigParser.write` makes of any value (#629). It
+    used to hand `cp.set` real bools, which `RawConfigParser` stores as they are, so
+    `getboolean` choked on them in memory, and the round trip through text was how a test
+    got past that instead of patching `RawConfigParser.set`.
     """
     buf = io.StringIO()
     cp.write(buf)

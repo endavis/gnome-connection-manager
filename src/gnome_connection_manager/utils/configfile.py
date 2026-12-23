@@ -41,10 +41,10 @@ line, so the value was gone from the file with only a line on stderr to say so;
 `put_back_unread` writes the text back instead, for as long as the setting still holds the
 value used in its place.
 
-A host section HostUtils.load_host_from_ini refuses (#499) is kept the same way: loadConfig
-records it as an `UnreadHost`, and `put_back_hosts` writes it after the hosts in memory,
-under the next free number, with every option as the file had it. A save renumbers the
-hosts, so the section cannot stay where it was.
+A host section HostUtils.load_host_from_ini refuses (#499) is kept the same way:
+`store.read_hosts` records it as an `UnreadHost`, and `put_back_hosts` writes it after the
+hosts in memory, under the next free number, with every option as the file had it. A save
+renumbers the hosts, so the section cannot stay where it was.
 
 A host's password HostUtils.load_host_from_ini cannot read (#598) is kept by its `Host`, as
 an unread section is by `UnreadHost`: the host stays in the list, with no password, and holds

@@ -175,7 +175,7 @@ why = "A trailing space inside a translatable string is part of its msgid, and s
 
 [[own]]
 files = [".config/mutation-accepted.toml"]
-differs = "Below the template's commented-out example it has `[[accepted]]` entries: the survivors of `utils/keyfile.py` that no input tells from the original."
+differs = "Below the template's commented-out example it has `[[accepted]]` entries: the survivors of `utils/keyfile.py`, `utils/hosts.py` and `utils/store.py` that no input tells from the original."
 why = "The file is the project's to fill: its header and docs/development/ci-cd-testing.md (Accepting Equivalent Mutants) say a project adds its entries above or below the example, and the `mutation-triage` skill records an equivalent survivor there (#629)."
 
 [[own]]
