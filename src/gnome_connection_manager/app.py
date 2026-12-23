@@ -959,7 +959,9 @@ def try_save(controller: "Wmain") -> str | None:
 
     The one caller of `writeConfig`, which raises an OSError where the disk or the folder
     refuses the file, or refuses the key file where GCM has none yet (#599), and a UnicodeError
-    where the locale's encoding lacks a character. gcm.conf is then as it was, as a save makes
+    for a lone surrogate, the one thing UTF-8 cannot hold, as gcm.conf is UTF-8 whatever the
+    locale (#662). Python keeps a byte of a name that is not text as one, as in a path under a
+    `$HOME` whose bytes are not UTF-8. gcm.conf is then as it was, as a save makes
     the key first and `configfile.write` replaces gcm.conf only with a whole file, and what GCM
     holds in memory goes into the next save that works. Nothing else is caught: it would be a
     fault of GCM's own, and its text could quote a stored value.
@@ -5446,8 +5448,9 @@ class Wmain(GladeComponent):
                     msgbox("{}\n{}".format(_("Appending to existing log file"), filename))
                     prepend = "\n\n===== {} =====\n\n".format(_("End of previous session log"))
                 # Deliberately not a context manager: the handle lives as long as the
-                # terminal and is closed when the session ends.
-                terminal.log = Path(filename).open("a", 1)  # noqa: SIM115  # kept as terminal.log and written to later, so no with block can hold it
+                # terminal and is closed when the session ends. UTF-8 whatever the locale,
+                # so that no character the console shows stops the log (#662).
+                terminal.log = Path(filename).open("a", 1, encoding="utf-8")  # noqa: SIM115  # kept as terminal.log and written to later, so no with block can hold it
                 terminal.log.write(
                     "{}Session '{}' opened at {}\n{}\n".format(
                         prepend,
@@ -7933,7 +7936,7 @@ class Wmain(GladeComponent):
             filename = dlg.get_filename()
             self.lastPath = str(Path(filename).parent)
             try:
-                with Path(filename).open("w") as handle:
+                with Path(filename).open("w", encoding="utf-8") as handle:
                     handle.write(text)
                 saved = True
             except (OSError, PermissionError) as e:

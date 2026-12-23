@@ -227,6 +227,9 @@ The `-NNN` counter distinguishes repeated sessions on the same day. Each log ope
 header naming the host and where it connected (`user@host:port`), so a file stays
 identifiable after it is moved or renamed.
 
+A session log is UTF-8 whatever the locale, as is every text file that **Save Buffer**, the
+buffer viewer's **Save As** and **Save Transcript** write.
+
 ## Recording a session in full
 
 The session log records what the terminal *displayed*, so anything redrawn in place —
@@ -1432,6 +1435,11 @@ host list to that file whenever the window closes, so an empty start would write
 empty tree over whatever the file still held. Nothing has been changed when you see this
 message, and correcting the offending line — or moving the file aside and starting fresh —
 is all that is needed.
+
+GCM reads `gcm.conf` as UTF-8 and saves it so, whatever the locale; a file that is not valid
+UTF-8 as a whole is read in the locale's encoding instead, as an older GCM saved it under a
+locale that is not UTF-8, and where neither reads it GCM refuses it as above and names the
+line of the first byte that is not UTF-8.
 
 With no display the same text goes to standard error instead of a dialog, because a modal
 dialog nobody can click is a hang rather than a message.

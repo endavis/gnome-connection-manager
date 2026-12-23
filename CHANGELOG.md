@@ -70,6 +70,13 @@ the git log.
   question does, and says what helps. GCM answers only the question of the host itself, and a
   mount has no terminal to ask you on, so set up a key for the jump host, in `~/.ssh` or in an
   agent (#687).
+- **GCM's text files are UTF-8 whatever the locale.** Under a locale that is not UTF-8, such as
+  `de_DE.ISO-8859-1`, a name saved under UTF-8 was shown with wrong characters, a name typed
+  there could make a `gcm.conf` that GCM then refused to start with, and a save, a session log or
+  Save Buffer stopped at a character that encoding lacks. GCM now writes `gcm.conf`, exports,
+  session logs and saved text as UTF-8, and still reads a `gcm.conf` or an export that an older
+  GCM saved under such a locale. An older GCM there shows a name with an umlaut wrongly in a file
+  this one saved, as it did with any file saved under UTF-8 before (#662).
 - **A host with a stored password no longer has its user name typed into the session after a
   login with a key.** When ssh logged in with a key or through an agent, GCM's login script
   took sshd's `Last login:` line for a question, and typed the user name and Enter into the
