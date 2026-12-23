@@ -28,6 +28,13 @@ memory and leaves the rest -- [keys], which people write by hand -- to be carrie
 fails leaves the earlier file as it was. It neither reads nor touches any other file: a
 `gcm.conf.tmp` or a `<name>.tmp` that an older GCM left behind stays as it is.
 
+The text is UTF-8 (#662). `write` always writes it so, where an older GCM wrote the locale's
+encoding, and `load` reads it so first. A file that as a whole is not valid UTF-8 is read as a
+whole in the locale's encoding instead, as an older GCM wrote it under a locale that is not
+UTF-8: never one line in one encoding and the next in the other, since a short word in EUC-KR
+can be valid UTF-8 by chance and a whole file hardly. Where neither reads it, the refusal
+names the line of the first byte that is not UTF-8.
+
 An option whose value cannot be read comes back from `read_option` with the default and an
 `Unread` record of what the file said. Until #173 the next save wrote that default over the
 line, so the value was gone from the file with only a line on stderr to say so;
@@ -51,6 +58,7 @@ from __future__ import annotations
 
 import configparser
 import contextlib
+import locale
 import os
 import secrets
 from typing import TYPE_CHECKING, NamedTuple
@@ -187,15 +195,42 @@ def read_config(text: str, source: str = "<gcm.conf>") -> Reading:  # pragma: no
     return Reading(config, kept_apart, dropped, frozenset(ambiguous))
 
 
+def decode_text(raw: bytes) -> str:
+    """The text of a file's bytes: UTF-8, else the whole of it in the locale's encoding (#662).
+
+    An older GCM wrote the locale's encoding, so a file saved under a locale that is not UTF-8
+    is in that, and one saved under UTF-8 is not. The whole file is read in the locale's
+    encoding, never a line of it: a short word in EUC-KR can be valid UTF-8 by chance, a whole
+    file hardly. That encoding is `locale.getencoding()`, which ignores Python's UTF-8 mode: a
+    file an older GCM wrote there is in the locale's, and this one may run in that mode where
+    it did not. A line ends as `open` reads it: a CR LF and a lone CR are each a newline.
+
+    Where the locale's encoding cannot read the whole file either, is UTF-8 or ASCII, or is a
+    name Python has no codec for, there is no other reading, and the UnicodeDecodeError raised
+    is the UTF-8 one, which names the first byte that is not UTF-8.
+    """
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as error:
+        try:
+            text = raw.decode(locale.getencoding())
+        except (LookupError, UnicodeDecodeError):
+            raise error from None
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
 def load(path: Path) -> Reading:
     """Read gcm.conf at `path`. A file that does not exist is an empty configuration.
 
+    The text is UTF-8, as `write` writes it, or else the whole file's in the locale's encoding,
+    as an older GCM wrote it there (`decode_text`, #662).
+
     Raises UnreadableError, naming the file and where possible the line, when it exists
-    and cannot be read in full. The text is decoded as `open` would, which is how GCM
-    writes it.
+    and cannot be read in full. For a file that neither encoding reads, the line is that of its
+    first byte that is not UTF-8.
     """
     try:
-        text = path.read_text()
+        text = decode_text(path.read_bytes())
     except FileNotFoundError:
         text = ""
     except UnicodeDecodeError as error:
@@ -214,14 +249,14 @@ def write(path: Path, config: configparser.RawConfigParser, mode: int) -> None:
 
     The file is written beside `path` under a name of its own, never one that is taken, and
     down to the disk, and only then gets `path`'s name. So where this raises, the file at
-    `path` is as it was and no other file is left (#616). The text is encoded as `open` would,
-    which is how `load` decodes it.
+    `path` is as it was and no other file is left (#616). The text is UTF-8, whatever the
+    locale, which `load` reads first (#662).
     """
     temporary = path.parent / f".gcm-{secrets.token_hex(8)}.tmp"
     # Before the `try`, so that a file that has the name already is not written or removed.
     handle = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
     try:
-        with os.fdopen(handle, "w") as file:
+        with os.fdopen(handle, "w", encoding="utf-8") as file:
             config.write(file)
             file.flush()
             os.fsync(file.fileno())

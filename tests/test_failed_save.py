@@ -12,8 +12,8 @@ Three kinds of test:
 
 - the real `writeConfig`, against a configuration folder it cannot write (mode 0500), against
   a disk that takes no byte (a limit of 0 on the size of a file this process may write), and
-  against a character the locale's encoding lacks, through the functions that tell the person,
-  with what the folder holds as it was after each (#616);
+  against a character UTF-8 cannot hold, a lone surrogate, through the functions that tell the
+  person, with what the folder holds as it was after each (#616);
 - the order each caller saves in, with `writeConfig` and the dialog it follows made to say
   which came first;
 - the real GTK, in a process of its own on the suite's display: the host dialog, Preferences
@@ -252,9 +252,9 @@ def test_a_change_that_cannot_be_saved_is_told_and_goes_with_the_next_save(
 def test_a_character_the_encoding_lacks_is_a_failed_save_too(
     app_module, monkeypatch, caplog, shown
 ) -> None:
-    """gcm.conf is written in the locale's encoding, and a host's text can hold a character
-    that lacks. A lone surrogate, which is how Python keeps a byte of a name that is not
-    text, is one in every encoding. Its error is a UnicodeError, which is no OSError."""
+    """gcm.conf is written in UTF-8, which holds every character bar a lone surrogate, and a
+    host's text can hold one: it is how Python keeps a byte of a name that is not text, and
+    no encoding has it. Its error is a UnicodeError, which is no OSError."""
     wmain = real_wmain(app_module, monkeypatch)
     folder = Path(app_module.CONFIG_DIR)
     config = Path(app_module.CONFIG_FILE)

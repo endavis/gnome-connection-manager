@@ -7,6 +7,9 @@ started empty, and closing the window wrote that empty list over the file.
 
 `write` (#616) is held to its word: after any failure the file at the path is as it was and no
 other file is left, for an interrupt as much as an error.
+
+The text is UTF-8 (#662): `load` reads UTF-8 first and else the whole file in the locale's
+encoding, which a test stands for by patching `locale.getencoding`.
 """
 
 from __future__ import annotations
@@ -14,6 +17,7 @@ from __future__ import annotations
 import configparser
 import contextlib
 import errno
+import locale
 import os
 import secrets
 import sys
@@ -275,7 +279,7 @@ def test_a_line_configparser_cannot_place_is_still_refused(text, error):
 
 def test_load_reads_a_file_as_gcm_writes_it(tmp_path):
     path = tmp_path / "gcm.conf"
-    path.write_text("[host 1]\nname = wéb\n")
+    path.write_text("[host 1]\nname = wéb\n", encoding="utf-8")
 
     assert sections(configfile.load(path)) == {"host 1": {"name": "wéb"}}
 
@@ -296,7 +300,10 @@ def test_load_names_the_file_and_line_configparser_refused(tmp_path):
     assert "[line  3]" in str(refused.value)
 
 
-def test_load_names_the_line_it_cannot_decode(tmp_path):
+def test_load_names_the_line_it_cannot_decode(tmp_path, monkeypatch):
+    """Under a UTF-8 locale, where there is no other reading to try: under ISO-8859-1 the
+    name would read, so the test does not leave the locale to the machine it runs on (#662)."""
+    monkeypatch.setattr(locale, "getencoding", lambda: "UTF-8")
     path = tmp_path / "gcm.conf"
     path.write_bytes(b"[host 1]\nname = web\n\n[host 2]\nname = M\xfcnchen\n")
 
@@ -331,6 +338,150 @@ def test_load_refuses_a_file_without_read_permission(tmp_path):
         path.chmod(0o600)
 
 
+# -- the text is UTF-8, else the whole file is the locale's encoding (#662) ------------------
+
+# Line 2 of each file holds its text. An older GCM wrote the locale's encoding, so ISO-8859-1 and
+# EUC-KR are files it wrote under a locale of that encoding, and UTF-8 one it wrote under a UTF-8
+# locale, which is what GCM writes now. Patching `locale.getencoding` changes what `load` takes
+# for the locale's encoding and nothing of what `open` does, which C reads, so a write under
+# each locale is `tests/test_utf8_files.py`'s: it starts a process under a real one.
+FILES = {
+    "UTF-8": "[host 1]\nname = Müller\n".encode(),  # `encode`'s own default is UTF-8
+    "ISO-8859-1": "[host 1]\nname = Grün\n".encode("iso-8859-1"),
+    "EUC-KR": "[host 1]\nname = 서버\n".encode("euc-kr"),
+}
+# ISO-8859-1 reads any byte, so under it a file in EUC-KR reads as other text. No code can tell
+# the two apart, and an older GCM read it so under that locale.
+KOREAN_AS_LATIN_1 = "서버".encode("euc-kr").decode("iso-8859-1")
+# The file's name as `load` reads it under the locale's encoding, None where it refuses the file.
+READINGS: list[tuple[str, str, str | None]] = [
+    ("UTF-8", "UTF-8", "Müller"),
+    ("UTF-8", "ISO-8859-1", "Müller"),
+    ("UTF-8", "EUC-KR", "Müller"),
+    ("UTF-8", "ANSI_X3.4-1968", "Müller"),
+    ("ISO-8859-1", "UTF-8", None),
+    ("ISO-8859-1", "ISO-8859-1", "Grün"),
+    ("ISO-8859-1", "EUC-KR", None),
+    ("ISO-8859-1", "ANSI_X3.4-1968", None),
+    ("EUC-KR", "UTF-8", None),
+    ("EUC-KR", "ISO-8859-1", KOREAN_AS_LATIN_1),
+    ("EUC-KR", "EUC-KR", "서버"),
+    ("EUC-KR", "ANSI_X3.4-1968", None),
+]
+
+
+def refusal_of(path: Path) -> str:
+    """What `load` says of a file it refuses."""
+    with pytest.raises(configfile.UnreadableError) as refused:
+        configfile.load(path)
+    return str(refused.value)
+
+
+@pytest.mark.parametrize(
+    ("file", "encoding", "name"),
+    READINGS,
+    ids=[f"{file} file, {encoding} locale" for file, encoding, _ in READINGS],
+)
+def test_load_reads_utf_8_first_and_else_the_whole_file_in_the_locales_encoding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, file: str, encoding: str, name: str | None
+) -> None:
+    monkeypatch.setattr(locale, "getencoding", lambda: encoding)
+    path = tmp_path / "gcm.conf"
+    path.write_bytes(FILES[file])
+
+    if name is None:
+        assert refusal_of(path) == f"{path}: line 2 is not valid utf-8"
+    else:
+        assert sections(configfile.load(path)) == {"host 1": {"name": name}}
+
+
+@pytest.mark.parametrize("encoding", ["UTF-8", "EUC-KR"])
+def test_a_file_neither_reading_takes_is_refused_at_its_first_byte_that_is_not_utf_8(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, encoding: str
+) -> None:
+    """UTF-8 fails on line 2, at the Korean name, and EUC-KR on line 4, at the 0xff bytes. The
+    message is the UTF-8 one under both, as it was before the fallback."""
+    raw = b"[host 1]\nname = " + "서버".encode("euc-kr") + b"\nport = 22\ndescription = \xff\xff\n"
+    with pytest.raises(UnicodeDecodeError) as euc_kr:
+        raw.decode("euc-kr")
+    assert euc_kr.value.object[: euc_kr.value.start].count(b"\n") + 1 == 4
+    monkeypatch.setattr(locale, "getencoding", lambda: encoding)
+    path = tmp_path / "gcm.conf"
+    path.write_bytes(raw)
+
+    assert refusal_of(path) == f"{path}: line 2 is not valid utf-8"
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf8", "UTF8", "no-such-codec"])
+def test_a_locale_that_has_no_other_reading_refuses_the_file_as_it_did(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, encoding: str
+) -> None:
+    """UTF-8 as a locale may spell it, and a name Python has no codec for: the refusal is the
+    UTF-8 one, not a LookupError from the codec."""
+    monkeypatch.setattr(locale, "getencoding", lambda: encoding)
+    path = tmp_path / "gcm.conf"
+    path.write_bytes(FILES["ISO-8859-1"])
+
+    assert refusal_of(path) == f"{path}: line 2 is not valid utf-8"
+
+
+def test_the_locales_encoding_is_not_what_utf_8_mode_makes_of_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """In Python's UTF-8 mode `locale.getpreferredencoding(False)` says UTF-8 whatever the
+    locale, and `open` takes UTF-8. A file an older GCM wrote under ISO-8859-1 is in ISO-8859-1
+    all the same, and `locale.getencoding` still says so. The mode is faked by patching, as it
+    is set when Python starts."""
+    monkeypatch.setattr(locale, "getencoding", lambda: "ISO-8859-1")
+    monkeypatch.setattr(locale, "getpreferredencoding", lambda do_setlocale=True: "utf-8")
+    path = tmp_path / "gcm.conf"
+    path.write_bytes(FILES["ISO-8859-1"])
+
+    assert sections(configfile.load(path)) == {"host 1": {"name": "Grün"}}
+
+
+def test_the_whole_file_is_read_in_the_locales_encoding_never_a_line_of_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """책, a Korean word, is valid UTF-8 by chance as EUC-KR bytes and then reads as å. The other
+    line is not, so the file is not UTF-8, and 책 is the word that was written."""
+    raw = "[host 1]\nname = 책\ndescription = 서버\n".encode("euc-kr")
+    assert "책".encode("euc-kr").decode("utf-8") == "å"
+    with pytest.raises(UnicodeDecodeError):
+        raw.decode("utf-8")
+    monkeypatch.setattr(locale, "getencoding", lambda: "EUC-KR")
+    path = tmp_path / "gcm.conf"
+    path.write_bytes(raw)
+
+    assert sections(configfile.load(path)) == {"host 1": {"name": "책", "description": "서버"}}
+
+
+@pytest.mark.parametrize("newline", ["\r\n", "\r"], ids=["CR LF", "CR"])
+@pytest.mark.parametrize(
+    ("encoding", "locale_encoding"),
+    [("utf-8", "UTF-8"), ("iso-8859-1", "ISO-8859-1")],
+    ids=["read as UTF-8", "read in the locale's"],
+)
+def test_load_reads_the_line_ends_that_open_reads(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    newline: str,
+    encoding: str,
+    locale_encoding: str,
+) -> None:
+    """As `read_text` did: a CR LF and a lone CR are a newline, and a refusal names the line the
+    file has, not one for each byte of its line end."""
+    monkeypatch.setattr(locale, "getencoding", lambda: locale_encoding)
+    path = tmp_path / "gcm.conf"
+    path.write_bytes("[host 1]\nname = Grün\nport = 22\n".replace("\n", newline).encode(encoding))
+
+    assert sections(configfile.load(path)) == {"host 1": {"name": "Grün", "port": "22"}}
+
+    path.write_bytes("[host 1]\nname = Grün\nstray\n".replace("\n", newline).encode(encoding))
+
+    assert "[line  3]" in refusal_of(path)
+
+
 # -- writing a file whole or not at all (#616) ---------------------------------------
 
 EARLIER = "[options]\nfont = what the file held before\n\n"
@@ -354,12 +505,28 @@ def test_write_makes_a_file_that_load_reads_back(tmp_path: Path) -> None:
 
     configfile.write(path, a_config(), 0o600)
 
-    assert path.read_text() == TEXT
+    assert path.read_text(encoding="utf-8") == TEXT
     assert sections(configfile.load(path)) == {
         "options": {"font": "Monospace 11"},
         "host 1": {"name": "wéb"},
     }
     assert sorted(tmp_path.iterdir()) == [path]
+
+
+@pytest.mark.parametrize("encoding", ["UTF-8", "ISO-8859-1", "EUC-KR", "ANSI_X3.4-1968"])
+def test_write_makes_the_same_utf_8_file_whatever_the_locale_says(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, encoding: str
+) -> None:
+    """A control, not the fix's test: where no encoding is named `open` takes it in C, which no
+    patch of Python's `locale` reaches, so only a process under a real locale tells the old
+    `write` from the new (`tests/test_utf8_files.py`). This holds `write` off a fix that follows
+    `locale.getencoding` itself: ISO-8859-1 writes é as one byte, and EUC-KR and ASCII cannot."""
+    monkeypatch.setattr(locale, "getencoding", lambda: encoding)
+    path = tmp_path / "gcm.conf"
+
+    configfile.write(path, a_config(), 0o600)
+
+    assert path.read_bytes() == TEXT.encode("utf-8")
 
 
 def test_write_replaces_a_file_that_is_there_whole(tmp_path: Path) -> None:
@@ -368,7 +535,7 @@ def test_write_replaces_a_file_that_is_there_whole(tmp_path: Path) -> None:
 
     configfile.write(path, a_config(), 0o600)
 
-    assert path.read_text() == TEXT
+    assert path.read_text(encoding="utf-8") == TEXT
     assert sorted(tmp_path.iterdir()) == [path]
 
 
@@ -423,7 +590,9 @@ def test_write_gives_the_name_only_once_the_whole_text_is_on_disk(
     synced: list[dict[str, str]] = []
 
     def look_then_sync(handle: int) -> None:
-        synced.append({entry.name: entry.read_text() for entry in tmp_path.iterdir()})
+        synced.append(
+            {entry.name: entry.read_text(encoding="utf-8") for entry in tmp_path.iterdir()}
+        )
         real_fsync(handle)
 
     monkeypatch.setattr(os, "fsync", look_then_sync)
@@ -434,7 +603,7 @@ def test_write_gives_the_name_only_once_the_whole_text_is_on_disk(
     [during] = synced
     [temporary] = [name for name in during if name != "gcm.conf"]
     assert during == {"gcm.conf": EARLIER, temporary: TEXT}
-    assert path.read_text() == TEXT
+    assert path.read_text(encoding="utf-8") == TEXT
     assert sorted(tmp_path.iterdir()) == [path]
 
 
@@ -468,7 +637,7 @@ def test_write_neither_reads_nor_touches_the_leftover_of_an_older_gcm(
 
     configfile.write(path, a_config(), 0o600)
 
-    assert path.read_text() == TEXT
+    assert path.read_text(encoding="utf-8") == TEXT
     assert leftover.read_text() == left
     assert sorted(entry.name for entry in tmp_path.iterdir()) == sorted([name, f"{name}.tmp"])
 
