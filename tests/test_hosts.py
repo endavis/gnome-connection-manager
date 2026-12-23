@@ -7,13 +7,14 @@ stub in conftest.py. That is what the extraction bought (#138).
 from __future__ import annotations
 
 import configparser
+import dataclasses
 import io
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from gnome_connection_manager.utils import configfile, crypto, hosts
+from gnome_connection_manager.utils import configfile, connections, crypto, hosts
 
 
 def reread(cp):
@@ -1454,3 +1455,332 @@ def test_a_gcm_1_2_1_config_has_its_passwords_and_is_saved_in_the_newest_format(
     assert {name: crypto.decrypt(passphrase, text) for name, text in stored.items()} == (
         PASSWORDS_OF_1_2_1
     )
+
+
+# -- the host the dialog's values make (#630) -----------------------------------------------
+
+MESSAGE_FOR_A_BLANK = "Fields group, name and host are required"
+
+# What the dialog gives `host_from_dialog` for a new SSH host, every text typed with spaces at its
+# ends and two port forwards. A type's page is added by `typed`.
+TYPED = hosts.DialogValues(
+    group=" infra/core ",
+    name=" primary ",
+    description=" core router ",
+    host=" router.example.com ",
+    type="ssh",
+    type_values={},
+    user=" netops ",
+    password=" topsecret ",
+    keep_unread_pass=False,
+    private_key=" /home/netops/.ssh/id_rsa ",
+    port=" 2200 ",
+    tunnels=("L8080:localhost:80", "L8443:localhost:443"),
+    commands=" echo start\nrun-checks \n",
+    commands_enabled=True,
+    keep_alive=" 30 ",
+    font_color="#111111",
+    back_color="#222222",
+    x11=True,
+    agent=True,
+    compression=True,
+    compression_level=" 5 ",
+    extra_params=" -oStrictHostKeyChecking=no ",
+    log=True,
+    backspace_key=7,
+    delete_key=8,
+    term=" xterm-256color ",
+    before_command=f" {BEFORE} ",
+    after_command=f" {AFTER} ",
+    tab_name=f" {TAB_NAME} ",
+    tab_color=TAB_COLOR,
+    prefix_keys=" ctrl+a , CTRL+SHIFT+B,ctrl+a",
+)
+# What the host dialog's OK is given: the programs of an install with FreeRDP, whatever this one has.
+PROGRAMS = connections.Programs("ssh.expect", "alice")
+RDP_PAGE: dict[str, str | bool] = {
+    setting.key: setting.default for setting in connections.RDP.settings
+}
+
+# What OK does with a host of each type, by the type's id: whether it asks for an address, keeps
+# the port forwards, and keeps what a host with a tab has. A new type is added here.
+BY_TYPE = {
+    "ssh": (True, True, True),
+    "telnet": (True, False, True),
+    "rdp": (True, False, True),
+    "local": (False, False, True),
+    "web": (True, False, False),
+    "vnc": (True, False, True),
+    "command": (False, False, True),
+}
+
+
+def typed(ctype: str = "ssh", **changes: Any) -> hosts.DialogValues:
+    """`TYPED` for a host of `ctype` with its page at the defaults, and `changes` made."""
+    page: dict[str, str | bool] = {
+        setting.key: setting.default for setting in connections.named(ctype).settings
+    }
+    if ctype == "command":
+        page["line"] = "echo {name}"  # a command host needs one
+    return dataclasses.replace(TYPED, **{"type": ctype, "type_values": page, **changes})
+
+
+def edited(**changes: Any) -> hosts.EditedHost:
+    """The host the dialog edits, an SSH host in the folder `TYPED` names, with `changes` made.
+    A new one each time: its mappings are the dialog's, and a host made must not change them."""
+    return dataclasses.replace(
+        hosts.EditedHost(
+            id="ab12cd34",
+            group="infra/core",
+            position=3,
+            type="ssh",
+            type_settings={"ssh.future": "1", "serial.speed": "9600"},
+            unknown_options={"future-flag": "100% {on}"},
+            unread_pass="BhYcAhU=",
+        ),
+        **changes,
+    )
+
+
+def made(
+    values: hosts.DialogValues,
+    edit: hosts.EditedHost | None = None,
+    programs: connections.Programs = PROGRAMS,
+) -> hosts.Host:
+    """The host `values` make, which they must."""
+    host = hosts.host_from_dialog(values, programs, edit)
+    assert isinstance(host, hosts.Host), host
+    return host
+
+
+def told(
+    values: hosts.DialogValues,
+    edit: hosts.EditedHost | None = None,
+    programs: connections.Programs = PROGRAMS,
+) -> str:
+    """What is wrong with `values`, which must be something."""
+    message = hosts.host_from_dialog(values, programs, edit)
+    assert isinstance(message, str), message
+    return message
+
+
+def test_every_connection_type_is_in_the_table_of_what_ok_does_with_it() -> None:
+    assert set(BY_TYPE) == {kind.id for kind in connections.CONNECTION_TYPES}
+
+
+def test_a_new_host_holds_what_the_dialog_held() -> None:
+    """Each text is stripped but the ones OK never stripped, the password and the terminal's
+    own, the port forwards are in the reverse of their rows' order, and the prefix keys are
+    written as gcm.conf holds them."""
+    host = made(TYPED)
+
+    assert attributes(host) == {
+        "group": "infra/core",
+        "name": "primary",
+        "description": "core router",
+        "host": "router.example.com",
+        "user": "netops",
+        "password": " topsecret ",
+        "private_key": "/home/netops/.ssh/id_rsa",
+        "port": "2200",
+        "tunnel": ["L8443:localhost:443", "L8080:localhost:80"],
+        "type": "ssh",
+        "commands": "echo start\nrun-checks",
+        "keep_alive": "30",
+        "font_color": "#111111",
+        "back_color": "#222222",
+        "x11": True,
+        "agent": True,
+        "compression": True,
+        "compressionLevel": "5",
+        "extra_params": " -oStrictHostKeyChecking=no ",
+        "log": True,
+        "backspace_key": 7,
+        "delete_key": 8,
+        "term": " xterm-256color ",
+        "commands_enabled": True,
+        "id": host.id,
+        "folder": "",
+        "position": None,
+        "type_settings": {},
+        "unknown_options": {},
+        "before_command": BEFORE,
+        "after_command": AFTER,
+        "tab_name": TAB_NAME,
+        "prefix_keys": "CTRL+A,CTRL+SHIFT+B",
+        "tab_color": TAB_COLOR,
+        "unread_pass": "",
+    }
+
+
+BOXES = ("x11", "agent", "compression", "log", "commands_enabled")
+
+
+@pytest.mark.parametrize("ticked", BOXES)
+def test_each_box_sets_its_own_attribute(ticked: str) -> None:
+    host = made(typed(**{box: box == ticked for box in BOXES}))
+
+    assert {box: getattr(host, box) for box in BOXES} == {box: box == ticked for box in BOXES}
+
+
+@pytest.mark.parametrize(
+    ("text", "password"),
+    [
+        (" s3cret ", " s3cret "),
+        ("   ", "   "),
+        ("\ts3cret", "\ts3cret"),
+        ("\n s3cret\r\n", " s3cret"),
+        ("\r\n", ""),
+        ("s3\ncret", "s3\ncret"),
+        ("XsecretX\r\n", "XsecretX"),
+    ],
+)
+def test_a_password_loses_only_a_line_end(text: str, password: str) -> None:
+    """Spaces at its ends are the password's own (#634), where a pasted line's end is not."""
+    assert hosts.typed_password(text) == password
+    assert made(typed(password=text)).password == password
+
+
+@pytest.mark.parametrize("ctype", BY_TYPE)
+def test_what_a_host_of_each_type_cannot_do_without(ctype: str) -> None:
+    """A group and a name, and an address unless the type has its own way to know where to go:
+    a local shell has none to give, and a command host's command says it."""
+    for blank in ("group", "name"):
+        assert told(typed(ctype, **{blank: "  "})) == MESSAGE_FOR_A_BLANK, (ctype, blank)
+
+    without_an_address = hosts.host_from_dialog(typed(ctype, host="  "), PROGRAMS, None)
+
+    if BY_TYPE[ctype][0]:
+        assert without_an_address == MESSAGE_FOR_A_BLANK
+    else:
+        assert isinstance(without_an_address, hosts.Host)
+        assert without_an_address.host == ""
+
+
+def test_only_the_first_problem_is_told() -> None:
+    """In the order they are told: a blank name, a type's own setting, then the port."""
+    page = RDP_PAGE | {"size": "wide"}
+    refused = connections.RDP.invalid(page)
+    assert refused  # the page is one RDP refuses
+    values = typed("rdp", name="  ", port="0", type_values=page)
+
+    assert told(values) == MESSAGE_FOR_A_BLANK
+    values = dataclasses.replace(values, name="router")
+    assert told(values) == refused
+    values = dataclasses.replace(values, type_values=RDP_PAGE)
+    assert told(values) == "Invalid port"
+    assert made(dataclasses.replace(values, port="3389")).port == "3389"
+
+
+@pytest.mark.parametrize(("port", "saved"), [("1", "1"), ("65535", "65535"), (" 22 ", "22")])
+def test_a_port_is_a_whole_number_from_1_to_65535(port: str, saved: str) -> None:
+    assert made(typed(port=port)).port == saved
+
+
+@pytest.mark.parametrize("port", ["", "  ", "0", "65536", "+22", "-22", "22a", "2.5"])
+def test_a_port_that_is_not_one_is_refused(port: str) -> None:
+    assert told(typed(port=port)) == "Invalid port"
+
+
+def test_a_greyed_setting_is_checked_as_its_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Windows Remote Desktop leaves the Desktop scale unused. A value FreeRDP would refuse,
+    which only a hand edit gives it, does not stop OK then: greyed, it could not be corrected
+    (#285). It is saved as it is, for FreeRDP to find again. Neither client leaves out the Size."""
+    monkeypatch.setattr(connections, "windows_rdp", lambda: "mstsc.exe")  # never the real one
+    windows = dataclasses.replace(PROGRAMS, rdp_client="mstsc")
+    bad_scale = typed("rdp", type_values=RDP_PAGE | {"scale": "abc"})
+    bad_size = typed("rdp", type_values=RDP_PAGE | {"size": "wide"})
+    scale_refused = connections.RDP.invalid(RDP_PAGE | {"scale": "abc"})
+    size_refused = connections.RDP.invalid(RDP_PAGE | {"size": "wide"})
+    assert scale_refused and size_refused and scale_refused != size_refused
+
+    assert made(bad_scale, programs=windows).type_settings == {"rdp.scale": "abc"}
+    assert told(bad_scale) == scale_refused
+    assert told(bad_size) == size_refused
+    assert told(bad_size, programs=windows) == size_refused
+
+
+def test_the_type_settings_a_host_keeps() -> None:
+    """A new host keeps its page's. An edit keeps what the dialog shows no page of, such as a
+    type this GCM does not know, and replaces what the type it had and the type chosen draw."""
+    kept = {"ssh.future": "1", "serial.speed": "9600"}
+    stored = kept | {"rdp.size": "1920x1080"}
+    page = RDP_PAGE | {"size": "1280x720"}
+    rdp = typed("rdp", type_values=page)
+
+    assert made(rdp).type_settings == {"rdp.size": "1280x720"}
+    assert made(rdp, edited(type="rdp", type_settings=stored)).type_settings == (
+        kept | {"rdp.size": "1280x720"}
+    )
+    assert made(typed("ssh"), edited(type="rdp", type_settings=stored)).type_settings == kept
+    assert made(rdp, edited(type="ssh", type_settings=stored)).type_settings == (
+        kept | {"rdp.size": "1280x720"}
+    )
+
+
+@pytest.mark.parametrize("ctype", BY_TYPE)
+def test_what_a_type_does_not_use_is_left_out(ctype: str) -> None:
+    """Port forwarding is SSH's alone, and a host that opens no tab has nothing to say to
+    the tab: its command after, its name and its colour. The command before, the terminal
+    and the prefix keys are kept whatever the type, as a hidden page keeps what it holds (#277)."""
+    _address, forwards, tab = BY_TYPE[ctype]
+
+    host = made(typed(ctype))
+
+    assert host.tunnel == (["L8443:localhost:443", "L8080:localhost:80"] if forwards else [""])
+    assert (host.after_command, host.tab_name, host.tab_color) == (
+        (AFTER, TAB_NAME, TAB_COLOR) if tab else ("", "", "")
+    )
+    assert (host.before_command, host.term, host.prefix_keys) == (
+        BEFORE,
+        " xterm-256color ",
+        "CTRL+A,CTRL+SHIFT+B",
+    )
+
+
+def test_an_edit_carries_over_what_the_dialog_does_not_show() -> None:
+    values = typed(keep_unread_pass=True)
+    new = made(values)
+    stored = edited()
+
+    edit = made(values, stored)
+
+    assert attributes(edit) == attributes(new) | {
+        "id": "ab12cd34",
+        "position": 3,
+        "type_settings": {"ssh.future": "1", "serial.speed": "9600"},
+        "unknown_options": {"future-flag": "100% {on}"},
+        "unread_pass": "BhYcAhU=",
+    }
+    # Copies: a change to the host made reaches nothing the dialog holds, and none is shared.
+    edit.unknown_options["added"] = "x"
+    edit.type_settings["added"] = "x"
+    assert stored.unknown_options == {"future-flag": "100% {on}"}
+    assert stored.type_settings == {"ssh.future": "1", "serial.speed": "9600"}
+    assert made(values, stored).unknown_options == {"future-flag": "100% {on}"}
+
+
+@pytest.mark.parametrize(
+    ("group", "position"),
+    [("infra/core", 3), ("  infra/core ", 3), ("infra", None), ("infra/core/edge", None)],
+)
+def test_a_host_keeps_its_place_only_in_its_folder(group: str, position: int | None) -> None:
+    """A position orders a host among its siblings: in another folder it means nothing, and a
+    folder typed with spaces around it is the same one."""
+    assert made(typed(group=group), edited()).position == position
+    assert made(typed(group=group)).position is None
+
+
+@pytest.mark.parametrize(("ticked", "kept"), [(True, "BhYcAhU="), (False, "")])
+def test_an_unreadable_password_is_kept_only_while_its_box_is_ticked(
+    ticked: bool, kept: str
+) -> None:
+    """A password typed unticks it, and unticked with none typed the host has none (#598)."""
+    assert made(typed(keep_unread_pass=ticked), edited()).unread_pass == kept
+    assert made(typed(keep_unread_pass=ticked)).unread_pass == ""
+
+
+def test_two_new_hosts_have_ids_of_their_own() -> None:
+    first, second = made(typed()), made(typed())
+
+    assert first.id and second.id and first.id != second.id
