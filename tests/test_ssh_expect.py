@@ -11,6 +11,10 @@ not named in the script but given to it, so a fake one is given instead (#225). 
 installed ssh exits 255 on an error, measured with a connection it could not make. The
 fakes turn echo off before they ask for a password, as ssh, login and FreeRDP do. The
 script is given the password in its environment, as GCM gives it (#314).
+
+The script starts gcm-winsize, which passes the tab's size on (#666), so each copy of it
+has the helper beside it, as an install does, unless a test is about a copy without one.
+The helper's own tests are in tests/test_winsize.py.
 """
 
 from __future__ import annotations
@@ -24,15 +28,18 @@ import subprocess
 import termios
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import pytest
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
 
 SCRIPT = Path(__file__).resolve().parents[1] / "data" / "scripts" / "ssh.expect"
+HELPER = SCRIPT.parent / "gcm-winsize"
 PASSWORD = "not-a-password"
+# The line that names the interpreter the helper runs under, which a test may replace.
+PYTHON = "set python /usr/bin/python3"
 
 pytestmark = pytest.mark.skipif(shutil.which("expect") is None, reason="needs expect")
 
@@ -141,6 +148,20 @@ printf "\r\ntyped [%s], size [%s]\r\n" "$typed" "$(stty size)"
 exit 0
 """
 
+# KEY_ACCEPTED for a test that resizes the tab from the 24 by 80 it starts at: the session says
+# its size once that is not 24 by 80, which the helper's first copy brings about a moment after
+# the program starts, and which a busy machine delays by much more than the answer takes to type.
+KEY_ACCEPTED_ONCE_RESIZED = r"""
+printf "Authenticated with a key\r\n"
+stty raw -echo
+printf "remote$ "
+typed=$(dd bs=1 count=11 2>/dev/null)
+n=0
+while [ "$(stty size)" = "24 80" ] && [ "$n" -lt 200 ]; do sleep 0.05; n=$((n + 1)); done
+printf "\r\ntyped [%s], size [%s]\r\n" "$typed" "$(stty size)"
+exit 0
+"""
+
 # ssh asking for a key's passphrase, which the script does not answer, with echo off in
 # canonical mode, as OpenSSH 9.6 reads one, measured (#313).
 PASSPHRASE_QUESTION = "Enter passphrase for key '/home/me/.ssh/id_ed25519': "
@@ -177,6 +198,11 @@ def _run(
     arguments: Sequence[str] | None = None,
     resize: tuple[int, int] | None = None,
     pause: str | None = None,
+    helper: bool = True,
+    scripts: Path | None = None,
+    python: str | None = None,
+    env: Mapping[str, str | None] | None = None,
+    cwd: Path | None = None,
 ) -> Run:
     """Run ssh.expect against a fake program: its exit code, and what reached the pty.
 
@@ -188,7 +214,12 @@ def _run(
     terminal's rows and columns half a second after the start, from the 24 by 80 it
     starts at, as a new tab's terminal settles its size then. `pause` holds the script
     for a second before the line that begins with it, so that the change comes before
-    that line runs.
+    that line runs. `helper` puts gcm-winsize beside the script's copy, as an install
+    does, and is False for a copy that has none. `scripts` is the folder the script's copy
+    and the helper go in, `tmp_path` unless given: the fake stays in `tmp_path`, as `eval
+    spawn` splits its program's path at spaces. `python` replaces the interpreter the
+    script runs the helper with. `env` is changed in the script's environment, a value of
+    None removing the variable, and `cwd` is its working directory.
     """
     program, args = PROGRAMS[connection]
     if arguments is not None:
@@ -202,7 +233,12 @@ def _run(
     else:
         assert text.count(program) == 1, f"ssh.expect no longer names {program} once"
         text = text.replace(program, f'"{path}"')
-    script = tmp_path / "ssh.expect"
+    folder = tmp_path if scripts is None else scripts
+    folder.mkdir(parents=True, exist_ok=True)
+    script = folder / "ssh.expect"
+    if python is not None:
+        assert text.count(PYTHON) == 1, "ssh.expect no longer names the helper's python once"
+        text = text.replace(PYTHON, f"set python {{{python}}}")
     if telnet_timeout is not None:
         assert text.count("set timeout 20") == 1, "ssh.expect no longer waits 20 s for telnet"
         text = text.replace("set timeout 20", f"set timeout {telnet_timeout}")
@@ -210,17 +246,26 @@ def _run(
         assert text.count(pause) == 1, f"ssh.expect no longer has {pause!r} once"
         text = text.replace(pause, f"after 1000\n{pause}")
     script.write_text(text)
+    if helper:
+        shutil.copy2(HELPER, folder / HELPER.name)
+    environment = {**os.environ, "GCM_PASSWORD": PASSWORD}
+    for name, value in (env or {}).items():
+        if value is None:
+            environment.pop(name, None)
+        else:
+            environment[name] = value
 
     master, slave = os.openpty()
     slave_name = os.ttyname(slave)
     if resize is not None:
         fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
     process = subprocess.Popen(
-        ["expect", str(script), connection, *args],
+        [shutil.which("expect") or "expect", str(script), connection, *args],
         stdin=slave,
         stdout=slave,
         stderr=slave,
-        env={**os.environ, "GCM_PASSWORD": PASSWORD},
+        env=environment,
+        cwd=cwd,
         # The pty as the controlling terminal, as VTE gives a tab: the script's stty
         # refuses to run without one.
         start_new_session=True,
@@ -437,15 +482,20 @@ def test_a_session_that_needs_no_password_is_the_users(tmp_path):
 
 
 def test_a_session_that_needs_no_password_gets_the_tabs_size(tmp_path):
-    """A change to the tab's size before the script has set its trap is not passed on,
-    and the program starts with the size the script started with. It keeps that size
-    unless the script passes the size on as it hands over, as it does after typing the
-    password. Measured in GCM the trap is set within 60 ms, and a new tab's size changed
-    at about 0.2 s and 0.4 s, so this is the rare case."""
+    """The tab is resized after the program has been spawned and before the helper that
+    passes the size on has started, which the pause makes a second. The program started
+    with the size read before the spawn, and the helper's first copy gives it the new one.
+    A new tab settles its size after the script has started, in GCM at about 0.15 s and
+    0.35 s after the program starts."""
     answers = [("remote$ ", b"echo typed\r")]
 
     code, seen, _ = _run(
-        tmp_path, KEY_ACCEPTED, answers=answers, seconds=10, resize=(40, 120), pause="trap {"
+        tmp_path,
+        KEY_ACCEPTED_ONCE_RESIZED,
+        answers=answers,
+        seconds=10,
+        resize=(40, 120),
+        pause="set winsize [file join",
     )
 
     assert code == 0, seen
@@ -537,19 +587,47 @@ def test_the_program_does_not_inherit_the_password(tmp_path, connection):
 
 
 def test_a_session_after_the_password_gets_the_tabs_size(tmp_path):
-    """As for a session that needs no password: a change before the trap is set reaches
-    the session only through the WINCH the script sends once it has typed the password.
-    The session reads its size once the Enter typed at its prompt reaches it, which
-    interact passes on only after that."""
+    """As for a session that needs no password, with a password asked for first. The
+    session reads its size once that is not the 24 by 80 the tab started with, which is
+    the helper's first copy, which the pause delays, however busy the machine is."""
     fake = (
         'stty -echo\nprintf "me@example.invalid\'s password: "\nread pw\nstty echo\n'
-        'printf "\\r\\nremote$ "\nread line\n'
+        'printf "\\r\\nremote$ "\nread line\nn=0\n'
+        'while [ "$(stty size)" = "24 80" ] && [ "$n" -lt 200 ]; do sleep 0.05; n=$((n + 1)); done\n'
         'printf "\\r\\nsize [%s]\\r\\n" "$(stty size)"\nexit 0\n'
     )
     answers = [("remote$ ", b"\r")]
 
     code, seen, _ = _run(
-        tmp_path, fake, answers=answers, seconds=10, resize=(40, 120), pause="trap {"
+        tmp_path,
+        fake,
+        answers=answers,
+        seconds=10,
+        resize=(40, 120),
+        pause="set winsize [file join",
+    )
+
+    assert code == 0, seen
+    assert "size [40 120]" in seen, seen
+
+
+@pytest.mark.parametrize("connection", ["ssh", "telnet", "rdp"])
+def test_every_connection_type_gets_the_tabs_size(tmp_path: Path, connection: str) -> None:
+    """Telnet and RDP hosts with a stored password run through the same script, and so start
+    the same helper. The tab is resized as in the tests above, and the program, whichever it is,
+    says its terminal's size once that is not the 24 by 80 the tab started with."""
+    fake = (
+        'n=0\nwhile [ "$(stty size)" = "24 80" ] && [ "$n" -lt 200 ]; do sleep 0.05; n=$((n + 1)); done\n'
+        'printf "size [%s]\\r\\n" "$(stty size)"\nexit 0\n'
+    )
+
+    code, seen, _ = _run(
+        tmp_path,
+        fake,
+        connection,
+        seconds=10,
+        resize=(40, 120),
+        pause="set winsize [file join",
     )
 
     assert code == 0, seen
@@ -558,16 +636,106 @@ def test_a_session_after_the_password_gets_the_tabs_size(tmp_path):
 
 def test_a_change_of_size_before_the_spawn_reaches_the_program(tmp_path):
     """The script starts the program at once, while a new tab may still be settling its
-    size, so its trap can run before there is a program's terminal. Naming that terminal
-    then is an error, measured, which shows in the tab. The size the trap reads is the
-    one the program starts with."""
+    size. Expect gives the program the size its own terminal had when expect started, or
+    when stty last read it, so the script reads the tab's size right before the spawn, and
+    the tab resized before that is the size the program starts with. Run with no helper,
+    so that only that read can give the program the size."""
     fake = 'printf "size [%s]\\r\\n" "$(stty size)"\nexit 0\n'
 
-    code, seen, _ = _run(tmp_path, fake, resize=(40, 120), pause="eval spawn")
+    code, seen, _ = _run(
+        tmp_path, fake, resize=(40, 120), pause="catch { stty rows }", helper=False
+    )
 
     assert code == 0, seen
     assert "size [40 120]" in seen, seen
     assert "while executing" not in seen, seen
+
+
+def _path_without_python(tmp_path: Path) -> str:
+    """A PATH that holds expect and the sleep the fake runs, and no python3."""
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    for name in ("expect", "sleep"):
+        found = shutil.which(name)
+        assert found, f"{name} is not installed"
+        (tools / name).symlink_to(found)
+    return str(tools)
+
+
+@pytest.mark.parametrize("case", ["no python3", "a python3 that fails", "no helper file"])
+def test_a_session_works_where_the_helper_cannot_start(tmp_path: Path, case: str) -> None:
+    """The script starts the helper in a `catch`, with its output and errors thrown away,
+    so a session goes on with the size it started with where there is no python3, where
+    there is one that fails, or where the file is not beside the script, and the tab shows
+    nothing of it. The program lingers, for the failure to be printed if it could be."""
+    options: dict[str, Any] = {}
+    if case == "no python3":
+        options = {
+            "python": "/nonexistent/python3",
+            "env": {"PATH": _path_without_python(tmp_path)},
+        }
+    elif case == "a python3 that fails":
+        shim = tmp_path / "python3"
+        shim.write_text(
+            "#!/bin/sh\necho 'python3 says so on its output'\n"
+            "echo 'python3 says so on its errors' >&2\nexit 3\n"
+        )
+        shim.chmod(0o755)
+        options = {"python": str(shim)}
+    else:
+        options = {"helper": False}
+    fake = "printf 'a line of the program\\r\\n'\nsleep 0.5\nexit 7\n"
+
+    code, seen, _ = _run(tmp_path, fake, **options)
+
+    assert code == 7, seen
+    assert seen == "a line of the program\n"
+
+
+def test_a_folder_with_a_space_and_braces_still_has_its_helper_found(tmp_path: Path) -> None:
+    """The script finds the helper beside it by its own path, which an install can give a
+    space, and a launcher's folders do, and braces, which Tcl reads as a word's end. Only
+    the script's folder has them: `eval spawn` splits its program's path at spaces."""
+    answers = [("remote$ ", b"echo typed\r")]
+
+    code, seen, _ = _run(
+        tmp_path,
+        KEY_ACCEPTED_ONCE_RESIZED,
+        answers=answers,
+        seconds=10,
+        resize=(40, 120),
+        pause="set winsize [file join",
+        scripts=tmp_path / "my gcm {x}",
+    )
+
+    assert code == 0, seen
+    assert "size [40 120]" in seen, seen
+
+
+def test_an_environment_that_would_break_python_leaves_the_helper_alone(tmp_path: Path) -> None:
+    """The helper runs as `python3 -I -S`, so a PYTHONPATH and a working directory that
+    hold an os.py and a signal.py which raise on import change nothing it imports, and
+    the tab shows nothing of them."""
+    hostile = tmp_path / "hostile"
+    hostile.mkdir()
+    for name in ("os.py", "signal.py"):
+        (hostile / name).write_text(f"raise SystemExit('hostile {name}')\n")
+    answers = [("remote$ ", b"echo typed\r")]
+
+    code, seen, _ = _run(
+        tmp_path,
+        KEY_ACCEPTED_ONCE_RESIZED,
+        answers=answers,
+        seconds=10,
+        resize=(40, 120),
+        pause="set winsize [file join",
+        env={"PYTHONPATH": str(hostile)},
+        cwd=hostile,
+    )
+
+    assert code == 0, seen
+    assert "size [40 120]" in seen, seen
+    assert "hostile" not in seen
 
 
 def test_telnet_shows_what_comes_before_its_login(tmp_path):

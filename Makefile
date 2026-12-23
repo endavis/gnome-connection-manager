@@ -64,6 +64,8 @@ install: translate
 	chmod +x $(DATADIR)/scripts/ssh.expect
 	cp data/scripts/gcm-askpass $(DATADIR)/scripts/
 	chmod +x $(DATADIR)/scripts/gcm-askpass
+	cp data/scripts/gcm-winsize $(DATADIR)/scripts/
+	chmod +x $(DATADIR)/scripts/gcm-winsize
 	cp data/icon.png $(DATADIR)/
 	cp data/style.css $(DATADIR)/
 

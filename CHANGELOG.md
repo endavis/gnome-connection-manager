@@ -46,6 +46,18 @@ the git log.
   whole number, and a step whose limit is not under its job's (#640).
 
 ### Fixed
+- **A console of a host with a stored password no longer freezes for good when its window is
+  resized while a program prints.** Such a host runs through GCM's Expect script, and
+  dragging the window's edge while a build or `find /` printed in the tab could stop the
+  console with no word of it: nothing more was printed, no key was taken, and only closing
+  the tab got rid of it. Measured in GCM with a program printing 2000 lines a second, a
+  console could freeze within seconds of the window's size changing. The same fault could
+  act as a connection ended: the tab showed a Tcl error (`expected integer but got ""`) with
+  status 1 where ssh's own belonged, or the console never ended and still looked connected.
+  The script's own handler for the resize signal, which Expect handles in a way that
+  deadlocks, is gone: a small process, `data/scripts/gcm-winsize`, run by `python3`, passes
+  the tab's size on, ends with the script, and takes a few megabytes of memory while it
+  runs. A host with no stored password never ran the script and is unchanged (#666).
 - **GCM's labels and its Add Host dialog no longer break under a locale that is not UTF-8.**
   glibc gave the glade file's translations back in the locale's own encoding, and GTK takes
   only UTF-8. Started under `de_DE.ISO-8859-1`, `ru_RU.KOI8-R` or `ko_KR.EUC-KR`, GCM had GTK

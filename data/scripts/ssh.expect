@@ -21,22 +21,6 @@ if { [info exists env(GCM_PASSWORD)] } {
 }
 
 
-#capturar redimension de tamaño de pantalla y pasarlo al proceso ssh hijo
-# Before the spawn too, as a new tab settles its size then: measured in GCM, the trap is set
-# within 60 ms of addTab, and a new tab's size changed at about 0.2 s and 0.4 s. And expect
-# gives the program the size its own terminal had when expect started, or when stty last
-# read it, measured. Until the spawn there is no program's terminal to set, and naming it
-# then is a Tcl error, which shows in the tab. A change before the trap is set is lost
-# until the WINCH sent as a session is handed over.
-trap {
- set rows [stty rows]
- set cols [stty columns]
- if { [info exists spawn_out(slave,name)] } {
-  stty rows $rows columns $cols < $spawn_out(slave,name)
- }
-} WINCH
-
-
 set connection [ lindex $argv 0 ]
 
 set i 0
@@ -80,7 +64,31 @@ proc ssh_terminal {} {
 }
 
 
+# Expect gives the program the size its own terminal had when expect started, or when stty
+# last read it, measured. So the tab's size is read here, right before the spawn, and the
+# program starts with the size the tab has now. A new tab settles its size after the script
+# has started, in GCM at about 0.15 s and 0.35 s after the program starts: a change after
+# the spawn is passed on by the helper started below.
+catch { stty rows }
+
 eval spawn $cmd [ lrange $argv 1 [expr {$argc - 1}] ]
+
+# The tab's size is passed on by a process of its own, gcm-winsize, and not by a trap on
+# WINCH: Expect's handler for a trap deadlocks when its signal lands while Expect is in Tcl's
+# event loop, which it is for each piece of output the program prints, so a session resized
+# as it printed froze for good (#666). The helper copies the size at once and again at each
+# change, and ends with this script: its input is a pipe whose other end only this script
+# holds, closed below once the program's output has ended, or by the script's end however
+# that comes. Its notes are in its docstring. Where it cannot start, for want of python3 or
+# of the file, the session goes on with the size read above.
+set python /usr/bin/python3
+if { ![file executable $python] } { set python python3 }
+set winsize [file join [file dirname [info script]] gcm-winsize]
+catch {
+    lassign [chan pipe] winsize_in winsize_out
+    exec $python -I -S $winsize $spawn_out(slave,name) <@ $winsize_in >/dev/null 2>/dev/null &
+    close $winsize_in
+}
 
 # Show everything the program prints, as it arrives, as a tab running ssh or telnet
 # directly would: the banner, telnet's own lines, the host key question with its
@@ -133,7 +141,7 @@ if { $connection == "rdp" } {
     set asking 0
     expect {
           -re "login:|sername:" { send "$user\n"; exp_continue; }
-          $reg { send "$pass\n"; exec kill -WINCH [ pid ]; interact; }
+          $reg { send "$pass\n"; interact; }
           -re "Are you sure you want to continue connecting|Please type 'yes'" {
               set answered 0
               interact -nobuffer -re "\r|\n" { set answered 1; return; }
@@ -145,7 +153,6 @@ if { $connection == "rdp" } {
               } else {
                   set now [ssh_terminal]
                   if { $now == "session" } {
-                      exec kill -WINCH [ pid ]
                       interact
                   } elseif { $now == "secret" && $asking } {
                       interact
@@ -157,6 +164,10 @@ if { $connection == "rdp" } {
           }
        }
 }
+
+# The program's output has ended. Closing the pipe ends the helper now, and not when the
+# script does: exp_wait waits for the program, which may have closed its terminal and run on.
+catch { close $winsize_out }
 
 # Every way out comes here, so the tab gets the status its program exited with, which
 # Close console decides on (#210): an early exit reports 0, a clean exit, as the host key

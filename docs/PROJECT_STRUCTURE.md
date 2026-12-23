@@ -62,6 +62,7 @@ gnome-connection-manager/
 │   │   └── icon.png
 │   ├── scripts/
 │   │   ├── ssh.expect     # Types a stored password for ssh, telnet and FreeRDP
+│   │   ├── gcm-winsize    # Passes a tab's size on to the program ssh.expect runs
 │   │   └── gcm-askpass    # ssh's askpass, for a mount with a stored password
 │   ├── style.css
 │   └── icon.png
