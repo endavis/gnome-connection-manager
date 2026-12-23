@@ -183,9 +183,10 @@ sudo apt install ./gnome-connection-manager_*_all.deb
 ### Runtime dependencies
 
 The `.deb` depends on these, and the install line has apt install them, with
-`gir1.2-gtk-vnc-2.0` and `git`. It reads the list, and the optional programs it offers,
-from the `Makefile` of the version it installs, so a version that needs another package
-gets it. The `.rpm` that `make rpm` builds requires the same, under Fedora's names.
+`gir1.2-gtk-vnc-2.0`, `openssh-client` and `git`. It reads the list, and the optional
+programs it offers, from the `Makefile` of the version it installs, so a version that needs
+another package gets it. The `.rpm` that `make rpm` builds requires the same, under
+Fedora's names.
 
 | Package | Fedora | Purpose |
 |---|---|---|
@@ -200,9 +201,10 @@ gets it. The `.rpm` that `make rpm` builds requires the same, under Fedora's nam
 ### Optional programs
 
 Each is used by one kind of host or one feature, and GCM says what is missing when it is
-needed. Only `gir1.2-gtk-vnc-2.0` is installed with GCM without asking: the install line
-names it, and the `.deb` recommends it, which apt installs unless it is set to leave
-recommendations out.
+needed, except for the ssh client: without it the tab of an SSH host stays empty, or shows
+`couldn't execute "/usr/bin/ssh"` where a password is stored. Only `gir1.2-gtk-vnc-2.0` and
+`openssh-client` are installed with GCM without asking: the install line names them, and the
+`.deb` recommends them, which apt installs unless it is set to leave recommendations out.
 
 The install line offers `freerdp3-x11`, unless `freerdp2-x11` is installed, `xdg-utils`,
 `sshfs`, `nautilus` and `gvfs-backends`. It asks once, for all of them, whether to install
@@ -211,13 +213,14 @@ so where there is none, as over `ssh` without one, it installs none of them and 
 Each run asks again while one is missing. It does not offer a VNC viewer, which GCM runs
 only without gtk-vnc. The `.deb` suggests the same packages, FreeRDP as
 `freerdp3-x11 | freerdp2-x11`, which apt names when it installs GCM, and leaves out. The
-`.rpm` recommends `gtk-vnc2` and suggests the rest, under Fedora's names, and names no
-VNC viewer either.
+`.rpm` recommends `gtk-vnc2` and `openssh-clients` and suggests the rest, under Fedora's names,
+and names no VNC viewer either.
 
 | Package (Ubuntu 24.04) | Fedora | For |
 |---|---|---|
 | `freerdp3-x11` or `freerdp2-x11` | `freerdp` | RDP hosts, through `xfreerdp3` or `xfreerdp` |
 | `gir1.2-gtk-vnc-2.0` | `gtk-vnc2` | VNC hosts drawn in their tab |
+| `openssh-client` | `openssh-clients` | SSH hosts, through `ssh` |
 | `tigervnc-viewer` or `xtightvncviewer` | `tigervnc` | VNC hosts without gtk-vnc, through `vncviewer`, `xtigervncviewer` or `xtightvncviewer` |
 | `xdg-utils` | `xdg-utils` | Web hosts and links, opened in your browser through `xdg-open` |
 | `sshfs` | `fuse-sshfs` | **Mount with SSHFS** |

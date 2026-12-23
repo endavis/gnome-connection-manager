@@ -30,6 +30,18 @@ the git log.
   holds it to the tree without the network, and fails on a vendored file changed with no entry and
   on an entry that no longer holds. The task, run once a sync is marked, downloads the template at
   the recorded commit, writes the ids the test compares with, and lists what to correct (#633).
+- **`python3 tools/packages.py <the .deb> <the .rpm>` now also checks the files each package
+  holds.** For developers only. CI's `package` job checked what the two packages declare and
+  never what they contain, so #545, which left `ui/icon.png` out of both, got through it. The
+  command now asks for every file git tracks under `data/`, every module of
+  `src/gnome_connection_manager/`, a compiled catalog for each locale source in `lang/`, each
+  command of `pyproject.toml` in `/usr/bin`, and the desktop entry with its icon, each where GCM
+  looks for it, and for every script to be executable by every user. It reports any other file
+  that nothing in the tree explains, such as a `__pycache__` in the data folder or a file in
+  `/usr/local`, and every line it prints names the package, `deb` or `rpm`. It needs a git
+  checkout, and CI's `package` job runs it. Built in Ubuntu 24.04 with fpm 1.18.0, both real
+  packages pass it, and taking `cp data/ui/icon.png` out of the Makefile's `install` recipe makes
+  it fail both, naming the file (#626).
 
 ### Changed
 - **`gcm.conf` is now saved for you alone (mode 0600), as the key file is, and a configuration
@@ -62,6 +74,15 @@ the git log.
   reporting is on. Where the button is missing, the reader is told to open an issue that asks for
   a private way to talk and says nothing about the problem. A test fails on a placeholder address
   in the page, and on a version in its Supported Versions section that GCM lacks (#627).
+- **The `.deb` and the `.rpm` now recommend an ssh client, and the install line installs it with
+  GCM.** GCM runs `/usr/bin/ssh` for an SSH host, and neither package named a client, so a
+  minimal system had none. The `.deb` recommends `openssh-client` and the `.rpm`
+  `openssh-clients`. It is recommended and not required: GCM starts without one, and no other
+  kind of host runs `ssh`, and apt installs a recommendation unless it is set to leave them out.
+  `install.sh` installs it with what GCM needs, skips it where it is installed, and ends the run
+  where apt cannot find it, as it does for a package GCM depends on. Without `ssh` GCM does not
+  say what is missing: the tab of an SSH host stays empty, or shows
+  `couldn't execute "/usr/bin/ssh"` where a password is stored, as the README now says (#626).
 
 ### Fixed
 - **A mount that stops at a jump host's password question now says so.** Mounting a host through

@@ -55,6 +55,7 @@ PACKAGES = [
     "expect",
     "python3-pyaes",
     "gir1.2-gtk-vnc-2.0",
+    "openssh-client",
     "git",
 ]
 
@@ -840,22 +841,31 @@ def test_a_failing_apt_get_update_does_not_end_the_run(rig: Rig, fails: bool) ->
     assert rig.link("current") == "versions/v1.0.0"
 
 
-def test_a_failing_apt_get_install_still_ends_the_run(rig: Rig) -> None:
+@pytest.mark.parametrize(
+    "package",
+    [
+        pytest.param("python3-pyaes", id="a dependency"),
+        pytest.param("openssh-client", id="a recommendation"),
+    ],
+)
+def test_a_failing_apt_get_install_still_ends_the_run(rig: Rig, package: str) -> None:
     """The update is let go and the install is not: where apt cannot supply what GCM needs,
-    the run ends after apt's own message, and nothing of GCM is made current (#638)."""
+    the run ends after apt's own message, and nothing of GCM is made current (#638). A
+    package the .deb only recommends is installed with what it depends on, so it ends the run
+    as they do, as the ssh client does (#626)."""
     rig.release("v1.0.0")
 
     done = rig.install(
-        FAKE_MISSING="python3-pyaes",
-        FAKE_APT_FAIL="python3-pyaes",
+        FAKE_MISSING=package,
+        FAKE_APT_FAIL=package,
         FAKE_APT_UPDATE_FAIL="1",
         ok=False,
     )
 
     assert done.returncode == 100
     assert "apt-get update failed. Going on with the package lists apt has.\n" in done.stdout
-    assert "E: Unable to locate package python3-pyaes" in done.stderr
-    assert "apt-get install -y python3-pyaes" in rig.log.read_text().splitlines()
+    assert f"E: Unable to locate package {package}" in done.stderr
+    assert f"apt-get install -y {package}" in rig.log.read_text().splitlines()
     assert rig.link("current") is None
     assert not rig.launcher.exists()
     assert not rig.desktop_entry.exists()

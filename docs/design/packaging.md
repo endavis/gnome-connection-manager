@@ -33,10 +33,11 @@ either recipe.
 
 The `rpm` recipe names the `.deb`'s packages by Fedora's names, checked in Fedora 43's
 and 44's repositories: `python3-gobject` holds the cairo integration, `freerdp` installs
-FreeRDP 3 as `xfreerdp`, `fuse-sshfs` is sshfs, and `gvfs` holds the sftp backend. fpm
-has no option for an rpm's weak dependencies, so they are `--rpm-tag 'Recommends: …'`
-and `'Suggests: …'`, which rpm 4.18.2 reads back, measured. The `.rpm` has been built
-and read on Ubuntu, never installed on Fedora. Neither package names a VNC viewer, which
+FreeRDP 3 as `xfreerdp`, `fuse-sshfs` is sshfs, `gvfs` holds the sftp backend, and
+`openssh-clients` is the ssh client (#626). fpm has no option for an rpm's weak
+dependencies, so they are `--rpm-tag 'Recommends: …'` and `'Suggests: …'`, which rpm
+4.18.2 reads back, measured. The `.rpm` has been built and read on Ubuntu, never installed
+on Fedora. Neither package names a VNC viewer, which
 GCM runs only where gtk-vnc, which both install, is missing (#302, #273). A package
 added to a recipe goes in the README's tables, under both names, and
 `tests/test_packages.py` fails until it is.
@@ -48,7 +49,8 @@ added to a recipe goes in the README's tables, under both names, and
 two built packages, it holds what fpm wrote into them to the recipes, as CI's `package`
 job does, and `--names deb` lists every package the `.deb` names, which that job asks
 apt for. `tests/test_packages.py` holds the README's tables and `tests/test_install.py`'s
-lists to the same reading.
+lists to the same reading. What the packages hold, besides what they declare, is checked
+by the same command: see the next section.
 
 Both recipes require the Python that `pyproject.toml`'s `requires-python` names, in one
 form: the quoted word `-d 'python3 >= 3.12'`, with 3.12 as today's floor (#564). They
@@ -88,6 +90,83 @@ fpm 1.18.0 takes `-d 'python3 >= 3.12'` for both packages. The `.deb`'s reads ba
 `dpkg-deb -f` as `python3 (>= 3.12)`, and the `.rpm`'s through `rpm -qp --requires` as
 `python3 >= 3.12`. That was measured by CI's `package` job, which holds each package to that
 form and passed on PR #565.
+
+## What the packages hold
+
+`tools/packages.py` also holds each built package to the files the tree says it must contain
+(#626). A package was held only to what it declares, so #545 passed CI: both left out
+`data/ui/icon.png`, and GCM drew its logo and window icon as a 16x16 stand-in. It is the one
+command that checks what they declare, `python3 tools/packages.py <the .deb> <the .rpm>`: it
+prints every problem of either package, each line naming `deb` or `rpm`, and exits 1 on any.
+It needs a git checkout, and runs git in the Makefile's folder, so it works from any
+working directory. CI's package job runs it on the two it builds.
+
+What a package must hold is computed from `git ls-files -s -z`, and not from a second list by
+hand, so a file added to the tree is asked for at once. Every file git tracks under `data/`
+goes to `/usr/share/gnome-connection-manager`, where `BASE_PATH` and `LANG_DIR` in
+`src/gnome_connection_manager/app.py` look for them. Every module under
+`src/gnome_connection_manager/` goes to `/usr/lib/python3/dist-packages`, where
+`pip3 install --prefix=/usr` puts it with Debian's layout, in the `.rpm` too, as both recipes
+run one `install`. Each locale source in `lang/`, `de_DE.po` for German, has its compiled
+catalog, `lang/de/LC_MESSAGES/gcm-lang.mo` under the data folder, named by the part before the
+first `_` as the Makefile's `translate` cuts it. Each command of `pyproject.toml`, in
+`project.scripts` and `project.gui-scripts`, is in `/usr/bin`, and the desktop entry is in
+`/usr/share/applications` with the icon its `Icon=` names in `/usr/share/pixmaps`.
+
+A file asked for must be a regular file: a link or a folder in its place is reported. A script
+must be executable by every user, which is all three execute bits, since a package is installed
+for everyone and a script at 0744 is the owner's alone. Only what git has executable under
+`data/`, and the commands, are asked for it: git has `src/gnome_connection_manager/app.py`
+executable too, which nothing needs from an installed module. The package is held to git's
+mode, so a `chmod -x` in the `install` recipe, or a copy that loses the bit, is reported. A
+removed `chmod +x` line is not, as `cp` gives the copy the source's mode: both packages built
+without the line for `data/scripts/ssh.expect` passed the check, measured.
+
+Anything else under the packages' folders is reported unless the tree explains it, and four
+kinds of file are explained. `ALSO_HELD` names three, each with its reason, and each pattern
+must match the whole path, since a `.po~` begins with one that matches and a prefix match
+would let it through. They are the `.po` sources, which the Makefile's `cp -r lang` copies
+with the folder; pip's `gnome_connection_manager-<version>.dist-info/`, its record of what it
+installed; and, in the `.deb` alone, `changelog.gz`, which fpm adds though the recipe names
+none. The fourth is the `.pyc` pip compiles as it installs,
+`__pycache__/<module>.cpython-312.pyc`: the packages ship them, as the recipes do not exclude
+them, and `explained` takes one only where the module beside it is asked for. So a
+`__pycache__` in the data folder, a `.pyc` whose module is gone, another package's files in
+`/usr/lib/python3/dist-packages` and a file in `/usr/local` are each reported, and so is the
+`.deb`'s `changelog.gz` in the `.rpm`.
+
+A file the packages leave out on purpose goes in `LEFT_OUT`, with its reason. Its path is then
+not asked for, so a package that holds it anyway is reported. It is empty, as no tracked file
+under `data/` or `src/gnome_connection_manager/` is left out, and a test holds each entry to a
+tracked path. Directories are not judged: a stray file in one is reported by itself, and a
+package holds folders the tree knows nothing of. Names, modes and types are read, and not
+contents, so a package holding an old or an empty copy of a file passes. The `.rpm` holds its
+modules where the `.deb` does, and the check holds it to that. Whether a Fedora Python looks
+there was not measured.
+
+Each list is read as the tool gives it, measured in Ubuntu 24.04 with dpkg 1.22.6, rpm 4.18.2
+and Python 3.12. `held_by_deb` runs `dpkg-deb --fsys-tarfile` and reads it with `tarfile`. Its
+members are named `./usr/bin/gcm`, the root `.` is one, and `TarInfo.mode` has no type bits, so
+it adds `S_IFREG`, `S_IFDIR` or `S_IFLNK` from the member's type: without them a link or a
+folder in a file's place could not be told from it. `held_by_rpm` runs
+`rpm -qp --qf '[%{FILEMODES} %{FILENAMES}\n]'`, which prints `33277 /usr/bin/gcm`: an integer
+that has the type bits, a space and the path, so only the first space splits it, as a name may
+hold one. The `.rpm` lists files only, and the `.deb` its folders too.
+
+The decisions are pure functions of what they are given. `tests/test_packages.py` gives
+`wanted_files` and `content_problems` made-up lists, and `held_by_deb` and `held_by_rpm` what
+dpkg-deb and rpm print, written out, as neither can be counted on where the suite runs. Only
+the tests of the real tree run git.
+
+It was shown to fail on the real packages, built with `make deb rpm` from copies of the tree
+in Ubuntu 24.04 with fpm 1.18.0. Unchanged, it passes both and prints `Both packages declare
+what the Makefile says, and hold what the tree says.` With `cp data/ui/icon.png $(DATADIR)/ui/`
+taken out of the `install` recipe, it exits 1 and prints, for each package,
+`/usr/share/gnome-connection-manager/ui/icon.png: missing, and data/ui/icon.png asks for it`.
+With the `chmod +x` of `data/scripts/ssh.expect` made `chmod -x`, it names that script for
+both, with `mode 0664 is not executable by all`. With a `__pycache__/x.cpython-312.pyc` staged
+under the data folder's `scripts/` and a file under `usr/local/bin/`, it reports those two for
+each package and nothing else.
 
 ## The installer
 
@@ -353,3 +432,20 @@ writes one into the control file as given, and dpkg and apt read `a|b` as they r
 `a | b`, which is how `dpkg-deb -f` gives it back. A run following
 `release` reads the recipe of the release it installs, so a change there reaches it
 only with the next release.
+
+The ssh client is recommended and not required (#626). GCM starts without one: with
+`/usr/bin/ssh` moved away, the main window of the installed `.deb` showed in Ubuntu 24.04. And
+no kind of host but SSH runs `ssh`, as `src/gnome_connection_manager/utils/connections.py`
+has them: telnet, RDP, VNC, web, command and local hosts each run another program. Opening one
+of those with no `ssh` was not tried. So the `.deb` recommends `openssh-client` and the `.rpm`
+`openssh-clients`. `install.sh` reads the recipe's `-d` and `--deb-recommends` alike, so it
+installs the client with what GCM needs, in the same `apt-get install`. It skips one that is
+installed, as it does any package, and one apt cannot find ends the run after apt's own
+message, as a dependency does: `test_a_failing_apt_get_install_still_ends_the_run` holds that
+for a dependency and for the client.
+
+Without `ssh` GCM says nothing of what is missing. Measured in Ubuntu 24.04 with
+`/usr/bin/ssh` moved away and hosts opened in a real GCM: the tab of one with no stored
+password stays empty, as `note_child_pid` drops the spawn's error, and the
+tab of one with a stored password shows Tcl's `couldn't execute "/usr/bin/ssh"`, from
+`data/scripts/ssh.expect`. The README says so until GCM does (#700).
