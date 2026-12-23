@@ -4,8 +4,6 @@ trip through the real dialog."""
 from __future__ import annotations
 
 import os
-import subprocess
-import sys
 import types
 from pathlib import Path
 from xml.etree import ElementTree
@@ -13,6 +11,7 @@ from xml.etree import ElementTree
 import pytest
 
 from gnome_connection_manager.utils.folders import FolderTree
+from tests.scenario import run_script
 
 
 class TextEntry:
@@ -1050,17 +1049,7 @@ print("OK")
 @pytest.mark.skipif(not os.environ.get("DISPLAY"), reason="needs a display for a real dialog")
 def test_a_hosts_own_colours_come_back_as_picked_against_real_gtk():
     pytest.importorskip("gi", reason="PyGObject not available")
-    result = subprocess.run(
-        [sys.executable, "-c", _HOST_COLOURS_SCRIPT],
-        capture_output=True,
-        text=True,
-        cwd=Path(__file__).resolve().parents[1],
-        timeout=120,
-    )
-
-    assert result.returncode == 0, result.stderr[-2000:]
-    assert "Traceback" not in result.stderr, result.stderr[-2000:]
-    assert "OK" in result.stdout
+    run_script(_HOST_COLOURS_SCRIPT)
 
 
 # -- a host's own prefix keys (#452) -----------------------------------------------

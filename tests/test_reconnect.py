@@ -10,11 +10,10 @@ a status is typed into its tab. Every attempt marks a file, which is what is cou
 from __future__ import annotations
 
 import os
-import subprocess
-import sys
-from pathlib import Path
 
 import pytest
+
+from tests.scenario import run_script
 
 _SCRIPT = r'''
 import os, sys, tempfile, time
@@ -332,16 +331,6 @@ print("OK")
 )
 def test_reconnecting_a_dropped_session_against_real_gtk(scenario):
     pytest.importorskip("gi", reason="PyGObject not available")
-    result = subprocess.run(
-        [sys.executable, "-c", _SCRIPT, scenario],
-        capture_output=True,
-        text=True,
-        cwd=Path(__file__).resolve().parents[1],
-        timeout=120,
-    )
-
-    assert result.returncode == 0, result.stderr[-3000:]
-    assert "OK" in result.stdout
     # A timer left running after its tab closed raised from its callback, which GLib
-    # prints and carries on from.
-    assert "Traceback" not in result.stderr, result.stderr[-3000:]
+    # prints and carries on from: run_script fails on that traceback.
+    run_script(_SCRIPT, scenario)

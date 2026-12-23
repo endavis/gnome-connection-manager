@@ -21,6 +21,7 @@ import socket
 import struct
 import subprocess
 import sys
+import tempfile
 import termios
 import time
 import types
@@ -43,8 +44,7 @@ from gnome_connection_manager.utils.osc52 import (
     under_wslg,
     wslg_folder,
 )
-from tests.test_connections import glib_complaints
-from tests.test_console_window import _private_display
+from tests.scenario import glib_complaints, own_display, run_script
 
 
 def sequence(data: bytes, selection: str = "c", terminator: bytes = b"\x07") -> bytes:
@@ -390,17 +390,10 @@ def test_the_relay_forwards_output_captures_osc52_and_propagates_exit_status():
     conftest stubs gi for the whole session, and the relay imports the package, so
     this runs out of process for the same reason the buffer viewer test does.
     """
-    result = subprocess.run(
-        [sys.executable, "-c", _RELAY_SCRIPT],
-        capture_output=True,
-        text=True,
-        cwd=Path(__file__).resolve().parents[1],
+    run_script(
+        _RELAY_SCRIPT,
         env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src")},
-        timeout=120,
     )
-
-    assert result.returncode == 0, result.stderr[-2000:]
-    assert "OK" in result.stdout
 
 
 # -- raw session recording (#69) --------------------------------------------
@@ -452,16 +445,7 @@ def test_spawning_stays_untouched_when_neither_feature_is_on(app_module):
 def test_the_relay_records_the_raw_stream():
     """Captures every redraw, keeps attributes, and never takes the session down."""
     check = Path(__file__).resolve().parent / "helpers" / "raw_relay_check.py"
-    result = subprocess.run(
-        [sys.executable, str(check)],
-        capture_output=True,
-        text=True,
-        cwd=Path(__file__).resolve().parents[1],
-        timeout=120,
-    )
-
-    assert result.returncode == 0, result.stderr[-2500:]
-    assert "RAW-OK" in result.stdout
+    run_script(check, word="RAW-OK")
 
 
 def test_raw_recorder_releases_its_handle(tmp_path):
@@ -481,14 +465,21 @@ def test_raw_recorder_releases_its_handle(tmp_path):
     assert target.read_bytes() == b"chunk"
 
 
-def test_raw_recorder_without_a_path_is_inert(tmp_path):
+def test_raw_recorder_without_a_path_is_inert(tmp_path, monkeypatch):
+    """The folder is where the recorder runs, its HOME and its temporary folder, so a file it
+    opened anyway, under a name of its own, is in it (as `raw_relay_check.py` asks of the relay)."""
     from gnome_connection_manager.relay import RawRecorder
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    monkeypatch.setattr(tempfile, "tempdir", None)  # tempfile keeps the folder it found first
 
     recorder = RawRecorder(None)
     recorder.write(b"nowhere")
     recorder.close()
 
-    assert list(tmp_path.iterdir()) == []
+    assert list(tmp_path.rglob("*")) == []
 
 
 def test_raw_recorder_survives_an_unwritable_destination():
@@ -792,16 +783,7 @@ def test_an_unrelayed_ssh_session_still_gets_the_argv_zero_convention(
 def test_the_relay_hands_on_the_argv_the_child_would_have_had():
     """End to end on a real pty: the relay must be transparent to the inner argv."""
     check = Path(__file__).resolve().parent / "helpers" / "relay_argv_check.py"
-    result = subprocess.run(
-        [sys.executable, str(check)],
-        capture_output=True,
-        text=True,
-        cwd=Path(__file__).resolve().parents[1],
-        timeout=120,
-    )
-
-    assert result.returncode == 0, result.stdout + result.stderr[-2000:]
-    assert "RELAY-ARGV-OK" in result.stdout
+    run_script(check, word="RELAY-ARGV-OK")
 
 
 # -- resizing (#319) ---------------------------------------------------------
@@ -1918,8 +1900,6 @@ def test_with_the_preference_off_the_write_is_forgotten(app_module, wslg, monkey
 # the scenario forces the answer the WSLg predicate gives, and then leaves it: the same moves
 # must set nothing where it is not WSLg.
 
-REPO = Path(__file__).resolve().parents[1]
-
 _REAL_GTK_SCRIPT = r"""
 import base64, faulthandler, json, os, subprocess, sys, tempfile, time
 faulthandler.dump_traceback_later(100, exit=True)
@@ -2064,29 +2044,17 @@ print("OK")
 """
 
 
-def run_real_gtk_scenario(mode, display):
-    """Run the scenario for `mode` on `display`; fail on what it raised or GLib complained of."""
-    environment = dict(os.environ, DISPLAY=display, GDK_BACKEND="x11")
-    for name in ("WAYLAND_DISPLAY", "GDK_SCALE", "GDK_DPI_SCALE", "XDG_CONFIG_HOME"):
-        environment.pop(name, None)
+def run_real_gtk_scenario(mode, environment):
+    """Run the scenario for `mode` in `environment`, the one `own_display` gives; fail on what it
+    raised or GLib complained of."""
+    environment = dict(environment)
     # A GCM up to 2.3.0 gives its tabs the three, naming where it found its files, and a
     # worktree's GCM started from one would then run the main checkout's.
     for name in ("GCM_DATA_DIR", "GCM_GLADE_DIR", "GCM_SCRIPTS_DIR"):
         environment.pop(name, None)
-    result = subprocess.run(
-        [sys.executable, "-c", _REAL_GTK_SCRIPT, mode],
-        capture_output=True,
-        text=True,
-        cwd=REPO,
-        env=environment,
-        timeout=120,
-        check=False,
-    )
-    assert result.returncode == 0, result.stdout[-2000:] + result.stderr[-3000:]
-    assert "OK" in result.stdout
-    # PyGObject prints what a signal handler raises, and carries on; so does GCM's own handler,
-    # which logs a fault and goes on with the next event.
-    assert "Traceback" not in result.stderr, result.stderr[-3000:]
+    # `run_script` fails on a traceback: PyGObject prints what a signal handler raises, and
+    # carries on; so does GCM's own handler, which logs a fault and goes on with the next event.
+    result = run_script(_REAL_GTK_SCRIPT, mode, env=environment)
     assert glib_complaints(result.stderr) == []
 
 
@@ -2097,9 +2065,5 @@ def test_a_write_the_compositor_ignored_is_set_again_against_real_gtk(mode):
     program pastes, another program takes the clipboard. Where it is not WSLg, the same moves
     set nothing."""
     pytest.importorskip("gi", reason="PyGObject not available")
-    process, display = _private_display()
-    try:
-        run_real_gtk_scenario(mode, display)
-    finally:
-        process.terminate()
-        process.wait()
+    with own_display() as environment:
+        run_real_gtk_scenario(mode, environment)

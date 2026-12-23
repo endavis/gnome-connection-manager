@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import os
 import random
-import subprocess
-import sys
 import types
 from html.parser import HTMLParser
 from pathlib import Path
@@ -15,6 +13,7 @@ import pytest
 
 from gnome_connection_manager.utils import vtehtml
 from gnome_connection_manager.utils.vtehtml import parse_vte_html, plain_text
+from tests.scenario import run_script
 
 Runs = list[tuple[str, dict[str, Any]]]
 
@@ -597,18 +596,9 @@ def test_the_viewer_applies_colour_and_falls_back_cleanly():
     """conftest stubs gi session-wide, so the real TextView needs its own interpreter."""
     pytest.importorskip("gi", reason="PyGObject not available")
     check = Path(__file__).resolve().parent / "helpers" / "colour_viewer_check.py"
-    result = subprocess.run(
-        [sys.executable, str(check)],
-        capture_output=True,
-        text=True,
-        cwd=Path(__file__).resolve().parents[1],
-        timeout=120,
-    )
+    result = run_script(check, word="COLOURS-OK")
 
-    assert result.returncode == 0, result.stderr[-2500:]
-    assert "OK" in result.stdout
     assert "REUSE-OK" in result.stdout
-    assert "COLOURS-OK" in result.stdout
 
 
 # -- the view must follow the terminal's colours ----------------------------

@@ -27,18 +27,15 @@ Against the code before the fix:
 from __future__ import annotations
 
 import json
-import os
 import shutil
-import subprocess
-import sys
-from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
-from tests.test_connections import glib_complaints
-from tests.test_console_window import _private_display
+from tests.scenario import glib_complaints, own_display, run_script
 
-REPO = Path(__file__).resolve().parents[1]
+if TYPE_CHECKING:
+    from pathlib import Path
 
 # Each word a console is searched for, with a line that only begins like it. They go to the
 # scenario as JSON, which is ASCII, so that no locale decides how its script is read.
@@ -227,25 +224,7 @@ def test_text_lengths_against_real_gtk(scenario: str, tmp_path: Path) -> None:
     given = json.dumps({"words": WORDS, "addresses": ADDRESSES})
     # The clipboard belongs to the display, as the keyboard does: another worker's test sets
     # it on the one the suite shares.
-    process, display = _private_display()
-    environment = dict(os.environ, DISPLAY=display, GDK_BACKEND="x11")
-    for name in ("WAYLAND_DISPLAY", "GDK_SCALE", "GDK_DPI_SCALE", "XDG_CONFIG_HOME"):
-        environment.pop(name, None)
-    try:
-        result = subprocess.run(
-            [sys.executable, "-c", _SCRIPT, scenario, str(tmp_path), given],
-            capture_output=True,
-            text=True,
-            cwd=REPO,
-            env=environment,
-            timeout=120,
-        )
-    finally:
-        process.terminate()
-        process.wait()
+    with own_display() as environment:
+        result = run_script(_SCRIPT, scenario, tmp_path, given, env=environment)
 
-    assert result.returncode == 0, result.stderr[-3000:] + result.stdout[-1500:]
-    assert "OK" in result.stdout
-    # PyGObject prints what a signal handler raises, and carries on.
-    assert "Traceback" not in result.stderr, result.stderr[-3000:]
     assert glib_complaints(result.stderr) == []

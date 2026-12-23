@@ -18,18 +18,15 @@ off included, and Reset and Clear keeps none, so each scenario fails on the othe
 
 from __future__ import annotations
 
-import os
 import shutil
-import subprocess
-import sys
-from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
-from tests.test_connections import glib_complaints
-from tests.test_console_window import _private_display
+from tests.scenario import glib_complaints, own_display, run_script
 
-REPO = Path(__file__).resolve().parents[1]
+if TYPE_CHECKING:
+    from pathlib import Path
 
 _SCRIPT = r'''
 import faulthandler, os, sys, time
@@ -196,25 +193,7 @@ print("OK")
 )
 def test_a_tab_action_against_real_gtk(scenario: str, tmp_path: Path) -> None:
     pytest.importorskip("gi", reason="PyGObject not available")
-    process, display = _private_display()
-    environment = dict(os.environ, DISPLAY=display, GDK_BACKEND="x11")
-    for name in ("WAYLAND_DISPLAY", "GDK_SCALE", "GDK_DPI_SCALE", "XDG_CONFIG_HOME"):
-        environment.pop(name, None)
-    try:
-        result = subprocess.run(
-            [sys.executable, "-c", _SCRIPT, scenario, str(tmp_path)],
-            capture_output=True,
-            text=True,
-            cwd=REPO,
-            env=environment,
-            timeout=120,
-        )
-    finally:
-        process.terminate()
-        process.wait()
+    with own_display() as environment:
+        result = run_script(_SCRIPT, scenario, tmp_path, env=environment)
 
-    assert result.returncode == 0, result.stderr[-3000:] + result.stdout[-1500:]
-    assert "OK" in result.stdout
-    # PyGObject prints what a signal handler raises, and carries on.
-    assert "Traceback" not in result.stderr, result.stderr[-3000:]
     assert glib_complaints(result.stderr) == []

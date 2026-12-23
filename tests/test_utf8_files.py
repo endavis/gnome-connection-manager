@@ -12,7 +12,7 @@ Both tests run GCM's code in processes of their own, under locales built by `loc
 did: only a process under a real locale fails on it. A script is ASCII, as the process decodes
 its `-c` argument in the locale's encoding, and tells this one what it saw as JSON, which is
 ASCII too. A process under a locale that is not UTF-8 writes its output in that encoding, so
-this one reads it as UTF-8 with what is not valid replaced.
+`tests/scenario.py` reads it as UTF-8 with what is not valid replaced.
 
 - `test_write_is_utf8_under_the_locale` is `configfile.write` and `configfile.load` alone,
   under each of three locales. On the old code the two that are not UTF-8 raise
@@ -31,15 +31,14 @@ import contextlib
 import json
 import os
 import shutil
-import subprocess
 import sys
 from pathlib import Path
 from typing import Any, NamedTuple
 
 import pytest
 
-from tests.test_connections import glib_complaints
-from tests.test_i18n import _SCRUBBED, REPO, build_private_locale
+from tests.scenario import glib_complaints, run_script, running_script
+from tests.test_i18n import _SCRUBBED, build_private_locale
 
 # What else a process under a locale must not inherit from this one, beside `_SCRUBBED` and the
 # LC_ variables: a folder of locales, and what makes Python read and write UTF-8 whatever the
@@ -128,19 +127,10 @@ def test_write_is_utf8_under_the_locale(name: str, codec: str, tmp_path: Path) -
     folder = tmp_path / "out"
     folder.mkdir()
 
-    result = subprocess.run(
-        [sys.executable, "-c", _WRITE, str(folder / "gcm.conf")],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        cwd=REPO,
-        env=environment(name, locales),
-        stdin=subprocess.DEVNULL,
-        timeout=60,
+    result = run_script(
+        _WRITE, str(folder / "gcm.conf"), env=environment(name, locales), timeout=60, word=None
     )
 
-    assert result.returncode == 0, result.stderr[-3000:]
     facts = json.loads(result.stdout.splitlines()[-1])
     assert (codec_of(facts["locale"]), codec_of(facts["open"])) == (codec, codec), facts
     written = (folder / "gcm.conf").read_bytes()
@@ -322,54 +312,36 @@ HOST = "M\u00fcller"
 class Step(NamedTuple):
     """What one GCM of the scenario did, and what it left in gcm.conf."""
 
-    code: object  # its exit status, or "timeout"
+    ended: str | None  # what was wrong with how it ended, or None where it ended as it should
     facts: dict[str, Any]  # the JSON it printed last, or nothing where it printed none
     stderr: str
     config: bytes  # gcm.conf as the step left it
 
 
-def raised(stderr: str) -> list[str]:
-    """The line each traceback in `stderr` ended with: what was raised."""
-    lines = stderr.splitlines()
-    return [
-        next((later for later in lines[number + 1 :] if later and not later.startswith(" ")), "")
-        for number, line in enumerate(lines)
-        if "Traceback" in line
-    ]
-
-
-def as_text(output: str | bytes | None) -> str:
-    """What a timed-out child had written: `TimeoutExpired` holds bytes even where `text`."""
-    if isinstance(output, bytes):
-        return output.decode("utf-8", errors="replace")
-    return output or ""
-
-
 def run_gcm(job: dict[str, str], name: str, locales: Path, home: Path) -> Step:
-    """One GCM of the scenario under the locale `name`, and gcm.conf as it left it."""
+    """One GCM of the scenario under the locale `name`, and gcm.conf as it left it.
+
+    How it ended is judged with the other two runs, not here: `finish` fails on an exit status
+    but 0, on a time out and on a traceback, and what it found is a fact of the step beside
+    the rest, so that one failure names everything that went wrong.
+    """
     assert _SCENARIO.isascii()
-    try:
-        done = subprocess.run(
-            [sys.executable, "-c", _SCENARIO, json.dumps({**job, "home": str(home)})],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            cwd=REPO,
-            env=environment(name, locales),
-            stdin=subprocess.DEVNULL,
-            timeout=120,
-        )
-        code, out, err = done.returncode, done.stdout, done.stderr
-    except subprocess.TimeoutExpired as expired:
-        code, out, err = "timeout", as_text(expired.stdout), as_text(expired.stderr)
+    ended: str | None = None
+    with running_script(
+        _SCENARIO, json.dumps({**job, "home": str(home)}), env=environment(name, locales)
+    ) as running:
+        try:
+            running.finish(timeout=120, word=None)
+        except AssertionError as wrong:
+            ended = str(wrong).splitlines()[0]
+        out, err = running.written()
     facts: dict[str, Any] = {}
     lines = out.splitlines()
     if lines:
-        with contextlib.suppress(ValueError):  # no facts: the exit status and stderr say why
+        with contextlib.suppress(ValueError):  # no facts: how it ended and stderr say why
             facts = json.loads(lines[-1])
     config = home / ".config" / "gcm" / "gcm.conf"
-    return Step(code, facts, err, config.read_bytes() if config.is_file() else b"")
+    return Step(ended, facts, err, config.read_bytes() if config.is_file() else b"")
 
 
 def utf8_holding(config: bytes, *lines: str) -> bool:
@@ -430,9 +402,8 @@ def test_one_configuration_under_two_locales(tmp_path: Path) -> None:
     for label, run in runs.items():
         facts = run.facts
         checks += [
-            (f"{label}: exit status", run.code, 0),
+            (f"{label}: how it ended", run.ended, None),
             (f"{label}: facts printed", bool(facts), True),
-            (f"{label}: raised", raised(run.stderr), []),
             (f"{label}: GLib complaints", glib_complaints(run.stderr), []),
             (f"{label}: messages shown", facts.get("shown"), []),
             (f"{label}: error", facts.get("error"), None),
@@ -469,6 +440,6 @@ def test_one_configuration_under_two_locales(tmp_path: Path) -> None:
         said = [
             f"{label} wrote:\n{run.stderr[-1500:]}"
             for label, run in runs.items()
-            if run.code and run.stderr.strip()
+            if run.ended and run.stderr.strip()
         ]
         pytest.fail("\n".join(["", *wrong, *said]), pytrace=False)

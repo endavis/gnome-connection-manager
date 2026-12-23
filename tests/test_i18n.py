@@ -26,13 +26,12 @@ import os
 import re
 import string
 import subprocess
-import sys
 from pathlib import Path
 from xml.etree import ElementTree
 
 import pytest
 
-from tests.test_connections import glib_complaints
+from tests.scenario import glib_complaints, run_script
 from tests.test_dialog_parents import Calls, Finding, gtk_attribute
 
 REPO = Path(__file__).resolve().parents[1]
@@ -952,21 +951,12 @@ def test_gcm_shows_english_where_it_reads_no_catalog(lang, language):
     if language:
         environment["LANGUAGE"] = language
 
-    result = subprocess.run(
-        [sys.executable, "-c", _ENGLISH_SCRIPT],
-        capture_output=True,
-        text=True,
-        cwd=REPO,
-        env=environment,
-        timeout=90,
-    )
+    result = run_script(_ENGLISH_SCRIPT, env=environment, timeout=90, word=None)
 
-    assert result.returncode == 0, result.stderr[-2000:]
-    # PyGObject prints what a signal handler raises, and carries on, so the scenario still
-    # exits 0; and the criticals GLib reported are held out as the registry scenarios hold
+    # run_script fails on what a signal handler raised, which PyGObject prints before
+    # carrying on; the criticals GLib reported are held out as the registry scenarios hold
     # them out. Measured on this change: all five cases print one line on stderr, "System
     # doesn't support transparency", which is neither.
-    assert "Traceback" not in result.stderr, result.stderr[-2000:]
     assert glib_complaints(result.stderr) == [], result.stderr[-2000:]
     shown = json.loads(result.stdout.strip().splitlines()[-1])
     windows = shown["windows"]
@@ -1010,17 +1000,8 @@ def test_gcm_draws_no_german_under_c_utf8_with_language_de():
     environment["LANG"] = "C.UTF-8"
     environment["LANGUAGE"] = "de"
 
-    result = subprocess.run(
-        [sys.executable, "-c", _ENGLISH_SCRIPT],
-        capture_output=True,
-        text=True,
-        cwd=REPO,
-        env=environment,
-        timeout=90,
-    )
+    result = run_script(_ENGLISH_SCRIPT, env=environment, timeout=90, word=None)
 
-    assert result.returncode == 0, result.stderr[-2000:]
-    assert "Traceback" not in result.stderr, result.stderr[-2000:]
     assert glib_complaints(result.stderr) == [], result.stderr[-2000:]
     shown = json.loads(result.stdout.strip().splitlines()[-1])
     windows = shown["windows"]
@@ -1224,17 +1205,8 @@ def test_gcm_shows_spanish_where_it_reads_the_catalog(lang, language, tmp_path):
     if language:
         environment["LANGUAGE"] = language
 
-    result = subprocess.run(
-        [sys.executable, "-c", _ENGLISH_SCRIPT],
-        capture_output=True,
-        text=True,
-        cwd=REPO,
-        env=environment,
-        timeout=90,
-    )
+    result = run_script(_ENGLISH_SCRIPT, env=environment, timeout=90, word=None)
 
-    assert result.returncode == 0, result.stderr[-2000:]
-    assert "Traceback" not in result.stderr, result.stderr[-2000:]
     assert glib_complaints(result.stderr) == [], result.stderr[-2000:]
     shown = json.loads(result.stdout.strip().splitlines()[-1])
     assert shown["locale_ok"], f"{lang} could not be set"
@@ -1268,8 +1240,8 @@ def test_gcm_shows_spanish_where_it_reads_the_catalog(lang, language, tmp_path):
 def run_scenario(lang: str, locales: Path) -> subprocess.CompletedProcess[str]:
     """`_ENGLISH_SCRIPT` as GCM runs under the locale `lang`, built in `locales`.
 
-    The output is read as UTF-8, with what is not valid replaced: the child of a locale
-    that is not UTF-8 writes its stderr in the locale's own encoding, which the test's
+    `run_script` reads the output as UTF-8, with what is not valid replaced: the child of a
+    locale that is not UTF-8 writes its stderr in the locale's own encoding, which a strict
     decoding would raise on. The script is ASCII for the same reason, as the child decodes
     its `-c` argument in the locale's encoding.
     """
@@ -1281,16 +1253,7 @@ def run_scenario(lang: str, locales: Path) -> subprocess.CompletedProcess[str]:
     }
     environment["LOCPATH"] = str(locales)
     environment["LANG"] = lang
-    return subprocess.run(
-        [sys.executable, "-c", _ENGLISH_SCRIPT],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        cwd=REPO,
-        env=environment,
-        timeout=90,
-    )
+    return run_script(_ENGLISH_SCRIPT, env=environment, timeout=90, word=None)
 
 
 @pytest.mark.skipif(
@@ -1324,12 +1287,11 @@ def test_gcm_draws_in_a_locale_that_is_not_utf8_what_it_draws_in_utf8(
         if not build_private_locale(lang, tmp_path):
             pytest.skip(f"localedef cannot build {lang} here")
 
+    # run_script fails either run on an exit status but 0 and on a traceback: the sibling's
+    # was not looked at for one before (#622).
     sibling = run_scenario(utf8, tmp_path)
     result = run_scenario(legacy, tmp_path)
 
-    assert sibling.returncode == 0, sibling.stderr[-2000:]
-    assert result.returncode == 0, result.stderr[-2000:]
-    assert "Traceback" not in result.stderr, result.stderr[-2000:]
     # glib_complaints leaves out Pango-WARNING and Gtk-WARNING, which is how GTK reports it.
     assert "Invalid UTF-8" not in result.stderr, result.stderr[-2000:]
     assert glib_complaints(result.stderr) == [], result.stderr[-2000:]

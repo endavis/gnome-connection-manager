@@ -405,6 +405,76 @@ cd -
 PATH="$HOME/tmp/sshd/root/usr/sbin:$PATH" doit code_test
 ```
 
+#### A scenario: a script that runs the real GTK
+
+`tests/conftest.py` stubs all of `gi`, so a test that wants the real GTK, a dialog drawn or a
+key typed into a console, starts a Python of its own on a script and reads what the script
+wrote. The script is a string in the test file, or a file under `tests/helpers/`. It holds:
+
+- **A HOME of its own**, set before it imports `app`, which reads it as it is imported: a
+  `tempfile.mkdtemp()`, or the test's `tmp_path`. The scenario's configuration is then not
+  the developer's.
+- **The pins**: `gi.require_version` for Gtk and Vte, and for Gdk before any import of it. A
+  script that imports Gdk with only Gtk pinned gets GTK 4's Gdk where its typelib is installed
+  (#604), and `tests/test_gdk_pin.py` holds every script to the pin.
+- **The update check off**, `app.conf.CHECK_UPDATES = False`, after it imports `app` and before
+  it builds a window: with it on, a scenario longer than 2 s asked GitHub for the tags
+  (#316). `test_no_scenario_runs_the_check` in `tests/test_updates.py` fails on a script that
+  leaves it on.
+- **`OK` at its end**, printed once it got through everything: the word `run_script` looks for.
+
+`run_script` in `tests/scenario.py` starts the script from the repository's folder with the
+arguments after it, and judges how it ended:
+
+```python
+result = run_script(_SCRIPT, scenario, env=environment, timeout=90)
+assert glib_complaints(result.stderr) == []
+```
+
+The test fails unless the script ends within `timeout` seconds (120 where none is given) with
+exit status 0, prints `OK` at the start of a line of its standard output, and prints no
+traceback to its standard error. The last is the one that finds bugs: PyGObject prints what a
+signal handler raises and carries on, so a scenario exits 0 having printed `OK` while GCM's
+code raised (#622). A failure says what was wrong, says in plain words when the time ran out,
+and shows the exit status and the end of each output. What comes back is the
+`CompletedProcess`, for a test that looks further, as `glib_complaints` does at the criticals
+GLib reported.
+
+- `raises="KeyError"` is for a scenario that means to raise, and names the exception: the test
+  fails too where that one never came, or another came beside it.
+- `word=` is what the script prints at its end where that is not `OK`, and `word=None` where
+  the test reads the output itself, as the JSON a script printed last.
+- `status=` is the exit status the script is to end with where that is not 0:
+  `-signal.SIGKILL` for one that ends itself by SIGKILL.
+
+A scenario that types real keys or moves a real pointer runs on a display of its own: on the
+suite's, other workers' windows take them (AGENTS.md, on XTest). `with own_display() as
+environment:` starts an Xvfb for the length of the block, and gives the environment to pass as
+`env=`: this process's with that display and `GDK_BACKEND=x11`, and without `WAYLAND_DISPLAY`,
+`GDK_SCALE`, `GDK_DPI_SCALE` and `XDG_CONFIG_HOME`. A server that does not come up fails the
+test, as the developer's display is no fallback (#603). A test that talks to its script while
+it runs uses `with running_script(...) as running:` instead: `running.written()` is what the
+script has written so far to standard output and to standard error, where the script prints
+what it wants seen with `flush=True`, and `running.finish()` takes the checks of `run_script`.
+A block left without having called it runs `finish()` with its defaults, so that the checks
+cannot be left out.
+
+Each script gets a folder of its own as its `TMPDIR`, and the helper removes it once the script
+and everything it left running have ended, however they ended: the scenarios make their HOME
+with `tempfile.mkdtemp()`, and nothing removed it (#631). The folder is made by
+`tempfile.mkdtemp()` too, so that its path is short: a socket's path holds 108 bytes, and
+pytest's `tmp_path` is too long for one. One with a mount in it is left, as emptying it would
+delete what the mount shows, and a `TMPDIR` that a test names in `env` is kept.
+
+pytest keeps every test's `tmp_path` for its last three runs, and removes the older ones itself.
+Its setting `tmp_path_retention_policy = "failed"` keeps a failed test's alone, and is left out
+on purpose: measured on 9.1.1, a path is then used again by a later test of the same process,
+and `test_imported_by_a_test_a_broken_copy_raises`, the template's, fails on it.
+
+`tests/test_status_bar.py` is a short example, and `tests/test_scenario.py` holds the helper's
+own tests, among them `test_every_gtk_script_goes_through_the_helper`, which fails a test file
+that starts a script with the real GTK by hand.
+
 #### Writing a test that can fail
 
 - **Read the caller before you test a fallback.** f36024f added a test that a terminal

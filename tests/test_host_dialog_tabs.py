@@ -7,15 +7,10 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
-import sys
-from pathlib import Path
 
 import pytest
 
-from tests.test_connections import glib_complaints
-
-REPO = Path(__file__).resolve().parents[1]
+from tests.scenario import glib_complaints, run_script
 
 # HOME is redirected so this can never touch a real configuration. A page is known by a
 # widget on it, so that the tabs read the same in any language.
@@ -318,16 +313,8 @@ def expected_tabs(vnc):
 @pytest.mark.parametrize("scenario", ["tabs", "round-trip", "unread-password"])
 def test_the_host_dialog_against_real_gtk(scenario, vnc):
     pytest.importorskip("gi", reason="PyGObject not available")
-    result = subprocess.run(
-        [sys.executable, "-c", _SCRIPT, scenario, vnc],
-        capture_output=True,
-        text=True,
-        cwd=REPO,
-        timeout=120,
-    )
+    result = run_script(_SCRIPT, scenario, vnc, word=None)
 
-    assert result.returncode == 0, result.stderr[-3000:]
-    assert "Traceback" not in result.stderr, result.stderr[-3000:]
     assert glib_complaints(result.stderr) == []
     shown = json.loads(result.stdout.splitlines()[-1])
     expected = {} if scenario == "unread-password" else expected_tabs(vnc)
@@ -500,15 +487,7 @@ print("OK")
 def test_a_type_and_a_choice_gcm_does_not_know_against_real_gtk():
     pytest.importorskip("gi", reason="PyGObject not available")
     script = _SCRIPT[: _SCRIPT.index("shown = {}\n")] + _UNKNOWN_BODY
-    result = subprocess.run(
-        [sys.executable, "-c", script, "unknown", "viewer"],
-        capture_output=True,
-        text=True,
-        cwd=REPO,
-        timeout=120,
-    )
+    result = run_script(script, "unknown", "viewer")
 
-    assert result.returncode == 0, result.stderr[-3000:]
-    assert "Traceback" not in result.stderr, result.stderr[-3000:]
     assert glib_complaints(result.stderr) == []
     assert result.stdout.splitlines()[-1] == "OK", result.stdout[-1000:]

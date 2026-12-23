@@ -24,14 +24,12 @@ from __future__ import annotations
 import ast
 import json
 import os
-import subprocess
-import sys
 from pathlib import Path
 from typing import NamedTuple
 
 import pytest
 
-from tests.test_connections import glib_complaints
+from tests.scenario import glib_complaints, run_script
 
 REPO = Path(__file__).resolve().parents[1]
 PACKAGE = REPO / "src" / "gnome_connection_manager"
@@ -465,14 +463,7 @@ def test_the_classes_the_rule_takes_for_windows_are_the_windows_gtk_has_against_
     """The names the rule leaves out are the ones that are no window, and no class ending in
     Window or Dialog that GTK has is left out by mistake."""
     pytest.importorskip("gi", reason="PyGObject not available")
-    result = subprocess.run(
-        [sys.executable, "-c", _CLASSES_SCRIPT],
-        capture_output=True,
-        text=True,
-        cwd=REPO,
-        timeout=60,
-    )
-    assert result.returncode == 0, result.stderr[-3000:]
+    result = run_script(_CLASSES_SCRIPT, timeout=60, word=None)
     gtk = json.loads(result.stdout)
 
     not_windows = set(gtk["names"]) - set(gtk["windows"])
@@ -710,19 +701,7 @@ print("OK")
 
 def _run(scenario):
     pytest.importorskip("gi", reason="PyGObject not available")
-    result = subprocess.run(
-        [sys.executable, "-c", _SCRIPT, scenario],
-        capture_output=True,
-        text=True,
-        cwd=REPO,
-        timeout=120,
-    )
-    report = result.stdout[-3000:] + result.stderr[-3000:]
-
-    assert result.returncode == 0, report
-    assert "OK" in result.stdout, report
-    # A callback that raises is printed, and the scenario goes on to exit 0.
-    assert "Traceback" not in result.stderr, result.stderr[-3000:]
+    result = run_script(_SCRIPT, scenario)
     assert glib_complaints(result.stderr) == [], result.stderr[-3000:]
 
 

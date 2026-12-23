@@ -1,13 +1,11 @@
 """A search leaves a console's links alone, and makes no word a link (#498)."""
 
 import re
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
 
-from tests.test_connections import glib_complaints
+from tests.scenario import glib_complaints, run_script
 
 URL = "https://example.com/page"
 
@@ -16,15 +14,8 @@ def test_a_search_leaves_a_consoles_links_alone():
     """Measured on a real Vte.Terminal: Wmain.init_search, registerUrlRegexes' links."""
     pytest.importorskip("gi", reason="PyGObject not available")
     check = Path(__file__).resolve().parent / "helpers" / "search_links_check.py"
-    result = subprocess.run(
-        [sys.executable, str(check)],
-        capture_output=True,
-        text=True,
-        cwd=Path(__file__).resolve().parents[1],
-        timeout=120,
-    )
+    result = run_script(check, word=None)
 
-    assert result.returncode == 0, result.stderr[-2500:]
     measured, _, traced = result.stdout.partition("TRACE-BEGIN\n")
     seen = dict(line.split(": ", 1) for line in measured.splitlines() if ": " in line)
     assert seen["link before any search"] == URL

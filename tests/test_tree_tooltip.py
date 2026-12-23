@@ -8,18 +8,15 @@ made GTK draw an empty tooltip and warn on stderr.
 
 from __future__ import annotations
 
-import os
 import shutil
-import subprocess
-import sys
-from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
-from tests.test_connections import glib_complaints
-from tests.test_console_window import _private_display
+from tests.scenario import glib_complaints, own_display, run_script
 
-REPO = Path(__file__).resolve().parents[1]
+if TYPE_CHECKING:
+    from pathlib import Path
 
 _SCRIPT = r'''
 import ctypes, faulthandler, os, sys, time
@@ -171,28 +168,9 @@ def test_the_trees_tooltip_against_real_gtk(tmp_path: Path, scenario: str) -> No
     """Real motion, so on a display of its own: on the one the other tests share, another
     test's window can be where the pointer lands."""
     pytest.importorskip("gi", reason="PyGObject not available")
-    environment = dict(os.environ)
-    for name in ("XDG_CONFIG_HOME", "WAYLAND_DISPLAY", "GDK_SCALE", "GDK_DPI_SCALE"):
-        environment.pop(name, None)
-    process, display = _private_display()
-    try:
-        environment.update(DISPLAY=display, GDK_BACKEND="x11")
-        result = subprocess.run(
-            [sys.executable, "-c", _SCRIPT, scenario, str(tmp_path)],
-            capture_output=True,
-            text=True,
-            cwd=REPO,
-            env=environment,
-            timeout=120,
-        )
-    finally:
-        process.terminate()
-        process.wait()
+    with own_display() as environment:
+        result = run_script(_SCRIPT, scenario, tmp_path, env=environment)
 
-    assert result.returncode == 0, result.stdout[-2000:] + result.stderr[-3000:]
-    assert "OK" in result.stdout
-    # PyGObject prints what a signal handler raises, and carries on.
-    assert "Traceback" not in result.stderr, result.stderr[-3000:]
     # GTK's own complaint of markup it could not read is `Gtk-WARNING **`, which glib_complaints
     # does not look for, and a process on a session bus prints warnings of its own: so this
     # names it.

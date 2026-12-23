@@ -16,15 +16,10 @@ from __future__ import annotations
 
 import os
 import shutil
-import subprocess
-import sys
-from pathlib import Path
 
 import pytest
 
-from tests.test_connections import glib_complaints
-
-REPO = Path(__file__).resolve().parents[1]
+from tests.scenario import glib_complaints, run_script
 
 _SCRIPT = r'''
 import ctypes, os, signal, socket, subprocess, sys, tempfile, time
@@ -433,14 +428,5 @@ def gtk_vnc_installed():
     ],
 )
 def test_a_vnc_host_against_a_real_server(scenario, tmp_path):
-    result = subprocess.run(
-        [sys.executable, "-c", _SCRIPT, scenario, str(tmp_path)],
-        capture_output=True,
-        text=True,
-        cwd=REPO,
-        timeout=120,
-    )
-
-    assert result.returncode == 0, result.stderr[-3000:]
-    assert "OK" in result.stdout
+    result = run_script(_SCRIPT, scenario, str(tmp_path))
     assert glib_complaints(result.stderr) == []

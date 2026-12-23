@@ -11,16 +11,20 @@ from __future__ import annotations
 
 import importlib
 import os
-import subprocess
 import sys
 import textwrap
 import types
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
 from gnome_connection_manager.utils import configpaths
+from tests.scenario import run_script
 from tests.test_configfile import MODE_BITS, UMASKS, mode_of, umask
+
+if TYPE_CHECKING:
+    import subprocess
 
 
 @pytest.fixture
@@ -280,14 +284,7 @@ def _import_under(
     environment = dict(os.environ, HOME=str(home))
     environment.pop("XDG_CONFIG_HOME", None)
     environment.update(extra_env or {})
-    return subprocess.run(  # noqa: S603  # no shell: this interpreter running a script written above, on the test's own home
-        [sys.executable, "-c", _IMPORT_SCRIPT, str(home)],
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
-        env=environment,
-    )
+    return run_script(_IMPORT_SCRIPT, str(home), env=environment, timeout=60, word=None)
 
 
 def test_importing_the_app_creates_no_directory(tmp_path: Path) -> None:
@@ -298,7 +295,6 @@ def test_importing_the_app_creates_no_directory(tmp_path: Path) -> None:
 
     result = _import_under(home)
 
-    assert result.returncode == 0, result.stderr[-2000:]
     chosen, listing = result.stdout.splitlines()[:2]
     assert chosen == str(home / ".config" / "gcm")
     assert listing == "[]", f"importing created {listing}"
@@ -310,7 +306,6 @@ def test_a_real_import_finds_an_existing_pre_xdg_directory(tmp_path: Path) -> No
 
     result = _import_under(home)
 
-    assert result.returncode == 0, result.stderr[-2000:]
     assert result.stdout.splitlines()[0] == str(home / ".gcm")
 
 

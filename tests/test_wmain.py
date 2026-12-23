@@ -22,6 +22,7 @@ import pytest
 
 from gnome_connection_manager.utils import crypto, logpaths, shortcuts
 from gnome_connection_manager.utils.folders import FolderTree
+from tests.scenario import run_script
 from tests.test_config import RefusalDialog
 from tests.test_i18n import EDITOR_COMMAND_HELP, german_catalog, german_text
 
@@ -2309,17 +2310,7 @@ def test_a_tab_out_of_sight_is_marked_when_its_output_stops_against_real_gtk():
     Removing `check_quiet`'s closed-tab branch does not fail it: closing the tab
     settles the watch through child-exited first. The unit test covers that branch."""
     pytest.importorskip("gi", reason="PyGObject not available")
-    result = subprocess.run(
-        [sys.executable, "-c", _QUIET_MARK_SCRIPT],
-        capture_output=True,
-        text=True,
-        cwd=Path(__file__).resolve().parents[1],
-        timeout=120,
-    )
-
-    assert result.returncode == 0, result.stderr[-2000:]
-    assert "Traceback" not in result.stderr, result.stderr[-2000:]
-    assert "OK" in result.stdout
+    run_script(_QUIET_MARK_SCRIPT)
 
 
 # GCM paints the server tree's stripes itself, into model column 3, and walks only into
@@ -2399,17 +2390,7 @@ def test_the_server_tree_stripes_follow_its_folders_and_theme_against_real_gtk()
     """Mutation tested: with any one of the tree's row-collapsed, row-expanded and
     style-updated signals left out of the glade file, its step fails."""
     pytest.importorskip("gi", reason="PyGObject not available")
-    result = subprocess.run(
-        [sys.executable, "-c", _ROW_STRIPES_SCRIPT],
-        capture_output=True,
-        text=True,
-        cwd=Path(__file__).resolve().parents[1],
-        timeout=120,
-    )
-
-    assert result.returncode == 0, result.stderr[-2000:]
-    assert "Traceback" not in result.stderr, result.stderr[-2000:]
-    assert "OK" in result.stdout
+    run_script(_ROW_STRIPES_SCRIPT)
 
 
 @pytest.mark.parametrize(
@@ -2512,18 +2493,9 @@ def test_a_dark_server_tree_still_draws_its_stripes_against_real_gtk():
     """Before #259 a #102030 tree's second stripe was #21222, which GTK warned it did not
     know as it drew each row, and a black tree's was #-e-e-e."""
     pytest.importorskip("gi", reason="PyGObject not available")
-    result = subprocess.run(
-        [sys.executable, "-c", _DARK_STRIPES_SCRIPT],
-        capture_output=True,
-        text=True,
-        cwd=Path(__file__).resolve().parents[1],
-        timeout=120,
-    )
+    result = run_script(_DARK_STRIPES_SCRIPT)
 
-    assert result.returncode == 0, result.stderr[-2000:]
-    assert "Traceback" not in result.stderr, result.stderr[-2000:]
     assert "Don't know color" not in result.stderr, result.stderr[-2000:]
-    assert "OK" in result.stdout
 
 
 class LogHost:
@@ -2863,16 +2835,7 @@ def test_addtab_logs_into_the_host_directory_against_real_gtk():
     session/session-<date>-001.log, which is exactly what was found in the wild.
     """
     pytest.importorskip("gi", reason="PyGObject not available")
-    result = subprocess.run(
-        [sys.executable, "-c", _ADDTAB_LOG_SCRIPT],
-        capture_output=True,
-        text=True,
-        cwd=Path(__file__).resolve().parents[1],
-        timeout=90,
-    )
-
-    assert result.returncode == 0, result.stderr[-2000:]
-    assert "OK" in result.stdout
+    run_script(_ADDTAB_LOG_SCRIPT, timeout=90)
 
 
 # The same, for #200: a session that was not recorded, then one that was, gave 002.log
@@ -2960,16 +2923,7 @@ def test_a_tabs_files_share_one_number_across_a_reconnect_against_real_gtk():
     """Mutation tested: with the recording numbered on its own again this reports
     002.log beside 001.raw, the listing #200 was filed from."""
     pytest.importorskip("gi", reason="PyGObject not available")
-    result = subprocess.run(
-        [sys.executable, "-c", _ADDTAB_RECORDING_SCRIPT],
-        capture_output=True,
-        text=True,
-        cwd=Path(__file__).resolve().parents[1],
-        timeout=120,
-    )
-
-    assert result.returncode == 0, result.stderr[-2000:]
-    assert "OK" in result.stdout
+    run_script(_ADDTAB_RECORDING_SCRIPT)
 
 
 # #202: two tabs for one host, opened before either relay had created its recording,
@@ -3038,16 +2992,7 @@ def test_two_tabs_opened_together_record_apart_against_real_gtk():
     """Mutation tested: run against the code before the reservation, five times out of
     five it finds one 001.raw and 001.timing for the two tabs, what #202 was filed from."""
     pytest.importorskip("gi", reason="PyGObject not available")
-    result = subprocess.run(
-        [sys.executable, "-c", _CLI_TWICE_RECORDING_SCRIPT],
-        capture_output=True,
-        text=True,
-        cwd=Path(__file__).resolve().parents[1],
-        timeout=120,
-    )
-
-    assert result.returncode == 0, result.stderr[-2000:]
-    assert "OK" in result.stdout
+    run_script(_CLI_TWICE_RECORDING_SCRIPT)
 
 
 def _clone_blocks(app_module):
@@ -3277,18 +3222,9 @@ def test_the_about_dialog_closes_every_way_against_real_gtk():
     button closed it. Those destroy it twice now, from the response and from the delete
     event, which must be harmless."""
     pytest.importorskip("gi", reason="PyGObject not available")
-    result = subprocess.run(
-        [sys.executable, "-c", _ABOUT_SCRIPT],
-        capture_output=True,
-        text=True,
-        cwd=Path(__file__).resolve().parents[1],
-        timeout=120,
-    )
+    result = run_script(_ABOUT_SCRIPT)
 
-    assert result.returncode == 0, result.stderr[-2000:]
-    assert "Traceback" not in result.stderr, result.stderr[-2000:]
     assert "CRITICAL" not in result.stderr, result.stderr[-2000:]
-    assert "OK" in result.stdout
 
 
 class StubLabel:
@@ -3657,16 +3593,7 @@ print("OK")
 def test_open_consoles_look_like_new_ones_after_preferences_against_real_gtk():
     """Font, colours, word separators and the bell reached only new consoles (#181)."""
     pytest.importorskip("gi", reason="PyGObject not available")
-    result = subprocess.run(
-        [sys.executable, "-c", _PREFERENCES_SCRIPT],
-        capture_output=True,
-        text=True,
-        cwd=Path(__file__).resolve().parents[1],
-        timeout=120,
-    )
-
-    assert result.returncode == 0, result.stderr[-2000:]
-    assert "OK" in result.stdout
+    run_script(_PREFERENCES_SCRIPT)
 
 
 # Split and Unsplit move a console into another notebook, and its tab label carries
@@ -3760,16 +3687,7 @@ print("OK")
 def test_split_and_unsplit_keep_what_the_tab_shows_against_real_gtk():
     """A moved tab lost its program title, its rename, its ended state and its marks."""
     pytest.importorskip("gi", reason="PyGObject not available")
-    result = subprocess.run(
-        [sys.executable, "-c", _SPLIT_SCRIPT],
-        capture_output=True,
-        text=True,
-        cwd=Path(__file__).resolve().parents[1],
-        timeout=120,
-    )
-
-    assert result.returncode == 0, result.stderr[-2000:]
-    assert "OK" in result.stdout
+    run_script(_SPLIT_SCRIPT)
 
 
 # Dragging a tab into another pane is GTK's own notebook drag-and-drop rather than GCM
@@ -3855,16 +3773,7 @@ print("OK")
 def test_a_tab_moved_between_notebooks_keeps_its_label_against_real_gtk():
     """A dropped tab must arrive with the label it left with, state and all (#186)."""
     pytest.importorskip("gi", reason="PyGObject not available")
-    result = subprocess.run(
-        [sys.executable, "-c", _DRAG_SCRIPT],
-        capture_output=True,
-        text=True,
-        cwd=Path(__file__).resolve().parents[1],
-        timeout=120,
-    )
-
-    assert result.returncode == 0, result.stderr[-2000:]
-    assert "OK" in result.stdout
+    run_script(_DRAG_SCRIPT)
 
 
 _TAB_CAP_SCRIPT = """
@@ -3957,16 +3866,7 @@ print("OK", capped, uncapped)
 def test_a_long_tab_label_is_cut_and_puts_more_tabs_on_the_strip_against_real_gtk():
     """#190: the stub cannot show this -- it is a question of what GTK allocates."""
     pytest.importorskip("gi", reason="PyGObject not available")
-    result = subprocess.run(
-        [sys.executable, "-c", _TAB_CAP_SCRIPT],
-        capture_output=True,
-        text=True,
-        cwd=Path(__file__).resolve().parents[1],
-        timeout=180,
-    )
-
-    assert result.returncode == 0, result.stderr[-2000:]
-    assert "OK" in result.stdout
+    run_script(_TAB_CAP_SCRIPT, timeout=180)
 
 
 def test_set_terminal_title_sanitises_before_rendering(app_module, monkeypatch):
@@ -4356,17 +4256,7 @@ def test_close_console_follows_each_mode_against_real_gtk():
     Only on clean exit raised whenever a tab was closed by hand. A handler that raises
     only prints its traceback, so stderr is checked as well as the outcome."""
     pytest.importorskip("gi", reason="PyGObject not available")
-    result = subprocess.run(
-        [sys.executable, "-c", _CLOSE_CONSOLE_SCRIPT],
-        capture_output=True,
-        text=True,
-        cwd=Path(__file__).resolve().parents[1],
-        timeout=120,
-    )
-
-    assert result.returncode == 0, result.stderr[-2000:]
-    assert "Traceback" not in result.stderr, result.stderr[-2000:]
-    assert "OK" in result.stdout
+    run_script(_CLOSE_CONSOLE_SCRIPT)
 
 
 # A host with a stored password runs through ssh.expect. Real ssh, against a port that
@@ -4427,16 +4317,7 @@ def test_a_failed_connection_shows_why_in_its_tab_against_real_gtk():
     for program in ("ssh", "expect"):
         if shutil.which(program) is None:
             pytest.skip(f"needs {program}")
-    result = subprocess.run(
-        [sys.executable, "-c", _FAILED_CONNECTION_SCRIPT],
-        capture_output=True,
-        text=True,
-        cwd=Path(__file__).resolve().parents[1],
-        timeout=120,
-    )
-
-    assert result.returncode == 0, result.stderr[-2000:]
-    assert "OK" in result.stdout
+    run_script(_FAILED_CONNECTION_SCRIPT)
 
 
 # A first connection to a host with a stored password (#214, #216). ssh.expect runs a fake
@@ -4541,17 +4422,7 @@ def test_a_first_connection_leaves_the_host_key_to_the_user_against_real_gtk(tmp
     fake = tmp_path / "ssh"
     fake.write_text(_FAKE_FIRST_CONNECTION)
     fake.chmod(0o755)
-    result = subprocess.run(
-        [sys.executable, "-c", _FIRST_CONNECTION_SCRIPT],
-        capture_output=True,
-        text=True,
-        cwd=Path(__file__).resolve().parents[1],
-        env={**os.environ, "GCM_TEST_FAKE_SSH": str(fake)},
-        timeout=120,
-    )
-
-    assert result.returncode == 0, result.stderr[-2000:]
-    assert "OK" in result.stdout
+    run_script(_FIRST_CONNECTION_SCRIPT, env={**os.environ, "GCM_TEST_FAKE_SSH": str(fake)})
 
 
 def test_glib_really_provides_markup_escape_text():
@@ -7426,16 +7297,7 @@ print("OK")
 def test_buffer_viewer_search_and_copy_against_real_gtk():
     """Search, wrap-around and read-only behaviour against a real Gtk.TextView."""
     pytest.importorskip("gi", reason="PyGObject not available")
-    result = subprocess.run(
-        [sys.executable, "-c", _VIEWER_SCRIPT],
-        capture_output=True,
-        text=True,
-        cwd=Path(__file__).resolve().parents[1],
-        timeout=120,
-    )
-
-    assert result.returncode == 0, result.stderr[-2000:]
-    assert "OK" in result.stdout
+    run_script(_VIEWER_SCRIPT)
 
 
 # The whole point of #107 is a viewer built on a terminal a full-screen application
@@ -7488,16 +7350,7 @@ print("OK")
 def test_buffer_viewer_shows_the_alternate_screen_against_real_vte():
     """A full-screen application leaves the range export blank; the viewer must not be."""
     pytest.importorskip("gi", reason="PyGObject not available")
-    result = subprocess.run(
-        [sys.executable, "-c", _ALT_SCREEN_SCRIPT],
-        capture_output=True,
-        text=True,
-        cwd=Path(__file__).resolve().parents[1],
-        timeout=120,
-    )
-
-    assert result.returncode == 0, result.stderr[-2000:]
-    assert "OK" in result.stdout
+    run_script(_ALT_SCREEN_SCRIPT)
 
 
 # The in-process tests describe how VTE numbers rows; this checks VTE still does. A
@@ -7556,16 +7409,7 @@ print("OK")
 def test_buffer_text_and_viewer_hold_what_vte_holds_after_overflow_against_real_vte():
     """View buffer and Save buffer lost the newest rows once the scrollback overflowed."""
     pytest.importorskip("gi", reason="PyGObject not available")
-    result = subprocess.run(
-        [sys.executable, "-c", _OVERFLOW_SCRIPT],
-        capture_output=True,
-        text=True,
-        cwd=Path(__file__).resolve().parents[1],
-        timeout=120,
-    )
-
-    assert result.returncode == 0, result.stderr[-2000:]
-    assert "OK" in result.stdout
+    run_script(_OVERFLOW_SCRIPT)
 
 
 def test_view_buffer_shortcut_opens_the_viewer(app_module, monkeypatch):

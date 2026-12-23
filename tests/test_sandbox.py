@@ -6,6 +6,7 @@ reach the real ~/.config/gcm, and GCM is started once against a prepared sandbox
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import shutil
@@ -23,7 +24,7 @@ from gnome_connection_manager.utils import configfile, configpaths, crypto
 from gnome_connection_manager.utils.folders import FolderTree
 from gnome_connection_manager.utils.hosts import HostUtils
 from tests import xdisplay
-from tests.test_connections import glib_complaints
+from tests.scenario import glib_complaints
 from tools import sandbox
 from tools.doit import gcm
 
@@ -591,8 +592,11 @@ def is_running(pid: int) -> bool:
 
 def kill_leftovers(pids: list[int]) -> None:
     for pid in pids:
-        if is_running(pid):
-            os.kill(pid, signal.SIGKILL)
+        # One can end between the look and the kill. Measured, a pid in the list twice did: the
+        # second look still saw what the first kill was ending.
+        with contextlib.suppress(ProcessLookupError):
+            if is_running(pid):
+                os.kill(pid, signal.SIGKILL)
 
 
 def left_behind(servers: dict[int, int], seconds: float = 10.0) -> list[str]:

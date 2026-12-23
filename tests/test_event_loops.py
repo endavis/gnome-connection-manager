@@ -32,12 +32,13 @@ from __future__ import annotations
 
 import ast
 import os
-import subprocess
 import sys
 import textwrap
 from pathlib import Path
 
 import pytest
+
+from tests.scenario import run_script
 
 REPO = Path(__file__).resolve().parents[1]
 APP = REPO / "src" / "gnome_connection_manager" / "app.py"
@@ -306,19 +307,11 @@ print("OK")
 
 
 def run_scenario(scenario: str, tmp_path: Path, *arguments: str) -> None:
-    """Run a scenario against real GTK in a process of its own, with a home of its own."""
-    result = subprocess.run(
-        [sys.executable, "-c", _SCRIPT, scenario, str(tmp_path), *arguments],
-        capture_output=True,
-        text=True,
-        cwd=REPO,
-        timeout=120,
-    )
+    """Run a scenario against real GTK in a process of its own, with a home of its own.
 
-    assert result.returncode == 0, result.stderr[-3000:]
-    assert "OK" in result.stdout
-    # A signal handler's exception is printed, and the scenario carries on.
-    assert "Traceback" not in result.stderr, result.stderr[-3000:]
+    A signal handler's exception is printed and the scenario carries on: run_script fails on it.
+    """
+    run_script(_SCRIPT, scenario, str(tmp_path), *arguments)
 
 
 @pytest.mark.skipif(

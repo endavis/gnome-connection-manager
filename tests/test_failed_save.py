@@ -28,15 +28,14 @@ import json
 import logging
 import os
 import resource
-import subprocess
 import sys
 import types
 from pathlib import Path
 
 import pytest
 
+from tests.scenario import glib_complaints, run_script
 from tests.test_config import RefusalDialog, _wmain_that_saves, saved_sections
-from tests.test_connections import glib_complaints
 from tests.test_wconfig import (
     CheckButtonStub,
     ComboBoxStub,
@@ -635,20 +634,13 @@ def test_a_failed_save_against_real_gtk(way, tmp_path) -> None:
     pytest.importorskip("gi", reason="PyGObject not available")
     folder = tmp_path / ".config" / "gcm"
     try:
-        result = subprocess.run(
-            [sys.executable, "-c", _SCRIPT, way, str(tmp_path)],
-            capture_output=True,
-            text=True,
-            cwd=REPO,
-            timeout=120,
-            env={**os.environ, "LC_ALL": "C.UTF-8"},
+        result = run_script(
+            _SCRIPT, way, str(tmp_path), env={**os.environ, "LC_ALL": "C.UTF-8"}, word=None
         )
     finally:
         if folder.is_dir():
             folder.chmod(0o700)
 
-    assert result.returncode == 0, result.stderr[-3000:]
-    assert "Traceback" not in result.stderr, result.stderr[-3000:]
     assert glib_complaints(result.stderr) == []
     facts = json.loads(result.stdout.splitlines()[-1])
     # The test's own folder, and nothing else's.
