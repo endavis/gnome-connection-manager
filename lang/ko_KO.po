@@ -1622,12 +1622,6 @@ msgstr "expect를 설치해야 합니다"
 msgid "Install it with: {}"
 msgstr "다음 명령으로 설치하십시오: {}"
 
-msgid "Error trying to open key_file"
-msgstr "key_file을 여는 중 오류가 발생했습니다"
-
-msgid "Error initialising key_file"
-msgstr "key_file을 초기화하는 중 오류가 발생했습니다"
-
 msgid "System doesn't support transparency"
 msgstr "시스템이 투명화를 지원하지 않습니다"
 
@@ -1967,11 +1961,26 @@ msgstr "GCM이 X11에서 실행되고 있지 않아서, FreeRDP가 데스크톱�
 msgid "WSLg could not open the shared memory it draws windows through, so GCM's window may stay blank, its title starting with [WARN:COPY MODE]. Run `wsl --shutdown` in Windows, then start GCM again. See docs/WSL-SETUP.md, 'When something goes wrong'."
 msgstr "WSLg가 창을 그리는 데 쓰는 공유 메모리를 열지 못해 GCM 창이 빈 채로 남고 제목이 [WARN:COPY MODE]로 시작할 수 있습니다. Windows에서 `wsl --shutdown`을 실행한 다음 GCM을 다시 시작하세요. docs/WSL-SETUP.md, 'When something goes wrong'을 참조하세요."
 
+msgid "GCM cannot use its key file, so it cannot store passwords."
+msgstr "GCM이 키 파일을 사용할 수 없어서 암호를 저장할 수 없습니다."
+
+msgid "Each password in gcm.conf stays as it is, and GCM connects without those it cannot read. A password you type works until GCM closes."
+msgstr "gcm.conf의 각 암호는 그대로 유지되며, GCM은 읽을 수 없는 암호 없이 연결합니다. 입력한 암호는 GCM을 닫을 때까지 사용할 수 있습니다."
+
+msgid "Close GCM, then correct the file, such as its permissions. If it is empty or is not a key, move it away instead: GCM makes a new key when it starts."
+msgstr "GCM을 닫은 다음 파일을 바로잡으십시오(예: 파일 권한). 파일이 비어 있거나 키가 아니면 바로잡는 대신 다른 곳으로 옮기십시오. GCM은 시작할 때 새 키를 만듭니다."
+
+msgid "The file is empty"
+msgstr "파일이 비어 있습니다"
+
+msgid "The file is not text"
+msgstr "파일이 텍스트가 아닙니다"
+
 msgid "Some stored passwords could not be read, so GCM connects to these hosts without one."
 msgstr "저장된 암호 일부를 읽을 수 없어서 GCM은 이 호스트들에 암호 없이 연결합니다."
 
-msgid "GCM reads them with your login name and the key in {file}. If either has changed or is missing, put it right and start GCM again."
-msgstr "GCM은 로그인 이름과 {file}에 있는 키로 암호를 읽습니다. 둘 중 하나가 바뀌었거나 없으면 바로잡은 뒤 GCM을 다시 시작하십시오."
+msgid "GCM reads them with your login name and the key in {file}. One of the two may have changed: where there is no key file, GCM makes a new one. If you have the old file, close GCM, put it in place of the new one and start GCM again. Passwords stored since then have to be typed again."
+msgstr "GCM은 로그인 이름과 {file}에 있는 키로 암호를 읽습니다. 둘 중 하나가 바뀌었을 수 있습니다. 키 파일이 없으면 GCM이 새 키 파일을 만듭니다. 이전 파일이 있으면 GCM을 닫고 새 파일 대신 그 파일을 놓은 다음 GCM을 다시 시작하십시오. 그 뒤에 저장된 암호는 다시 입력해야 합니다."
 
 msgid "They are not encrypted with the password you gave, as where two exports were merged into one file."
 msgstr "입력한 암호로 암호화되어 있지 않습니다. 내보낸 파일 두 개를 하나로 합친 경우가 그렇습니다."

@@ -346,10 +346,11 @@ def test_the_refusal_dialog_fake_matches_real_gtk() -> None:
         assert hasattr(Gtk.MessageDialog, method), method
 
 
-# Creating the directory is main()'s job, but nothing may *depend* on main() having run:
-# both writers below report a failure through `msgbox`, and a modal dialog where nobody
-# is there to click OK is a hang, not an error (#118). Measured before this was fixed: a
-# real Wmain built in a throwaway HOME sat there until it was killed, which is how the
+# Creating the directory is main()'s job, but nothing may *depend* on main() having run: a
+# write into a directory that is not there fails, and a failure that ends at a modal dialog
+# where nobody is there to click OK is a hang, not an error (#118). The key's raises, and a
+# save tells it (#599) as it tells the configuration's (#600). Measured before this was fixed:
+# a real Wmain built in a throwaway HOME sat there until it was killed, which is how the
 # real-GTK tests found it.
 
 

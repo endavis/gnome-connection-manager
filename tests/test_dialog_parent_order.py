@@ -97,8 +97,8 @@ def test_the_main_window_is_the_parent_when_no_console_window_is_in_use(
 
 
 def test_there_is_no_parent_before_a_wmain_is_built(app_module, monkeypatch):
-    """The module has no `wMain` until a Wmain is built, and a message can be asked for
-    before: Wmain.__init__ loads the key before it has a window."""
+    """The module has no `wMain` until a Wmain is built, and a Wmain starts before it has a
+    window: a message asked for in between has no window to be over."""
     assert "wMain" not in vars(app_module)
     put_on_top(app_module, monkeypatch, None)
 

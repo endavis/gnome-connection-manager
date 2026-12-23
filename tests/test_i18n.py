@@ -482,7 +482,7 @@ DIALOG_BUTTONS = {
     "dialog that asks for a text": ("_OK", "_Cancel"),
 }
 # Names that hold an underscore and are no access key, kept as written in every catalog.
-_UNDERSCORED_NAMES = ("GCM_PASSWORD", "key_file")
+_UNDERSCORED_NAMES = ("GCM_PASSWORD",)
 
 
 def access_key(label):
@@ -1592,17 +1592,15 @@ def test_the_button_rule_names_the_line_and_the_function() -> None:
 
 # The functions of `app.py` that say something before the window is there, named as
 # `Calls.where()` names a function, a method with its class: the three checks `main()` runs
-# first, `main()` itself, which prints WSLg's notice, the two key-file functions that
-# `Wmain.__init__` calls, which report through a message box, and the line `update_visual`
-# writes where there is no compositor. The catalog is bound by then: `bindtextdomain` runs
-# when `app.py` is imported, and everything here runs after it.
+# first, `main()` itself, which prints WSLg's notice, and the line `update_visual` writes
+# where there is no compositor. The key-file functions were here while they reported through
+# a message box: they raise now, and a save or the window says it (#599). The catalog is bound
+# by then: `bindtextdomain` runs when `app.py` is imported, and everything here runs after it.
 STARTUP_FUNCTIONS = (
     "require_expect",
     "require_config_dir",
     "require_readable_config",
     "main",
-    "load_encryption_key",
-    "initialise_encyption_key",
     "Wmain.update_visual",
 )
 # What the rule reads, and in which functions: the start-up ones of `app.py`, and any of the
@@ -1722,8 +1720,8 @@ def functions_defined(source: str) -> set[str]:
 
 
 def test_no_start_up_message_is_untranslated() -> None:
-    """GCM said `You must install expect`, its advice, the two key-file errors and
-    `System doesn't support transparency` in English under every locale (#639)."""
+    """GCM said `You must install expect`, its advice and `System doesn't support
+    transparency` in English under every locale (#639)."""
     found = {
         path.relative_to(REPO).as_posix(): [str(each) for each in findings]
         for path, functions in CHECKED.items()
@@ -1805,8 +1803,8 @@ UNTRANSLATED = {
         ["You must install expect"],
     ),
     "a message box's f-string": (
-        'def load_encryption_key():\n    msgbox(f"Error trying to open key_file: {e}")\n',
-        ["Error trying to open key_file: "],
+        'def require_config_dir():\n    msgbox(f"Error trying to open the folder: {e}")\n',
+        ["Error trying to open the folder: "],
     ),
     "a write to stderr": (
         'def main():\n    sys.stderr.write("System doesn\'t support transparency\\n")\n',
@@ -1865,7 +1863,7 @@ UNTRANSLATED = {
 
 TRANSLATED = {
     "a translated text beside an error": (
-        "def load_encryption_key():\n    msgbox(f\"{_('Invalid file')}: {e}\")\n"
+        "def require_config_dir():\n    msgbox(f\"{_('Invalid file')}: {e}\")\n"
     ),
     "a text that is translated as it is given": (
         "def main():\n    print(_(notice), file=sys.stderr)\n"
