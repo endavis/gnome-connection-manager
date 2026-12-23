@@ -118,11 +118,13 @@ elif scenario == "round-trip":
     # A host of each type as an older GCM saved it, every value set, those of tabs its
     # type is no longer shown included. Port forwards are kept for SSH alone, and the
     # command after disconnecting for a host with a tab, as before, and its tab name (#349)
-    # and its tab colour (#350).
+    # and its tab colour (#350). Its password has spaces at both ends (#634), and it holds
+    # what a newer GCM may have written: a setting named after its type, one after a type
+    # this GCM does not know, and an option of the host's own that has no dot (#635).
     for kind in connections.CONNECTION_TYPES:
         host = app.Host(
             "Work", kind.id + "-box", "kept as it was",
-            "" if kind.id == "local" else "box.example", "alice", "s3cret",
+            "" if kind.id == "local" else "box.example", "alice", " s3cret ",
             "/home/alice/.ssh/id_ed25519", "2222",
             "8080:localhost:80" if kind.ssh_options else "", kind.id,
             "ls\n##D=1000\npwd", "120", "#00ff00", "#002b36",
@@ -142,6 +144,10 @@ elif scenario == "round-trip":
                 "rdp.display": "all-monitors", "rdp.resize": "False",
                 "rdp.size": "1920x1080", "rdp.scale": "150",
             }
+        host.type_settings = {
+            **host.type_settings, kind.id + ".future-setting": "1", "serial.speed": "9600",
+        }
+        host.unknown_options = {"future-flag": "yes"}
         app.groups.setdefault("Work", []).append(host)
     w.writeConfig()
     app.groups.clear()
@@ -170,7 +176,29 @@ elif scenario == "round-trip":
     app.groups.clear()
     w.loadConfig()
     passwords = {host.type: host.password for host in app.groups["Work"]}
-    assert set(passwords.values()) == {"s3cret"}, passwords
+    assert set(passwords.values()) == {" s3cret "}, passwords
+
+    # A change of type drops the settings of the type the host had, and keeps what this GCM
+    # does not know, whatever type it is named after: an RDP host becomes SSH, an SSH host
+    # RDP with a Size (#635).
+    def retyped(host_id, type_id, size=None):
+        [host] = [host for host in app.groups["Work"] if host.id == host_id]
+        dialog = opened("Work", host)
+        dialog.cmbType.set_active_id(type_id)
+        if size is not None:
+            dialog.type_pages["rdp"][1]["size"].set_text(size)
+        dialog.on_okbutton1_clicked(None)
+
+    retyped("id-rdp", "ssh")
+    retyped("id-ssh", "rdp", "1280x720")
+    changed = sections()
+    assert changed["id-rdp"]["type"] == "ssh", changed["id-rdp"]
+    assert changed["id-ssh"]["type"] == "rdp", changed["id-ssh"]
+    assert not {key for key in changed["id-rdp"] if key.startswith("rdp.")} - {"rdp.future-setting"}, changed["id-rdp"]
+    assert changed["id-ssh"]["rdp.size"] == "1280x720", changed["id-ssh"]
+    for id, own in (("id-rdp", "rdp.future-setting"), ("id-ssh", "ssh.future-setting")):
+        assert {key: changed[id].get(key) for key in (own, "serial.speed", "future-flag")} == {
+            own: "1", "serial.speed": "9600", "future-flag": "yes"}, changed[id]
 elif scenario == "unread-password":
     # A host of each type, and four more of SSH's, saved under one key and read under
     # another (#598).
@@ -197,7 +225,7 @@ elif scenario == "unread-password":
         return found[0] if found else None
 
     kinds = [kind.id for kind in connections.CONNECTION_TYPES]
-    names = [*kinds, "typed", "none", "cleared", "wheel"]
+    names = [*kinds, "typed", "none", "cleared", "wheel", "spaces"]
     for name in names:
         type_id = name if name in kinds else "ssh"
         host = app.Host(
@@ -223,10 +251,14 @@ elif scenario == "unread-password":
         if name == "cleared":
             dialog.txtPass.set_text("")
             assert box.get_active() and box.get_sensitive()
-            # Spaces alone are no password, as OK reads it.
+            # A line end alone is nothing typed, as OK reads it: a paste brings one.
             dialog.txtPass.set_text("new one")
-            dialog.txtPass.set_text("  ")
+            dialog.txtPass.set_text("\n")
             assert box.get_active() and box.get_sensitive()
+        if name == "spaces":
+            # Spaces alone are a password, as OK reads it (#634).
+            dialog.txtPass.set_text("  ")
+            assert not box.get_active() and not box.get_sensitive()
         if name == "none":
             box.set_active(False)
         if name == "wheel":
@@ -246,8 +278,8 @@ elif scenario == "unread-password":
     app.groups.clear()
     w.loadConfig()
     read = {host.name: host.password for host in app.groups["Work"]}
-    assert (read["typed"], read["none"]) == ("new one", ""), read
-    for name in ("typed", "none"):
+    assert (read["typed"], read["none"], read["spaces"]) == ("new one", "", "  "), read
+    for name in ("typed", "none", "spaces"):
         # A password GCM reads, or none: no box.
         [host] = [host for host in app.groups["Work"] if host.name == name]
         dialog = opened("Work", host)

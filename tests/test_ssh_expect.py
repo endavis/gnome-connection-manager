@@ -574,6 +574,25 @@ def test_keys_typed_before_the_prompt_are_not_the_password(tmp_path, typed, read
     assert PASSWORD not in seen
 
 
+@pytest.mark.parametrize("password", [" s3cret ", "   "])
+@pytest.mark.parametrize("connection", ["ssh", "telnet", "rdp"])
+def test_a_password_is_typed_with_its_spaces(monkeypatch, tmp_path, connection, password):
+    """What the host dialog saves (#634) is what the program is given, spaces at either end
+    and spaces alone included. The fake reads the line whole: a `read pw` alone would take
+    the spaces off itself."""
+    monkeypatch.setitem(globals(), "PASSWORD", password)
+    fake = (
+        'stty -echo\nprintf "me@example.invalid\'s password: "\nIFS= read -r pw\nstty echo\n'
+        f'if [ "$pw" = \'{password}\' ]; then printf "\\r\\nright\\r\\n"; '
+        'else printf "\\r\\nwrong\\r\\n"; fi\nexit 0\n'
+    )
+
+    code, seen, _ = _run(tmp_path, fake, connection, seconds=10)
+
+    assert code == 0, seen
+    assert "right" in seen, seen
+
+
 @pytest.mark.parametrize("connection", ["ssh", "telnet", "rdp"])
 def test_the_program_does_not_inherit_the_password(tmp_path, connection):
     """The script unsets it before it starts the program, so that neither the program

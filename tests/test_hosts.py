@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import configparser
 import io
+from typing import Any
 
 import pytest
 
@@ -888,6 +889,8 @@ def make_host_unlike_the_defaults():
         3,
     )
     host.type_settings = {"telnet.mode": "line"}
+    # An option no GCM knows has no dot in its name, a `%` and braces in its text (#635).
+    host.unknown_options = {"future-flag": "100% {on}"}
     host.before_command = BEFORE
     host.after_command = AFTER
     host.tab_name = TAB_NAME
@@ -955,6 +958,7 @@ def test_each_option_missing_from_a_host_reads_as_its_default():
         "folder": "",
         "position": None,
         "type_settings": {},
+        "unknown_options": {},
         "before_command": "",
         "after_command": "",
         "tab_name": "",
@@ -997,6 +1001,7 @@ def test_a_host_made_from_a_name_alone_takes_each_default():
         "folder": "",
         "position": None,
         "type_settings": {},
+        "unknown_options": {},
         "before_command": "",
         "after_command": "",
         "tab_name": "",
@@ -1047,7 +1052,12 @@ def test_a_hosts_options_stay_in_its_own_section():
     loaded = hosts.HostUtils.load_host_from_ini(stored, "host 2", pwd="secret")
 
     assert stored.defaults() == {}
-    assert (loaded.type_settings, loaded.before_command, loaded.after_command) == ({}, "", "")
+    assert (
+        loaded.type_settings,
+        loaded.unknown_options,
+        loaded.before_command,
+        loaded.after_command,
+    ) == ({}, {}, "", "")
 
 
 def test_ensure_unique_ids_mints_again_when_the_new_id_is_taken_too(monkeypatch):
@@ -1266,3 +1276,129 @@ def test_a_text_of_the_newest_format_under_another_password_is_kept_and_named() 
     host = exported_host(stored, legacy=True)
 
     assert (host.password, host.unread_pass) == ("", stored)
+
+
+# -- options of a host's section that this GCM does not know (#635) -------------------
+
+
+class Asked(configparser.RawConfigParser):
+    """A parser that notes each option it is asked for by name."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.names: set[str] = set()
+
+    def get(self, *args: Any, **kwargs: Any) -> Any:
+        # (section, option), whichever of the parser's own ways of reading one asked.
+        self.names.add(args[1])
+        return super().get(*args, **kwargs)
+
+
+def written_text(config: configparser.RawConfigParser) -> str:
+    buf = io.StringIO()
+    config.write(buf)
+    return buf.getvalue()
+
+
+def test_host_options_are_what_a_save_writes_and_a_load_reads() -> None:
+    """HOST_OPTIONS tells a host's own option from one nothing here knows. A name missing
+    from it is kept as an unknown one beside the host's own, and the next save writes the old
+    text over what an edit set. A name nothing reads or writes there is dead weight."""
+    host = make_host_unlike_the_defaults()
+    # The exact form of the commands is written only where they would not come back as they are.
+    host.commands = EXACT
+    host.unknown_options = {}
+    config = configparser.RawConfigParser()
+    config.add_section("host 1")
+
+    hosts.HostUtils.save_host_to_ini(config, "host 1", host, pwd="secret")
+    written = {option for option in config.options("host 1") if not hosts.is_type_setting(option)}
+    asked = Asked()
+    asked.read_string(written_text(config))
+    hosts.HostUtils.load_host_from_ini(asked, "host 1", pwd="secret")
+
+    assert written == hosts.HOST_OPTIONS
+    assert asked.names == hosts.HOST_OPTIONS
+
+
+def test_an_option_this_gcm_does_not_know_is_kept_as_the_file_has_it() -> None:
+    """One a newer GCM wrote. With a dot in its name it is a type's setting, kept since #228."""
+    config = section_with_only_what_every_host_has()
+    config.set("host 1", "future-flag", "100% {on}")
+    config.set("host 1", "ssh.future-setting", "1")
+
+    loaded = hosts.HostUtils.load_host_from_ini(config, "host 1", pwd="secret")
+    written = configparser.RawConfigParser()
+    written.add_section("host 1")
+    hosts.HostUtils.save_host_to_ini(written, "host 1", loaded, pwd="secret")
+
+    assert loaded.unknown_options == {"future-flag": "100% {on}"}
+    assert loaded.type_settings == {"ssh.future-setting": "1"}
+    assert reread(written).get("host 1", "future-flag") == "100% {on}"
+    assert reread(written).get("host 1", "ssh.future-setting") == "1"
+
+
+def test_an_inherited_option_is_not_taken_in_and_an_overridden_one_is() -> None:
+    """[DEFAULT] gives every section its options. A save would write each into the host's
+    own, as if it had set it, and a host's own section can set one to something else."""
+    config = section_with_only_what_every_host_has()
+    config.set(configparser.DEFAULTSECT, "future-flag", "yes")
+    config.set(configparser.DEFAULTSECT, "future-mode", "fast")
+    config.set("host 1", "future-mode", "slow")
+    config.set("host 1", "future-own", "1")
+
+    loaded = hosts.HostUtils.load_host_from_ini(config, "host 1", pwd="secret")
+
+    assert loaded.unknown_options == {"future-mode": "slow", "future-own": "1"}
+
+
+def test_clone_carries_unknown_options_in_a_mapping_of_its_own() -> None:
+    host = make_sample_host()
+    host.unknown_options = {"future-flag": "yes"}
+
+    cloned = host.clone()
+    cloned.unknown_options["future-flag"] = "no"
+
+    assert host.unknown_options == {"future-flag": "yes"}
+    assert host.clone().unknown_options == {"future-flag": "yes"}
+
+
+def test_unknown_options_exist_even_when_parsing_fails_partway() -> None:
+    broken = hosts.Host("infra", "primary", "", "router.example.com", "netops", "", "", "22", None)
+
+    assert broken.unknown_options == {}
+
+
+# -- a password keeps the spaces at its ends (#634) -----------------------------------
+
+
+@pytest.mark.parametrize("password", [" s3cret ", "   ", "\ts3cret", "  a  b  ", " \u00a0 "])
+def test_a_password_keeps_its_spaces_through_the_ini_round_trip(password: str) -> None:
+    """Neither configparser, which strips a value's ends, nor the cipher's padding takes a
+    space off a password: that was the host dialog's alone. Real crypto, as it is saved."""
+    host = make_sample_host()
+    host.password = password
+    config = configparser.RawConfigParser()
+    config.add_section("host 1")
+
+    hosts.HostUtils.save_host_to_ini(config, "host 1", host, pwd="secret")
+    loaded = hosts.HostUtils.load_host_from_ini(reread(config), "host 1", pwd="secret")
+
+    assert (loaded.password, loaded.unread_pass) == (password, "")
+
+
+@pytest.mark.parametrize("password", [" s3cret ", "   "])
+def test_a_password_keeps_its_spaces_through_an_export_and_an_import(password: str) -> None:
+    """An export is written by the same `save_host_to_ini`, under the export's own password,
+    and an import reads each host by `load_host_from_export` (#601)."""
+    host = make_sample_host()
+    host.password = password
+    config = configparser.RawConfigParser()
+    config.add_section("host 1")
+
+    hosts.HostUtils.save_host_to_ini(config, "host 1", host, pwd="export-pw", keep_unread=False)
+    imported = hosts.HostUtils.load_host_from_export(
+        reread(config), "host 1", "export-pw", legacy=False
+    )
+
+    assert (imported.password, imported.unread_pass) == (password, "")

@@ -523,10 +523,11 @@ def test_an_import_that_is_refused_or_cancelled_changes_and_saves_nothing(
 
 def three_hosts() -> list[Any]:
     """Hosts that differ from the defaults in every attribute, with a password that is not
-    ASCII and one with none, filed in no folder yet and in no place."""
+    ASCII, one with spaces at both ends and in the middle, and one with none, filed in no
+    folder yet and in no place."""
     made = []
     for number, (name, password) in enumerate(
-        (("primary", "topsecret"), ("second", "contraseña"), ("third", "")), 1
+        (("primary", " top secret "), ("second", "contraseña"), ("third", "")), 1
     ):
         host = make_host_unlike_the_defaults()
         host.name, host.password, host.id = name, password, f"ab12cd3{number}"
@@ -550,7 +551,7 @@ def test_an_export_comes_back_in_a_new_gcm(
     monkeypatch.setattr(app_module, "groups", {"infra/core": made})
     session.export(tmp_path / "hosts.ini", PASSWORD)
     sent = {host.name: attributes(host) for host in made}
-    assert [host.password for host in made] == ["topsecret", "contraseña", ""]
+    assert [host.password for host in made] == [" top secret ", "contraseña", ""]
 
     Path(app_module.KEY_FILE).unlink()
     monkeypatch.setattr(app_module, "enc_passwd", "")
@@ -805,4 +806,4 @@ def test_an_export_comes_back_in_a_new_gcm_against_real_gtk(ending: str, tmp_pat
     assert_holds(third["hosts"], second["hosts"], "the third GCM")
     assert (third["version"], third["folders"], third["shown"]) == ("1", first["folders"], [])
     passwords = {name: each["password"] for name, each in third["hosts"].items() if name in sent}
-    assert passwords == {"primary": "topsecret", "second": "contraseña", "third": ""}
+    assert passwords == {"primary": " top secret ", "second": "contraseña", "third": ""}

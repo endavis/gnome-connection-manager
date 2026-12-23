@@ -1011,6 +1011,24 @@ def test_a_save_keeps_a_section_gcm_does_not_know(tmp_path, app_module, monkeypa
     assert dict(saved_sections(path).items("from-a-newer-gcm")) == {"setting": "on"}
 
 
+def test_a_save_keeps_an_option_of_a_host_gcm_does_not_know(tmp_path, app_module, monkeypatch):
+    """One a newer GCM wrote. With a dot in its name it is a type's setting, kept since
+    #228; one with none was never read into the host, so every save dropped it (#635). Saved
+    twice, for the second reads what the first wrote."""
+    unknown = {"future-flag": "yes", "ssh.future-setting": "1", "serial.speed": "9600"}
+    path = write_minimal_hosts_config(tmp_path, [unknown])
+    load_hosts(app_module, monkeypatch, path)
+
+    save_config(app_module)
+    load_hosts(app_module, monkeypatch, path)
+    save_config(app_module)
+
+    written = saved_sections(path)
+    [section] = [name for name in written.sections() if name.startswith("host ")]
+    stored = dict(written.items(section))
+    assert {option: stored.get(option) for option in unknown} == unknown
+
+
 def test_a_save_does_not_bring_back_a_host_or_folder_deleted_since_the_load(
     tmp_path, app_module, monkeypatch
 ):

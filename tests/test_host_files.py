@@ -615,6 +615,16 @@ def test_with_no_stored_password_none_reaches_ssh(app_module, monkeypatch, tmp_p
     assert placeholders.PASSWORD_VARIABLE not in spawned.environment()
 
 
+def test_a_password_of_spaces_alone_reaches_ssh(app_module, monkeypatch, tmp_path):
+    """It is a stored password, as the host dialog saves one (#634), so ssh is given it."""
+    host, wmain, spawned, _shown, _log = mounting(app_module, monkeypatch, tmp_path)
+    host.password = "   "
+
+    wmain.mount_files(host, router_folder())
+
+    assert spawned.environment()[placeholders.PASSWORD_VARIABLE] == "   "
+
+
 def test_a_failed_mount_says_why_in_ssh_s_words(app_module, monkeypatch, tmp_path):
     host, wmain, spawned, shown, log = mounting(app_module, monkeypatch, tmp_path)
     folder = router_folder()

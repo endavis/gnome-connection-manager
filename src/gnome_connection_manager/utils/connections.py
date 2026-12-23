@@ -15,8 +15,8 @@ terminal tab.
 
 A type may have settings of its own, each a `Setting`. The host dialog draws them on a
 page of the type's own, and a host keeps them in `Host.type_settings`, which clone and
-export and import carry already, so a new type adds no attribute to `Host`. A command
-host's command line was the first (#248).
+export and import carry already, and an edit through `edited_settings`, so a new type
+adds no attribute to `Host`. A command host's command line was the first (#248).
 
 Pure: what a command needs from outside comes in as `Programs`, as the log root does for
 logpaths, so every command is built and tested without a display. `ssh.expect` still
@@ -31,9 +31,12 @@ import re
 import shlex
 import shutil
 from dataclasses import dataclass
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from gnome_connection_manager.utils import placeholders
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 # FreeRDP's X11 client, newest first. Ubuntu 24.04 installs FreeRDP 3's as xfreerdp3
 # (freerdp3-x11) and FreeRDP 2's as xfreerdp (freerdp2-x11), side by side (#225).
@@ -567,6 +570,27 @@ def named(name: str | None) -> ConnectionType:
     Found in CONNECTION_TYPES at each call rather than in a copy made at import, so a
     test that adds a type of its own is heard."""
     return next((kind for kind in CONNECTION_TYPES if kind.id == name), TELNET)
+
+
+def edited_settings(
+    stored: Mapping[str, str], was: ConnectionType, kind: ConnectionType, values: dict
+) -> dict[str, str]:
+    """The settings a host keeps once the host dialog's OK edits it (#635).
+
+    `stored` is what the host kept before, `was` the type it had, `kind` the type OK chose,
+    and `values` what the page of `kind` holds, by key. What `was` and `kind` declare is
+    replaced by what `kind` stores for `values`, and nothing else is touched: the dialog
+    shows no more than those two types' settings, and a host keeps what it does not show.
+
+    So a setting that neither declares stays, whatever type its name says: one this GCM does
+    not know was written by something that does, a newer GCM, and one of a third type was left
+    by a hand edit. A setting of the type the host had goes with a change of type, as the page
+    that drew it is hidden now, and one of `kind` that its page leaves at the default is not
+    written, as `stored_settings` writes none. `stored` is not changed.
+    """
+    declared = {each.option(setting.key) for each in (was, kind) for setting in each.settings}
+    kept = {option: text for option, text in stored.items() if option not in declared}
+    return kept | kind.stored_settings(values)
 
 
 def for_host(host) -> ConnectionType:

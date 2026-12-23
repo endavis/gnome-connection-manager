@@ -252,6 +252,20 @@ the git log.
   the hosts that repeat a name are renamed, before the messages it may show about those and
   about passwords it could not read, which wait to be answered. Where the save fails, GCM says
   so first, as it does for any other change (#654).
+- **A password keeps the spaces at its ends.** The host dialog's **OK** took the spaces off
+  both ends of a password, so one that begins or ends with a space was saved without it, and
+  GCM gave the login a different password from the one you set. One of spaces alone was saved
+  as none. **OK** now saves a password as you type it, and leaves out only a line end that a
+  paste brings with it. A password of spaces alone is a password, which typed over a stored one
+  that GCM cannot read replaces it. A password that began or ended with a space and was saved
+  before this has lost it: type it again in the host's dialog (#634).
+- **Editing a host no longer drops the settings GCM does not know.** A line in a host's
+  section of `gcm.conf` that GCM does not know, such as one a newer GCM wrote, was lost at the
+  host dialog's **OK** when its name had a dot, as `ssh.future-setting` has, and at every
+  save, copy, export and import when it had none. GCM now keeps both with the host through an
+  edit, a save, **Duplicate Host**, an export and an import, whatever connection type you
+  choose. A change of type still drops the settings of the type the host had, such as an RDP
+  host's **Size** (#635).
 
 ## [2.3.0] - 2026-11-09
 

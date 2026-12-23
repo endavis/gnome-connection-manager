@@ -1392,6 +1392,7 @@ something that is not a directory is in the way.
 | A host that cannot be read, such as one with no `pass` line or a word for `backspace-key` | The host is left out of the server tree and its section stays in the file, with every option as written, after the others and under the next free number. A notice names each once the window is up. It is not in an export, and correcting it in the file with GCM closed brings it back |
 | A stored password that cannot be read, as when the key or login name it was stored under is no longer there, or its text is damaged | The host is in the server tree and connects without a stored password. Its `pass` line stays as written, and a notice names the hosts once the window is up. See [below](#a-stored-password-gcm-cannot-read) |
 | `[keys]`, or any section GCM does not know | Carried across every save untouched |
+| A line in a host's section that GCM does not know, such as one a newer GCM wrote | Kept with the host through a save, an edit in its dialog, **Duplicate Host**, an export and an import. The dialog does not show it |
 
 A save starts from the file as it is on disk rather than from memory, which is what lets
 a `[keys]` block you wrote by hand survive. If the file cannot be read at that moment, GCM
@@ -1415,9 +1416,9 @@ under it again.
 
 If that key is gone, type the password again in the host's dialog, which has a box under
 **Password** for such a host alone: **Keep the unreadable password**. While it is ticked,
-**OK** keeps the stored text. Typing a password replaces it, and unticking the box says
-that the host has none. For many hosts at once, close GCM and empty their `pass` lines in
-`gcm.conf`, which says the same.
+**OK** keeps the stored text. Typing a password replaces it, spaces alone counting as one,
+and unticking the box says that the host has none. For many hosts at once, close GCM and
+empty their `pass` lines in `gcm.conf`, which says the same.
 
 Passwords saved by GCM 1.2.0 and 1.2.1 cannot be read by this GCM, and are kept and named
 in the same way.

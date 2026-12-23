@@ -460,6 +460,29 @@ def test_a_host_whose_password_could_not_be_read_connects_as_one_with_none(
         assert not any(stored in text for text in given)
 
 
+# -- a password of spaces alone (#634) ---------------------------------------
+#
+# The host dialog saves one as it was typed, so whether a host has a password is asked of
+# its text, never of what is left once the spaces are taken off.
+
+
+@pytest.mark.parametrize("ctype", ["ssh", "telnet", "rdp", "command"])
+def test_a_password_of_spaces_alone_is_a_stored_one(
+    monkeypatch: pytest.MonkeyPatch, ctype: str
+) -> None:
+    monkeypatch.setattr(
+        connections.shutil, "which", lambda name: name if name == "xfreerdp3" else None
+    )
+    record = host(ctype, password="   ")
+    if ctype == "command":
+        # Its line names {password}, so it is given GCM_PASSWORD.
+        record.type_settings = {"command.line": "connect {password}"}
+
+    command = connections.for_host(record).command(record, PROGRAMS)
+
+    assert command.environment == {"GCM_PASSWORD": "   "}
+
+
 # -- settings of a type's own ------------------------------------------------
 #
 # These use a type of their own, so that they hold whatever the real types' settings
@@ -594,6 +617,82 @@ def test_a_host_keeps_only_what_differs_from_a_default_and_reads_it_back(values,
 def test_a_type_without_settings_keeps_none():
     assert SSH.stored_settings({}) == {}
     assert SSH.settings_of(host()) == {}
+
+
+# -- what an edit keeps of a host's settings (#635) --------------------------
+#
+# The host dialog shows the settings of one type, and OK keeps the rest as they were.
+
+HIGH = {"view-only": False, "quality": "high"}
+LOW = {"view-only": False, "quality": "low"}
+
+
+@pytest.mark.parametrize(
+    ("stored", "was", "kind", "values", "kept"),
+    [
+        pytest.param(
+            {"example.quality": "low", "example.new": "1"},
+            EXAMPLE,
+            EXAMPLE,
+            {"view-only": True, "quality": "low"},
+            {"example.new": "1", "example.quality": "low", "example.view-only": "True"},
+            id="the same type: its page replaces them, and the setting no type declares stays",
+        ),
+        pytest.param(
+            {"example.quality": "low", "example.new": "1"},
+            EXAMPLE,
+            EXAMPLE,
+            HIGH,
+            {"example.new": "1"},
+            id="the same type, back to the defaults: none of its own is written",
+        ),
+        pytest.param(
+            {"example.quality": "low", "example.new": "1"},
+            EXAMPLE,
+            SSH,
+            {},
+            {"example.new": "1"},
+            id="to a type without settings: those of the type it had go",
+        ),
+        pytest.param(
+            {"ssh.new": "1"},
+            SSH,
+            EXAMPLE,
+            LOW,
+            {"ssh.new": "1", "example.quality": "low"},
+            id="from a type without settings: the chosen page's are added",
+        ),
+        pytest.param(
+            {"example.quality": "low"},
+            EXAMPLE,
+            Chooser(),
+            {"codec": "raw"},
+            {"chooser.codec": "raw"},
+            id="to another type: the old one's go, the new one's page is written",
+        ),
+        pytest.param(
+            {"example.quality": "low"},
+            SSH,
+            EXAMPLE,
+            HIGH,
+            {},
+            id="one of the chosen type's, held by a host of another, goes if its page leaves the default",
+        ),
+        pytest.param(
+            {"chooser.codec": "raw", "serial.speed": "9600"},
+            SSH,
+            EXAMPLE,
+            HIGH,
+            {"chooser.codec": "raw", "serial.speed": "9600"},
+            id="those of a third type, and of one GCM does not know, stay",
+        ),
+    ],
+)
+def test_an_edit_replaces_only_the_settings_of_the_two_types(stored, was, kind, values, kept):
+    before = dict(stored)
+
+    assert connections.edited_settings(stored, was, kind, values) == kept
+    assert stored == before
 
 
 # -- against real GTK --------------------------------------------------------

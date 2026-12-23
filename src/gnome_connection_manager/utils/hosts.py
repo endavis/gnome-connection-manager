@@ -14,6 +14,8 @@ for gcm.conf is `conf.VERSION`. An export says it for itself, by its own texts, 
 Keep `Host.clone`, `save_host_to_ini`, the `Whost` dialogs and import/export in step:
 adding an attribute means touching all four. A connection type's own settings touch none
 of them: all four carry `type_settings`, which holds each under the type's prefix (#228).
+So do the options of a host's section that this GCM does not know, such as one a newer GCM
+wrote: all four carry `unknown_options`, which `HOST_OPTIONS` tells from the host's own (#635).
 
 Every record carries an `id` (ADR-0001). It is the one attribute not derived from what the
 user typed: identity used to be the `(group, name)` pair plus a section number that is
@@ -100,6 +102,53 @@ def copy_name(name, taken):
 # enum, which is the check that catches the value drifting.
 ERASE_BINDING_AUTO = 0
 
+# Every option of a host's own: those `load_host_from_ini` reads and `save_host_to_ini`
+# writes, bar a connection type's settings, which have a dot (#228). One of neither is an
+# option this GCM does not know, such as one a newer GCM wrote, and `Host.unknown_options`
+# keeps it (#635). A new option of the host's goes in here, and two rules follow:
+# - Left out, a load keeps it as an unknown one too, and a save then writes the text it read
+#   over whatever was set since.
+# - One that restates another is checked against it on load, as `read_commands` checks
+#   `commands-json`. A GCM that does not know it keeps it as it is through an edit of the
+#   other, and the two can part.
+HOST_OPTIONS = frozenset(
+    {
+        "group",
+        "name",
+        "description",
+        "host",
+        "user",
+        "pass",
+        "private_key",
+        "port",
+        "tunnel",
+        "type",
+        "commands",
+        "commands-json",
+        "keepalive",
+        "font-color",
+        "back-color",
+        "x11",
+        "agent",
+        "compression",
+        "compression-level",
+        "extra_params",
+        "log",
+        "backspace-key",
+        "delete-key",
+        "term",
+        "commands-enabled",
+        "id",
+        "folder",
+        "position",
+        "before-command",
+        "after-command",
+        "tab-name",
+        "prefix-keys",
+        "tab-color",
+    }
+)
+
 
 def is_type_setting(option):
     """Whether an option in a host's section is a connection type's own setting, saved as
@@ -117,6 +166,10 @@ class Host:
         # The settings of a connection type's own, by the option name each is saved
         # under, as text (#228). Not an argument: the dialog, a read and a clone set it.
         self.type_settings: dict[str, str] = {}
+        # The options of the host's section that this GCM does not know and that have no dot,
+        # such as one a newer GCM wrote, as the file has them (#635): kept as they are by an
+        # edit, a copy, a save and an export. See HOST_OPTIONS. Not an argument either.
+        self.unknown_options: dict[str, str] = {}
         # Commands run on this computer before connecting and after disconnecting (#238),
         # empty for none. Not arguments either, for the same reason.
         self.before_command = ""
@@ -196,7 +249,8 @@ class Host:
         sharing an id is the thing `ensure_unique_ids` exists to undo. The folder is: the
         copy is filed beside the original. The position is not, since two siblings cannot
         hold one place; a duplicate in the tree is placed by the caller. The settings of
-        its type are, in a mapping of the copy's own.
+        its type are, and the options this GCM does not know, each in a mapping of the
+        copy's own.
         """
         copy = Host(
             self.group,
@@ -227,6 +281,7 @@ class Host:
             self.folder,
         )
         copy.type_settings = dict(self.type_settings)
+        copy.unknown_options = dict(self.unknown_options)
         copy.before_command = self.before_command
         copy.after_command = self.after_command
         copy.tab_name = self.tab_name
@@ -358,6 +413,16 @@ class HostUtils:
         h.type_settings = {
             option: value for option, value in cp.items(section) if is_type_setting(option)
         }
+        # Every other option, which this GCM does not know, as the file has it (#635). Bar one
+        # the host only inherits from [DEFAULT], which a save would write into the host's own
+        # section, as if the host had set it. One the section sets to something else is its own.
+        h.unknown_options = {
+            option: value
+            for option, value in cp.items(section)
+            if option not in HOST_OPTIONS
+            and not is_type_setting(option)
+            and cp.defaults().get(option) != value
+        }
         h.before_command = HostUtils.get_val(cp, section, "before-command", "")
         h.after_command = HostUtils.get_val(cp, section, "after-command", "")
         h.tab_name = HostUtils.get_val(cp, section, "tab-name", "")
@@ -447,6 +512,9 @@ class HostUtils:
         # v2.1.1 drops this the same way, measured (#350).
         if host.tab_color:
             cp.set(section, "tab-color", host.tab_color)
+        # Last, as the file had them: none of these is an option this GCM writes above (#635).
+        for option, value in host.unknown_options.items():
+            cp.set(section, option, value)
 
     @staticmethod
     def ensure_unique_ids(hosts):
