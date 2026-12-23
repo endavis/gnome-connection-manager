@@ -10,13 +10,16 @@ sshd. That sshd runs as this user on 127.0.0.1, with keys and a configuration of
 and ssh reads only a configuration of the test's, so nothing in ~/.ssh is read or written.
 An sshd not run as root cannot check a password. So the mount a stored password makes is
 shown through a fake ssh, which asks the askpass helper as ssh does. That ssh asks it is
-shown against the real sshd, which logs the password it was sent.
+shown against the real sshd, which logs the password it was sent. A host reached through a
+jump host that asks for a password (#687) is shown with a real ssh, to the same sshd as the
+host and as its jump host, and the real helper.
 """
 
 from __future__ import annotations
 
 import os
 import pwd
+import shlex
 import shutil
 import socket
 import subprocess
@@ -746,6 +749,244 @@ def test_a_log_that_cannot_be_made_leaves_the_mount_to_run(app_module, monkeypat
 
     assert len(spawned.calls) == 1 and shown == []
     assert not any("ssh_command" in argument for argument in spawned.calls[0][0])
+
+
+# -- A host the connection goes through, which asks for a password (#687) ----------------
+#
+# The askpass helper answers the host's own password question. Another host's, a jump
+# host's, it refuses, and leaves its first line in a note beside ssh's log, as that host's
+# ssh writes nowhere GCM reads. The helper's decisions are tested in tests/test_remotefiles.py,
+# with real processes; here, with a note written as it writes one, GCM's side.
+
+# What a mount says where the helper refused another host's password question.
+ASKED_NAMED = (
+    "{} asked for a password, and a mount has no terminal to ask you on. "
+    "Set up a key for that host, in ~/.ssh or in an agent."
+)
+ASKED_UNNAMED = (
+    "A host the connection goes through asked for a password, and a mount has no terminal to "
+    "ask you on. Set up a key for that host, in ~/.ssh or in an agent."
+)
+
+
+def note_beside(log: Path) -> Path:
+    """Where the helper leaves a refused question: beside ssh's `log`, with .asked for .log."""
+    return log.with_name(log.stem + ".asked")
+
+
+def leave_the_question(log: Path, question: str) -> None:
+    """What the helper does with another host's question, as it does it: the first 300 bytes
+    of it and a newline, written into the note beside `log` where that file is there, and
+    never made."""
+    note = note_beside(log)
+    assert note.is_file(), "mount_files made no note for the helper to write into"
+    note.write_text(question[:300] + "\n")
+
+
+def test_a_mount_gives_ssh_an_empty_note_beside_its_log(
+    app_module: types.ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """In GCM_ASKED_FILE, which the helper writes into only where the file is there, so GCM
+    makes it: empty, so that it is never an older attempt's. And one GCM was started with is
+    not ssh's."""
+    monkeypatch.setenv(remotefiles.ASKED_VARIABLE, "/inherited/note")
+    host, wmain, spawned, _shown, log = mounting(app_module, monkeypatch, tmp_path)
+    note = note_beside(log)
+    note.parent.mkdir(parents=True)
+    note.write_text("jumper@jump.example's password: \n")
+
+    wmain.mount_files(host, router_folder())
+
+    assert spawned.environment().get(remotefiles.ASKED_VARIABLE) == str(note)
+    assert note.read_text() == ""
+
+
+@pytest.mark.parametrize(
+    ("question", "name"),
+    [
+        ("jumper@jump.example's password: ", "jumper@jump.example"),
+        ("(jumper@jump.example) Password: ", "jumper@jump.example"),
+        # What follows ssh's own part is the server's, and a server words its own question,
+        # line breaks included: never read.
+        ("(jumper@jump.example) \nuser@target.example's password: ", "jumper@jump.example"),
+        # Text, as every message is: not escaped, and not read as markup.
+        ("(<b>x</b>@jump&amp;) Password: ", "<b>x</b>@jump&amp;"),
+        ("n" * 150 + "'s password: ", "n" * 99 + "…"),
+    ],
+)
+def test_a_mount_stopped_by_another_hosts_question_says_who_asked_and_what_helps(
+    app_module: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    question: str,
+    name: str,
+) -> None:
+    host, wmain, spawned, shown, log = mounting(app_module, monkeypatch, tmp_path)
+    folder = router_folder()
+    wmain.mount_files(host, folder)
+
+    log.write_text("Connection closed by UNKNOWN port 65535\n")
+    leave_the_question(log, question)
+    spawned.exit(255, "read: Connection reset by peer\n")
+
+    assert shown == [("error", f"Could not mount router at {folder}: {ASKED_NAMED.format(name)}")]
+    assert wmain.mounting == set()
+    # Removed again, as for any failure, and not ~/mnt.
+    assert not folder.exists() and folder.parent.is_dir()
+
+
+@pytest.mark.parametrize("question", ["Password: ", "(unclosed Password: ", "( ) Password: "])
+def test_a_question_that_names_no_host_is_said_to_be_a_host_the_connection_goes_through(
+    app_module: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    question: str,
+) -> None:
+    host, wmain, spawned, shown, log = mounting(app_module, monkeypatch, tmp_path)
+    folder = router_folder()
+    wmain.mount_files(host, folder)
+
+    log.write_text("Connection closed by UNKNOWN port 65535\n")
+    leave_the_question(log, question)
+    spawned.exit(255)
+
+    assert shown == [("error", f"Could not mount router at {folder}: {ASKED_UNNAMED}")]
+
+
+def test_a_name_in_that_message_is_drawn_as_text(
+    app_module: types.ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A name with < and & in it is drawn as it is: msgbox gives its dialog text, and the
+    dialog is not told to read markup."""
+    monkeypatch.setattr(Dialog, "made", [])
+    monkeypatch.setattr(app_module.Gtk, "MessageDialog", Dialog)
+
+    app_module.msgbox(app_module.unanswered_reason("(<b>x</b>@jump&amp;) Password: "))
+
+    [dialog] = Dialog.made
+    assert dialog.properties["text"] == ASKED_NAMED.format("<b>x</b>@jump&amp;")
+    assert "use_markup" not in dialog.properties
+
+
+def test_a_mount_that_went_through_says_so_whatever_the_note_holds(
+    app_module: types.ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A question refused on the way, and the connection made all the same."""
+    host, wmain, spawned, shown, log = mounting(app_module, monkeypatch, tmp_path)
+    folder = router_folder()
+    wmain.mount_files(host, folder)
+
+    leave_the_question(log, "jumper@jump.example's password: ")
+    spawned.exit(0)
+
+    assert shown == [("info", f"Mounted router at {folder}.")]
+
+
+def test_a_second_attempt_does_not_repeat_the_first_ones_question(
+    app_module: types.ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    host, wmain, spawned, shown, log = mounting(app_module, monkeypatch, tmp_path)
+    folder = router_folder()
+    wmain.mount_files(host, folder)
+    leave_the_question(log, "jumper@jump.example's password: ")
+    spawned.exit(255)
+
+    wmain.mount_files(host, folder)
+    log.write_text("Host key verification failed.\n")
+    spawned.exit(255)
+
+    assert shown == [
+        (
+            "error",
+            f"Could not mount router at {folder}: {ASKED_NAMED.format('jumper@jump.example')}",
+        ),
+        ("error", f"Could not mount router at {folder}: Host key verification failed."),
+    ]
+
+
+@pytest.mark.parametrize("runtime", ["a b", "taken"])
+def test_with_no_log_there_is_no_note_and_no_variable_and_the_mount_runs(
+    app_module: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    runtime: str,
+) -> None:
+    """A runtime folder with whitespace in its path leaves ssh no log, and so does one that
+    is a file. Not even a note GCM was started with reaches ssh."""
+    monkeypatch.setenv(remotefiles.ASKED_VARIABLE, str(tmp_path / "inherited"))
+    host, wmain, spawned, shown, _log = mounting(app_module, monkeypatch, tmp_path)
+    where = tmp_path / runtime
+    if runtime == "taken":
+        where.write_text("")
+    monkeypatch.setattr(app_module.GLib, "get_user_runtime_dir", lambda: str(where))
+
+    wmain.mount_files(host, router_folder())
+
+    assert len(spawned.calls) == 1 and shown == []
+    assert not any("ssh_command" in argument for argument in spawned.calls[0][0])
+    assert remotefiles.ASKED_VARIABLE not in spawned.environment()
+    assert list(tmp_path.rglob("*.asked")) == []
+
+
+def test_a_note_that_cannot_be_made_leaves_the_log_and_ssh_s_words(
+    app_module: types.ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    host, wmain, spawned, shown, log = mounting(app_module, monkeypatch, tmp_path)
+    folder = router_folder()
+    # A folder where the note goes: nothing can be written there.
+    note_beside(log).mkdir(parents=True)
+
+    wmain.mount_files(host, folder)
+
+    argv, _options = spawned.calls[0]
+    assert any(f"ssh -E {log}" in argument for argument in argv)
+    assert log.read_text() == ""
+    assert remotefiles.ASKED_VARIABLE not in spawned.environment()
+    log.write_text("Host key verification failed.\n")
+    spawned.exit(255)
+    assert shown == [
+        ("error", f"Could not mount router at {folder}: Host key verification failed.")
+    ]
+
+
+def test_emptied_gives_an_empty_file_made_or_none(
+    app_module: types.ModuleType, tmp_path: Path
+) -> None:
+    older, taken, folder = tmp_path / "older", tmp_path / "taken", tmp_path / "folder"
+    older.write_text("older\n")
+    taken.write_text("")
+    folder.mkdir()
+
+    assert app_module.emptied(older) == older and older.read_text() == ""
+    new = tmp_path / "run" / "gcm" / "sshfs-router.asked"
+    assert app_module.emptied(new) == new and new.read_text() == ""
+    # None where its folder is a file, or the path is a folder.
+    assert app_module.emptied(taken / "inside") is None
+    assert app_module.emptied(folder) is None
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="file mode bits are POSIX's")
+def test_emptied_makes_the_folder_it_makes_private(
+    app_module: types.ModuleType, tmp_path: Path
+) -> None:
+    note = tmp_path / "run" / "gcm" / "sshfs-router.asked"
+
+    assert app_module.emptied(note) == note
+
+    assert note.parent.stat().st_mode & 0o777 == 0o700
+
+
+def test_read_if_there_reads_what_is_there_and_gives_nothing_for_the_rest(
+    app_module: types.ModuleType, tmp_path: Path
+) -> None:
+    note, folder = tmp_path / "note", tmp_path / "folder"
+    note.write_bytes(b"jumper@jump.example's password: \xff\n")
+    folder.mkdir()
+
+    assert app_module.read_if_there(note) == "jumper@jump.example's password: \ufffd\n"
+    assert app_module.read_if_there(None) == ""
+    assert app_module.read_if_there(tmp_path / "missing") == ""
+    assert app_module.read_if_there(folder) == ""
 
 
 def unmounting(app_module, monkeypatch, installed):
@@ -2721,6 +2962,7 @@ needs_sshfs = pytest.mark.skipif(
     ),
     reason="needs sshfs, FUSE, and sshd with its sftp-server",
 )
+needs_ssh = pytest.mark.skipif(not (SSHD and SSH), reason="needs ssh and sshd")
 
 
 def unmount_below(folder):
@@ -2886,3 +3128,116 @@ def test_a_stored_password_mounts_through_the_askpass_helper(tmp_path):
         unmount_below(scratch)
     # Once for the right password, and as ssh does, three times for the wrong one.
     assert asked.read_text().splitlines() == ["eric@files.example's password: "] * 4
+
+
+# -- ssh through a jump host, with the real helper (#687) -----------------------------------
+
+ASKPASS_HELPER = REPO / "data" / "scripts" / "gcm-askpass"
+STORED_PASSWORD = "stored; $HOME 'pw'"
+JUMP_HOST_ASKS = "jumper@127.0.0.1's password: "
+HOST_ASKS = "me@127.0.0.1's password: "
+
+
+def ssh_through_a_jump_host(
+    sshd: types.SimpleNamespace, tmp_path: Path, jump_user: str, key: bool
+) -> types.SimpleNamespace:
+    """A real ssh, called as sshfs calls it for me@files.example, to a host that is `sshd`
+    reached through `sshd` itself as the jump host `jump_user`, with `key` for that jump
+    host or none. Its askpass is the real helper, with the stored password and the note's
+    path in its environment as `mount_files` gives them, and no agent.
+
+    The helper runs in the place of a script that records the question and what the helper
+    printed: ssh sends an empty password where the helper refuses, and sshd, which checks
+    no password as it is not run as root, logs a failed one all the same, so sshd's log shows
+    neither. `exec` keeps the helper's parent ssh, and `tee` is what ssh reads."""
+    sshd.known.write_text(sshd.host_key)
+    config = sshd.root / "ssh_config"
+    identity = f"  IdentityFile {sshd.root / 'id'}\n" if key else ""
+    config.write_text(
+        f"Host 127.0.0.1\n{identity}"
+        f"Host files.example\n  HostName 127.0.0.1\n"
+        f"  ProxyJump {jump_user}@127.0.0.1:{sshd.port}\n" + config.read_text()
+    )
+    questions, answers, note = tmp_path / "questions", tmp_path / "answers", tmp_path / "note"
+    note.write_text("")
+    askpass = tmp_path / "askpass"
+    askpass.write_text(
+        "#!/bin/bash\n"
+        f'printf "%s\\n" "$1" >> {shlex.quote(str(questions))}\n'
+        f'exec {shlex.quote(str(ASKPASS_HELPER))} "$1" > >(tee -a {shlex.quote(str(answers))})\n'
+    )
+    askpass.chmod(0o755)
+    environment = dict(os.environ, SSH_ASKPASS=str(askpass), SSH_ASKPASS_REQUIRE="force")
+    environment.pop("SSH_AUTH_SOCK", None)
+    environment[placeholders.PASSWORD_VARIABLE] = STORED_PASSWORD
+    environment[remotefiles.ASKED_VARIABLE] = str(note)
+    log = tmp_path / "ssh.log"
+    ran = subprocess.run(
+        [
+            str(sshd.shim / "ssh"),
+            *("-E", str(log), "-x", "-a", "-oClearAllForwardings=yes", f"-oPort={sshd.port}"),
+            *("-oServerAliveInterval=15", "-oServerAliveCountMax=3", "-oConnectTimeout=15", "-2"),
+            *("me@files.example", "-s", "sftp"),
+        ],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        env=environment,
+        timeout=60,
+        check=False,
+    )
+
+    def lines(path: Path) -> list[str]:
+        return path.read_text().splitlines() if path.exists() else []
+
+    return types.SimpleNamespace(
+        ssh=ran,
+        log=log.read_text() if log.exists() else "",
+        note=note,
+        questions=lines(questions),
+        answers=lines(answers),
+        sshd_log=sshd.log.read_text(),
+    )
+
+
+@needs_ssh
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="the helper reads /proc, and is a POSIX shell's"
+)
+def test_a_jump_hosts_password_question_is_refused_and_noted_through_a_real_ssh_and_sshd(
+    app_module: types.ModuleType, sshd: types.SimpleNamespace, tmp_path: Path
+) -> None:
+    """A jump host with no key to take asks for a password. The helper prints nothing, and
+    leaves the question in the note, as ssh's own log does not name that host: it ends in
+    `Connection closed by UNKNOWN port 65535`, measured with OpenSSH 9.6."""
+    ran = ssh_through_a_jump_host(sshd, tmp_path, "jumper", key=False)
+
+    assert ran.ssh.returncode != 0, ran.ssh.stderr
+    assert ran.questions and set(ran.questions) == {JUMP_HOST_ASKS}, ran.questions
+    assert ran.answers == []
+    assert ran.note.read_text() == JUMP_HOST_ASKS + "\n"
+    assert "jumper" not in ran.log, ran.log
+    assert ran.log.rstrip().endswith("Connection closed by UNKNOWN port 65535"), ran.log
+    # What GCM then says of it, from the note a real ssh's question left.
+    reason = app_module.unanswered_reason(ran.note.read_text())
+    assert reason == ASKED_NAMED.format("jumper@127.0.0.1")
+
+
+@needs_ssh
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="the helper reads /proc, and is a POSIX shell's"
+)
+def test_the_hosts_own_password_question_is_answered_through_a_real_jump_host(
+    sshd: types.SimpleNamespace, tmp_path: Path
+) -> None:
+    """The jump host takes the key, and the same sshd then asks the host for a password:
+    that question is the host's own, and the helper answers it with the stored password,
+    each time ssh asks, and leaves nothing in the note."""
+    user = pwd.getpwuid(os.getuid()).pw_name
+    ran = ssh_through_a_jump_host(sshd, tmp_path, user, key=True)
+
+    assert f"Accepted publickey for {user} " in ran.sshd_log, ran.sshd_log[-2000:]
+    assert ran.ssh.returncode != 0, ran.ssh.stderr
+    assert ran.questions and set(ran.questions) == {HOST_ASKS}, ran.questions
+    assert ran.answers == [STORED_PASSWORD] * len(ran.questions)
+    assert ran.note.read_text() == ""

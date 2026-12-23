@@ -1687,6 +1687,12 @@ msgstr "{} не смонтирован в {}."
 msgid "its user begins with -, which ssh would read as an option."
 msgstr "имя пользователя начинается с -, и ssh прочитал бы его как параметр."
 
+msgid "{} asked for a password, and a mount has no terminal to ask you on. Set up a key for that host, in ~/.ssh or in an agent."
+msgstr "{} запросил пароль, а при монтировании нет терминала, в котором можно было бы вас спросить. Настройте ключ для этого хоста в ~/.ssh или в агенте."
+
+msgid "A host the connection goes through asked for a password, and a mount has no terminal to ask you on. Set up a key for that host, in ~/.ssh or in an agent."
+msgstr "Хост, через который проходит соединение, запросил пароль, а при монтировании нет терминала, в котором можно было бы вас спросить. Настройте ключ для этого хоста в ~/.ssh или в агенте."
+
 msgid "Mounted"
 msgstr "Смонтировано"
 

@@ -13,9 +13,10 @@ tags:
 
 Design notes for `src/gnome_connection_manager/utils/connections.py`, the module, for the
 code in `src/gnome_connection_manager/app.py` that opens each kind of host, and for
-`data/scripts/ssh.expect`, which types a stored password at a host's questions: why each
-choice was made, what was measured and with which versions, and what was rejected. They
-were moved here from `AGENTS.md` (#430). Read the section for a type before changing it.
+`data/scripts/ssh.expect`, which types a stored password at a host's questions, and
+`data/scripts/gcm-askpass`, which answers a mount's: why each choice was made, what was
+measured and with which versions, and what was rejected. They were moved here from
+`AGENTS.md` (#430). Read the section for a type before changing it.
 
 ## The registry
 
@@ -150,6 +151,60 @@ still logs in. A second question for the user name is the user's.
 **FreeRDP.** It reads its password with echo off too, so the same check fits: measured
 with FreeRDP 3.33.1, whose terminal says `-echo` at the `Password:` question it asks before
 it connects when it is given `/from-stdin:force`, with no server to connect to.
+
+## What gcm-askpass answers
+
+`data/scripts/gcm-askpass` is ssh's askpass for a mount (#267), which has no terminal to ask
+on: sshfs starts ssh, ssh runs the helper at each question, and what the helper prints is
+the answer. It answers the password question of the host itself, with the password GCM
+puts in `GCM_PASSWORD`, and nothing else. The host key question and a key's passphrase are
+refused, and so is the password question of another host (#687), a jump host's or that of
+a program a `ProxyCommand` runs: a mount has no terminal to ask you on, so that host needs
+a key or an agent.
+
+**Whose question it is.** As `ssh_asks` does in a console, the helper does not go by the
+words of the question: the name in it follows the configuration, and a question can have
+more than one line. It goes by the program that asks, the helper's parent, and by its
+command line, `/proc/<pid>/cmdline`. The ssh sshfs starts for the host ends its arguments
+with `-s sftp`, measured with sshfs 3.7.3:
+`ssh -E <log> -x -a ... -2 eric@files.example -s sftp`. sshfs builds them once and runs
+them again at each reconnect, so the ssh of a reconnect ends so too (read in `sshfs.c` of
+3.7.1 and 3.7.3, and measured at a reconnect with 3.7.3). Its `sftp_server` option, given
+a path, would end them with the path instead, and GCM gives none. A jump host's ssh has
+other last arguments, `-W [host]:port jump` among them, and so has any program a
+`ProxyCommand` runs. So the helper answers a password question only where the asker's
+command line ends with `-s sftp`, and refuses it, with the note below, where it ends
+otherwise. What stands above the asker tells nothing: a program a `ProxyCommand` starts
+through a shell outlives the host's ssh when `ConnectTimeout` ends it, measured with
+OpenSSH 10.2, and no ssh is above it then.
+
+**What it cannot tell.** Where `/proc` or `tr` does not show the command line, the
+question is answered: the helper refuses only what it can tell is not the host's own.
+
+**The note.** ssh's log does not say who asked: a jump host's ssh is a second process, and
+writes nowhere GCM reads, so a mount that stops at its question ends in
+`Connection closed by UNKNOWN port 65535`, measured with OpenSSH 9.6. So where the helper
+refuses a password question of another host, it leaves the first 300 bytes of the question
+in `sshfs-<name>.asked`, beside the log, and nothing else: never the password, never
+anything typed. `mount_files` empties the note at each attempt, so one from an earlier
+attempt is never read as this one's, and gives its path in `GCM_ASKED_FILE`; one that GCM
+was started with does not reach ssh. The helper writes only a note that is there, and
+makes none: sshfs reconnects by itself, long after the mount GCM waited on, and a refusal
+then must not make files.
+
+When a mount fails with the note not empty, `unanswered_reason` says who asked, and what
+helps. `asked_by` reads the name from ssh's own part of the question: the name in the
+parentheses it begins with, or what stands before `'s password:`, and never the words
+after it, which are the server's. It is one line, cut to `ASKER_LENGTH` characters, and
+shown as text, not as markup; a question with no name gives the message without one. No
+note is left for a jump host's host key question or a key's passphrase: they are refused,
+and the mount fails in ssh's own words.
+
+**The tests.** `tests/test_remotefiles.py` runs the helper under real chains of processes,
+a copy of `/bin/sh` named for each program, each started by the one above it, with the
+arguments an asker has, and shows that what stands above the asker changes nothing.
+`tests/test_host_files.py` calls a real ssh as sshfs calls it, through a real sshd as the
+jump host, and records what the helper printed.
 
 ## RDP: FreeRDP's settings
 

@@ -3,15 +3,42 @@
 # the only argument, and takes what it prints as the answer: GCM sets SSH_ASKPASS to it,
 # with SSH_ASKPASS_REQUIRE=force, since sshfs gives ssh no terminal to ask on.
 #
-# A password prompt is answered with the host's stored password, which GCM puts in
-# GCM_PASSWORD: in the environment, which only its owner can read, never on a command line.
-# Anything else is refused, the host key question above all, which is the user's to answer
-# in a console (#216). ssh then fails at once with "Host key verification failed.",
+# The host's own password question is answered with the host's stored password, which GCM
+# puts in GCM_PASSWORD: in the environment, which only its owner can read, never on a command
+# line. Anything else is refused, the host key question above all, which is the user's to
+# answer in a console (#216). ssh then fails at once with "Host key verification failed.",
 # measured, rather than waiting on a question nobody sees. A key's passphrase is refused too:
-# it is not the host's password.
+# it is not the host's password. So is the password question of another host (#687), a jump
+# host's or that of a program a ProxyCommand runs: a mount has no terminal to ask you on, so
+# that host needs a key or an agent. Its question is left in the note GCM_ASKED_FILE names,
+# for GCM to say who asked.
 case "$1" in
 *"assword:" | *"assword: ") ;;
 *) exit 1 ;;
+esac
+
+# Whose question this is goes by the program that asks, this script's parent, and never by
+# the words of the question, which do not settle it. The host's own is asked by the ssh sshfs
+# started for the host, and sshfs ends that ssh's command line with -s sftp, the subsystem it
+# asks for: measured with sshfs 3.7.3, at a mount and at a reconnect. Another host's, a jump
+# host's ssh or a program a ProxyCommand runs, has other last arguments. So a password
+# question is answered where its asker's command line ends so, and refused where it ends
+# otherwise. The arguments are separated by NULs: tr makes them spaces, and the last is
+# followed by one too. Where /proc or tr shows no command line, nothing says the question is
+# another host's, and it is answered.
+#
+# ssh's own log does not say who asked: a jump host's ssh is a second process, and writes
+# nowhere GCM reads. So a refused question's first 300 bytes go into the note, for GCM to read
+# the name from, and nothing else does: never the password, never anything typed. Only a note
+# that is there is written, and none is made: sshfs reconnects on its own, long after the
+# mount GCM waited on, and a refusal then must not make files.
+asker=$(tr '\0' ' ' 2>/dev/null <"/proc/$PPID/cmdline")
+case "$asker" in
+"" | *" -s sftp ") ;;
+*)
+    [ -f "$GCM_ASKED_FILE" ] && printf '%.300s\n' "$1" 2>/dev/null >"$GCM_ASKED_FILE"
+    exit 1
+    ;;
 esac
 [ -n "$GCM_PASSWORD" ] || exit 1
 printf '%s\n' "$GCM_PASSWORD"

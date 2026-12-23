@@ -2,11 +2,21 @@
 sshfs mount under ~/mnt (#267). Only a type with `sftp` set offers them, which is SSH.
 
 The address never holds the password: the file manager asks for it. sshfs is given it
-through ssh's askpass, by `data/scripts/gcm-askpass`, which answers a password prompt with
-the host's stored password from its environment and refuses every other question. The host
-key question above all, which is the user's to answer in a console (#216): measured, ssh
-then fails at once with "Host key verification failed." rather than waiting on a question
-nobody sees, and under `StrictHostKeyChecking accept-new` it asks nothing.
+through ssh's askpass, by `data/scripts/gcm-askpass`, which answers the host's own password
+question with its stored password from its environment and refuses every other question.
+The host key question above all, which is the user's to answer in a console (#216):
+measured, ssh then fails at once with "Host key verification failed." rather than waiting
+on a question nobody sees, and under `StrictHostKeyChecking accept-new` it asks nothing.
+
+Another host's password question is refused too (#687), as a console does it (`ssh_asks` in
+`data/scripts/ssh.expect`). The helper answers only where the command line of the program
+that asks ends with `-s sftp`, as the ssh sshfs starts for the host does (measured with
+sshfs 3.7.3), and never by the words of a question: a jump host's ssh, or a program a
+`ProxyCommand` runs, has other last arguments (`docs/design/connection-types.md`). A mount
+has no terminal to ask you on, so that host needs a key or an agent. ssh's log does not say
+who asked, since that second process writes nowhere GCM reads, so the helper leaves the
+question's start in a note beside the log, `asked_file`, which `asked_by` reads the name of
+the host from.
 
 Measured with sshfs 3.7.3: it mounts before it connects, and unmounts again if connecting
 fails, so the mount says nothing about whether it worked. As a daemon, its default, it
@@ -55,6 +65,13 @@ SSHFS_OPTIONS = (
     "ServerAliveCountMax=3",
     "ConnectTimeout=15",
 )
+
+# The environment variable that names the note `gcm-askpass` leaves a refused question in
+# (#687): a file that is there, which the helper truncates and writes, and never makes.
+ASKED_VARIABLE = "GCM_ASKED_FILE"
+# How much of a host's name GCM shows when it says who asked: a name longer than this is cut
+# to one character fewer, and an ellipsis.
+ASKER_LENGTH = 100
 
 
 def host_name(address: str) -> str:
@@ -133,6 +150,12 @@ def ssh_log(folders: list[str | Path], name: str) -> Path | None:
                 folder, "sshfs-" + "".join("_" if c.isspace() else c for c in name) + ".log"
             )
     return None
+
+
+def asked_file(log: str | Path) -> Path:
+    """Where `gcm-askpass` leaves the question of another host it refused (#687), beside
+    ssh's `log` with `.asked` in place of `.log`, so it has the log's folder and its name."""
+    return Path(log).with_suffix(".asked")
 
 
 def sshfs_command(
@@ -245,3 +268,22 @@ def failure_reason(ssh_log: str, sshfs_output: str) -> str:
         if lines:
             return lines[-1]
     return ""
+
+
+def asked_by(question: str) -> str:
+    """Who asked `question`, from ssh's own part of it: the name in the parentheses it
+    begins with, `(user@host) `, or what stands before `'s password:`. One line, shown as
+    text, and cut to ASKER_LENGTH; "" where it has neither.
+
+    What follows ssh's own part is the server's words, which can run on to more lines, so it
+    is never read: `(jumper@jump.example) \\nPassword: ` is jumper@jump.example's, whatever
+    the rest says."""
+    line = question.partition("\n")[0]
+    if line.startswith("("):
+        name, mark, _rest = line[1:].partition(")")
+    else:
+        name, mark, _rest = line.partition("'s password:")
+    if not mark:
+        return ""
+    name = "".join(c for c in name if c.isprintable()).strip()
+    return name if len(name) <= ASKER_LENGTH else name[: ASKER_LENGTH - 1] + "…"

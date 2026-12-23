@@ -107,9 +107,9 @@ Notes for future coding agents working on Gnome Connection Manager (GCM).
   only such a host: it types the password, starts `gcm-winsize` to pass the tab's size on, and
   hands the terminal over. In an `expect` block a `#` line is a pattern, not a comment.
   Notes: its comments.
-- `data/scripts/gcm-askpass` – ssh's askpass for a mount (#267): it answers only a password
-  prompt, from `GCM_PASSWORD`, refusing the host key question above all (#216). A test
-  checks that the Makefile installs every script here executable. Notes: its comments.
+- `data/scripts/gcm-askpass` – ssh's askpass for a mount (#267): it answers only the host's own
+  password prompt, from `GCM_PASSWORD`, refusing the host key question (#216). A test checks
+  the Makefile installs each script here executable. Notes: its comments.
 - `data/style.css`, `data/icon.png`, `data/ui/donate.gif` – assets.
 - `tests/` – the automated suite (see below). `tests/conftest.py` stubs all of `gi`;
   `tests/xdisplay.py` starts an Xvfb of a run's own, `doit app_sandbox --xvfb` too (#509);

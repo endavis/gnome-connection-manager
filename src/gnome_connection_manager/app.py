@@ -1565,6 +1565,45 @@ def read_finished(fd):
     return b"".join(chunks).decode(errors="replace")
 
 
+def emptied(path: Path) -> Path | None:
+    """`path` as an empty file, its folder made first (mode 0700), or None where that
+    cannot be done."""
+    try:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        path.write_text("")
+    except OSError:
+        return None
+    return path
+
+
+def read_if_there(path: Path | None) -> str:
+    """What the file `path` holds, or "" where there is none, or it cannot be read."""
+    if path is None:
+        return ""
+    try:
+        return path.read_text(errors="replace")
+    except OSError:
+        return ""
+
+
+def unanswered_reason(question: str) -> str:
+    """Why a mount failed after the askpass helper refused another host's password question,
+    which it left in the note as `question`: which host asked, and what helps. A mount has
+    no terminal to ask on, so that host needs a key or an agent. The name is text, as in
+    every message, and never markup."""
+    name = remotefiles.asked_by(question)
+    reason: str
+    if name:
+        reason = _(
+            "{} asked for a password, and a mount has no terminal to ask you on. Set up a key for that host, in ~/.ssh or in an agent."
+        ).format(name)
+    else:
+        reason = _(
+            "A host the connection goes through asked for a password, and a mount has no terminal to ask you on. Set up a key for that host, in ~/.ssh or in an agent."
+        )
+    return reason
+
+
 def session_tail(terminal, rows=4):
     """The last lines a terminal's session printed, up to its cursor (#239)."""
     column, row = terminal.get_cursor_position()
@@ -8427,6 +8466,15 @@ class Wmain(GladeComponent):
         connecting, says nothing. ssh's messages go to a log beside the runtime files, as
         a daemon drops them, and a reconnect opens it again, so it stays. A mount that
         fails removes `folder` again, while it is empty.
+
+        The askpass helper answers the host's own password question and no other host's: a
+        mount has no terminal to ask on, so a jump host's is refused. ssh's log does not say
+        so, as a jump host's ssh is a second process, which writes nowhere GCM reads. So
+        the helper leaves the question in a note beside the log, which GCM_ASKED_FILE names,
+        and a mount that fails with the note not empty says which host asked and what
+        helps, where ssh's words are "Connection closed by UNKNOWN port 65535" (#687). The
+        note is emptied with the log at each attempt, so it is never an older attempt's,
+        and holds no password and nothing typed.
         """
         if folder in self.mounting:
             return
@@ -8453,20 +8501,23 @@ class Wmain(GladeComponent):
         # the file it names. Without it, sshfs's own words have to do.
         log = remotefiles.ssh_log([Path(GLib.get_user_runtime_dir(), "gcm")], folder.name)
         if log is not None:
-            try:
-                log.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-                log.write_text("")  # this attempt's messages only
-            except OSError:
-                log = None
+            log = emptied(log)  # this attempt's messages only
+        # The note beside it. One that cannot be made leaves the log as it is, and without a
+        # log there is no note.
+        asked = emptied(remotefiles.asked_file(log)) if log is not None else None
         argv = remotefiles.sshfs_command(
             sshfs, host.host, self.files_user(host), host.port, host.private_key, folder, log
         )
         # The password reaches ssh through the askpass helper, in the environment, which
-        # only its owner can read, never on a command line.
+        # only its owner can read, never on a command line. The note's path goes the same
+        # way, and one GCM was started with is not passed on.
         environment = dict(os.environ, SSH_ASKPASS=ASKPASS_COMMAND, SSH_ASKPASS_REQUIRE="force")
         environment.pop(placeholders.PASSWORD_VARIABLE, None)
+        environment.pop(remotefiles.ASKED_VARIABLE, None)
         if host.password:
             environment[placeholders.PASSWORD_VARIABLE] = host.password
+        if asked is not None:
+            environment[remotefiles.ASKED_VARIABLE] = str(asked)
         try:
             pid, _stdin, _stdout, stderr = GLib.spawn_async(
                 argv,
@@ -8493,11 +8544,12 @@ class Wmain(GladeComponent):
             if code == 0:
                 msginfo(_("Mounted {} at {}.").format(host.name, folder))
                 return
-            try:
-                ssh_log = log.read_text(errors="replace") if log is not None else ""
-            except OSError:
-                ssh_log = ""
-            reason = remotefiles.failure_reason(ssh_log, output)
+            # What the helper refused, where it did, is what ssh's log cannot say.
+            question = read_if_there(asked)
+            if question:
+                reason = unanswered_reason(question)
+            else:
+                reason = remotefiles.failure_reason(read_if_there(log), output)
             # Measured, a failed sshfs has unmounted by the time it exits.
             remove_mount_folder(folder)
             msgbox(
