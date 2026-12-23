@@ -1,4 +1,4 @@
-"""Reading gcm.conf: leniently where that loses nothing, and not at all where it would.
+"""Reading and writing gcm.conf: leniently where that loses nothing, and not at all where it would.
 
 configparser's strict mode refuses a file with a repeated section or a repeated key. That
 is what merging two copies of gcm.conf by hand produces -- both number their hosts from
@@ -24,6 +24,10 @@ worse: GCM writes its host list over the file when the window closes.
 A save starts from the file too (#163): `unwritten` strips the sections a save writes from
 memory and leaves the rest -- [keys], which people write by hand -- to be carried across.
 
+`write` gives a save or an export its name only once the file is whole (#616), so a write that
+fails leaves the earlier file as it was. It neither reads nor touches any other file: a
+`gcm.conf.tmp` or a `<name>.tmp` that an older GCM left behind stays as it is.
+
 An option whose value cannot be read comes back from `read_option` with the default and an
 `Unread` record of what the file said. Until #173 the next save wrote that default over the
 line, so the value was gone from the file with only a line on stderr to say so;
@@ -46,6 +50,9 @@ Pure of GTK and of configuration globals, so it is tested directly.
 from __future__ import annotations
 
 import configparser
+import contextlib
+import os
+import secrets
 from typing import TYPE_CHECKING, NamedTuple
 
 from gnome_connection_manager.utils.folders import SECTION_PREFIX as FOLDER_PREFIX
@@ -200,6 +207,29 @@ def load(path: Path) -> Reading:
         return read_config(text, str(path))
     except configparser.Error as error:
         raise UnreadableError(str(error)) from error
+
+
+def write(path: Path, config: configparser.RawConfigParser, mode: int) -> None:
+    """Write `config` to `path`, whole or not at all, in a new file of `mode` less the umask.
+
+    The file is written beside `path` under a name of its own, never one that is taken, and
+    down to the disk, and only then gets `path`'s name. So where this raises, the file at
+    `path` is as it was and no other file is left (#616). The text is encoded as `open` would,
+    which is how `load` decodes it.
+    """
+    temporary = path.parent / f".gcm-{secrets.token_hex(8)}.tmp"
+    # Before the `try`, so that a file that has the name already is not written or removed.
+    handle = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+    try:
+        with os.fdopen(handle, "w") as file:
+            config.write(file)
+            file.flush()
+            os.fsync(file.fileno())
+        temporary.replace(path)
+    except BaseException:
+        with contextlib.suppress(OSError):  # so that the first failure is the one told
+            temporary.unlink()
+        raise
 
 
 def unwritten(config: configparser.RawConfigParser) -> configparser.RawConfigParser:

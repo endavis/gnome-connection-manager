@@ -35,7 +35,7 @@ gnome-connection-manager/
 │           ├── activity.py       # When a console busy out of sight has gone quiet
 │           ├── afterlogin.py     # When a host's commands after login are typed
 │           ├── childpython.py    # How GCM starts its Python children
-│           ├── configfile.py     # Reading gcm.conf and an export; what a save keeps
+│           ├── configfile.py     # Reading and writing gcm.conf and an export; what a save keeps
 │           ├── configpaths.py    # Which directory holds gcm.conf
 │           ├── connections.py    # The connection types, one class per kind of host
 │           ├── crypto.py         # Encryption of stored passwords

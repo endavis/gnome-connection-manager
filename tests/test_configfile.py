@@ -4,20 +4,54 @@ Measured before the module existed: a hand merge of two copies of gcm.conf repea
 sections, strict configparser refused it, and GCM came up with no window and the reason
 only on stderr. A file it could not open was worse -- configparser skipped it, GCM
 started empty, and closing the window wrote that empty list over the file.
+
+`write` (#616) is held to its word: after any failure the file at the path is as it was and no
+other file is left, for an interrupt as much as an error.
 """
 
 from __future__ import annotations
 
 import configparser
+import contextlib
+import errno
 import os
+import secrets
+import sys
 import threading
+from pathlib import Path
 from textwrap import dedent
+from typing import TYPE_CHECKING, TextIO
 
 import pytest
 
 from gnome_connection_manager.utils import configfile
 from gnome_connection_manager.utils.folders import SECTION_PREFIX as FOLDER_PREFIX
 from gnome_connection_manager.utils.snippets import SECTION_PREFIX as SNIPPET_PREFIX
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+
+# The umasks a file's mode is held to: the usual ones, and 077. A test of a mode compares the
+# results under all four at once, as under 077 a file made by `open` comes out 0600 as well.
+UMASKS = (0o002, 0o022, 0o027, 0o077)
+MODE_BITS = pytest.mark.skipif(
+    sys.platform == "win32" or os.geteuid() == 0,
+    reason="mode bits are POSIX behaviour, and root is not bound by them",
+)
+
+
+@contextlib.contextmanager
+def umask(value: int) -> Iterator[None]:
+    """Set the process's umask for the block, and put the old one back."""
+    old = os.umask(value)
+    try:
+        yield
+    finally:
+        os.umask(old)
+
+
+def mode_of(path: Path) -> int:
+    return path.stat().st_mode & 0o777
 
 
 def sections(reading):
@@ -297,6 +331,226 @@ def test_load_refuses_a_file_without_read_permission(tmp_path):
         path.chmod(0o600)
 
 
+# -- writing a file whole or not at all (#616) ---------------------------------------
+
+EARLIER = "[options]\nfont = what the file held before\n\n"
+TEXT = "[options]\nfont = Monospace 11\n\n[host 1]\nname = wéb\n\n"
+
+
+def a_config() -> configparser.RawConfigParser:
+    config = configparser.RawConfigParser()
+    config.read_string(TEXT)
+    return config
+
+
+def files_in(folder: Path) -> dict[str, bytes]:
+    """Each file in `folder` with what it holds: one comparison says which files there are, and
+    that none of them changed."""
+    return {entry.name: entry.read_bytes() for entry in sorted(folder.iterdir())}
+
+
+def test_write_makes_a_file_that_load_reads_back(tmp_path: Path) -> None:
+    path = tmp_path / "gcm.conf"
+
+    configfile.write(path, a_config(), 0o600)
+
+    assert path.read_text() == TEXT
+    assert sections(configfile.load(path)) == {
+        "options": {"font": "Monospace 11"},
+        "host 1": {"name": "wéb"},
+    }
+    assert sorted(tmp_path.iterdir()) == [path]
+
+
+def test_write_replaces_a_file_that_is_there_whole(tmp_path: Path) -> None:
+    path = tmp_path / "gcm.conf"
+    path.write_text(EARLIER * 3)  # longer than what replaces it
+
+    configfile.write(path, a_config(), 0o600)
+
+    assert path.read_text() == TEXT
+    assert sorted(tmp_path.iterdir()) == [path]
+
+
+@MODE_BITS
+@pytest.mark.parametrize("mode", [0o600, 0o666], ids=["0600", "0666"])
+def test_write_makes_the_file_with_its_mode_less_the_umask_and_never_wider(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: int
+) -> None:
+    """Under all four umasks in one comparison, as under 077 alone a file made as `open` makes
+    it comes out 0600 as well. The file is looked at as `os.open` makes it and again as the text
+    goes in, so one made wider and changed after is seen."""
+    seen: list[int] = []
+    real_open = os.open
+
+    def open_and_look(path: str | Path, flags: int, *args: int) -> int:
+        handle = real_open(path, flags, *args)
+        if Path(path).name.startswith(".gcm-"):
+            seen.append(os.fstat(handle).st_mode & 0o777)
+        return handle
+
+    config = a_config()
+    real_write = config.write
+
+    def write_and_look(file: TextIO) -> None:
+        seen.append(os.fstat(file.fileno()).st_mode & 0o777)
+        real_write(file)
+
+    monkeypatch.setattr(os, "open", open_and_look)
+    monkeypatch.setattr(config, "write", write_and_look)
+
+    results: dict[int, tuple[int, ...]] = {}
+    for mask in UMASKS:
+        folder = tmp_path / f"{mask:03o}"
+        folder.mkdir()
+        path = folder / "gcm.conf"
+        path.write_text(EARLIER)
+        path.chmod(0o660)  # not the mode that comes out, whatever the umask
+        seen.clear()
+        with umask(mask):
+            configfile.write(path, config, mode)
+        results[mask] = (*seen, mode_of(path))
+
+    assert results == {mask: (mode & ~mask,) * 3 for mask in UMASKS}
+
+
+def test_write_gives_the_name_only_once_the_whole_text_is_on_disk(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "gcm.conf"
+    path.write_text(EARLIER)
+    real_fsync = os.fsync
+    synced: list[dict[str, str]] = []
+
+    def look_then_sync(handle: int) -> None:
+        synced.append({entry.name: entry.read_text() for entry in tmp_path.iterdir()})
+        real_fsync(handle)
+
+    monkeypatch.setattr(os, "fsync", look_then_sync)
+
+    configfile.write(path, a_config(), 0o600)
+
+    assert len(synced) == 1
+    [during] = synced
+    [temporary] = [name for name in during if name != "gcm.conf"]
+    assert during == {"gcm.conf": EARLIER, temporary: TEXT}
+    assert path.read_text() == TEXT
+    assert sorted(tmp_path.iterdir()) == [path]
+
+
+def test_write_never_writes_to_or_removes_a_file_that_has_the_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The name is drawn at random, so it is made to come out the one already there."""
+    monkeypatch.setattr(secrets, "token_hex", lambda size: "0" * (2 * size))
+    path = tmp_path / "gcm.conf"
+    path.write_text(EARLIER)
+    taken = tmp_path / ".gcm-0000000000000000.tmp"
+    taken.write_text("a file that is there already")
+    before = files_in(tmp_path)
+
+    with pytest.raises(FileExistsError):
+        configfile.write(path, a_config(), 0o600)
+
+    assert files_in(tmp_path) == before
+
+
+@pytest.mark.parametrize("name", ["gcm.conf", "servers.gcm"])
+def test_write_neither_reads_nor_touches_the_leftover_of_an_older_gcm(
+    tmp_path: Path, name: str
+) -> None:
+    """A save wrote `gcm.conf.tmp` and an export `<name>.tmp` first, and an interrupted one left
+    it. Another export's text is the case that stopped an export altogether (#616)."""
+    path = tmp_path / name
+    leftover = tmp_path / f"{name}.tmp"
+    left = "[gcm]\ngcm = another export\n\n[host 1]\nname = another\n\n"
+    leftover.write_text(left)
+
+    configfile.write(path, a_config(), 0o600)
+
+    assert path.read_text() == TEXT
+    assert leftover.read_text() == left
+    assert sorted(entry.name for entry in tmp_path.iterdir()) == sorted([name, f"{name}.tmp"])
+
+
+FAULTS = [
+    pytest.param(lambda: OSError(errno.EIO, "the disk refuses the bytes"), id="OSError"),
+    pytest.param(KeyboardInterrupt, id="KeyboardInterrupt"),
+]
+
+
+@pytest.mark.parametrize("make_fault", FAULTS)
+@pytest.mark.parametrize("where", ["config.write", "os.fsync", "Path.replace"])
+def test_a_write_that_fails_leaves_the_earlier_file_and_no_other(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    where: str,
+    make_fault: Callable[[], BaseException],
+) -> None:
+    """An interrupt as much as an error: the file written beside the path goes with either."""
+    path = tmp_path / "gcm.conf"
+    path.write_text(EARLIER)
+    before = files_in(tmp_path)
+    fault = make_fault()
+    config = a_config()
+
+    def fail(*args: object, **kwargs: object) -> None:
+        raise fault
+
+    def write_half_and_fail(file: TextIO) -> None:
+        file.write("[options]\nfont = Mono")  # the text cut short
+        raise fault
+
+    if where == "config.write":
+        monkeypatch.setattr(config, "write", write_half_and_fail)
+    elif where == "os.fsync":
+        monkeypatch.setattr(os, "fsync", fail)
+    else:
+        monkeypatch.setattr(Path, "replace", fail)
+
+    with pytest.raises(type(fault)) as raised:
+        configfile.write(path, config, 0o600)
+
+    assert raised.value is fault
+    assert files_in(tmp_path) == before
+
+
+def test_a_clean_up_that_fails_too_does_not_hide_the_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "gcm.conf"
+    path.write_text(EARLIER)
+    before = files_in(tmp_path)
+    first = OSError(errno.EIO, "the disk refuses the file")
+
+    def lose_the_file_and_fail(handle: int) -> None:
+        [temporary] = [entry for entry in tmp_path.iterdir() if entry != path]
+        temporary.unlink()  # so that the clean-up has no file to remove
+        raise first
+
+    monkeypatch.setattr(os, "fsync", lose_the_file_and_fail)
+
+    with pytest.raises(OSError) as raised:
+        configfile.write(path, a_config(), 0o600)
+
+    assert raised.value is first
+    assert files_in(tmp_path) == before
+
+
+def test_a_character_the_encoding_lacks_is_a_failed_write_too(tmp_path: Path) -> None:
+    """No fake: a lone surrogate is a character that no encoding holds."""
+    path = tmp_path / "gcm.conf"
+    path.write_text(EARLIER)
+    before = files_in(tmp_path)
+    config = a_config()
+    config.set("host 1", "name", "\udc80")
+
+    with pytest.raises(UnicodeEncodeError):
+        configfile.write(path, config, 0o600)
+
+    assert files_in(tmp_path) == before
+
+
 # -- what a save carries across (#163) -------------------------------------------
 
 
@@ -344,7 +598,7 @@ def test_unwritten_leaves_only_what_a_save_does_not_write():
 
 def test_every_section_a_save_writes_is_one_unwritten_strips():
     """A section a save writes and does not strip first is in the file at the next save,
-    and add_section refuses it: the way a leftover gcm.conf.tmp made every save fail."""
+    and add_section refuses it, so every save after the first would fail."""
     for section in configfile.WRITTEN_SECTIONS:
         config = configfile.read_config(f"[{section}]\nkey = value\n").config
         assert configfile.unwritten(config).sections() == []

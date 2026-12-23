@@ -926,12 +926,26 @@ def carried_config():
     GCM runs survives the save (#163). A file that cannot be read in full is kept aside
     rather than written over, as main() refuses to start on one (#161), and the save then
     starts from nothing.
+
+    The copy set aside is for you alone (mode 0600), as gcm.conf is saved, whatever mode the
+    file had, and it has that mode before it is renamed, so it is never wider under its new
+    name (#616). A gcm.conf that is a symbolic link, as a dotfiles manager makes it, is set
+    aside as the link it is, and what it points to keeps its mode, content and place. Where
+    the mode cannot be changed the save goes on, and the copy is set aside as it is.
     """
     path = Path(CONFIG_FILE)
     try:
         return configfile.unwritten(configfile.load(path).config)
     except configfile.UnreadableError as error:
         aside = configfile.aside_path(path, time.strftime("%Y%m%d-%H%M%S"))
+        # Only a regular file: a gcm.conf that is a symbolic link, as a dotfiles manager makes
+        # it, is renamed as it is, and what it points to keeps its mode. The mode is changed
+        # before the rename, and a mode that cannot be changed does not stop the save.
+        if path.is_file() and not path.is_symlink():
+            try:
+                path.chmod(0o600)
+            except OSError as chmod_error:
+                logger.warning("Could not make %s for you alone: %s", path.name, chmod_error)
         path.replace(aside)
         logger.warning("Kept %s as %s rather than write over it. %s", path.name, aside, error)
         return configparser.RawConfigParser()
@@ -943,9 +957,9 @@ def try_save(controller: "Wmain") -> str | None:
     The one caller of `writeConfig`, which raises an OSError where the disk or the folder
     refuses the file, or refuses the key file where GCM has none yet (#599), and a UnicodeError
     where the locale's encoding lacks a character. gcm.conf is then as it was, as a save makes
-    the key and writes gcm.conf.tmp first, and what GCM holds in memory goes into the next
-    save that works. Nothing else is caught: it would be a fault of GCM's own, and its text
-    could quote a stored value.
+    the key first and `configfile.write` replaces gcm.conf only with a whole file, and what GCM
+    holds in memory goes into the next save that works. Nothing else is caught: it would be a
+    fault of GCM's own, and its text could quote a stored value.
 
     It shows nothing, for the one save GCM makes by itself, as its window closes. A save
     after something the user did is `save_changes`, and a quit's is `save_before_quit`.
@@ -6558,8 +6572,7 @@ class Wmain(GladeComponent):
             initialise_encyption_key()
 
         # Start from the file being replaced, less what this save writes, so a section GCM
-        # never writes survives -- [keys] (#163). Never from gcm.conf.tmp: that is this
-        # save's own output, and one left by an interrupted save made every later save fail.
+        # never writes survives -- [keys] (#163).
         cp = carried_config()
 
         cp.add_section("options")
@@ -6676,9 +6689,8 @@ class Wmain(GladeComponent):
                 trace_dropped_sections(cp),
             ),
         )
-        with Path(CONFIG_FILE + ".tmp").open("w") as f:
-            cp.write(f)
-        Path(CONFIG_FILE + ".tmp").rename(CONFIG_FILE)
+        # For the user alone, as the key file is, whatever mode the gcm.conf before it had.
+        configfile.write(Path(CONFIG_FILE), cp, 0o600)
 
     def on_tab_scroll(self, notebook, event):
         # According to https://sourcecodequery.com/example-method/Gdk.Event.get_scroll_deltas
@@ -9074,7 +9086,6 @@ class Wmain(GladeComponent):
 
             try:
                 cp = configparser.RawConfigParser()
-                cp.read(filename + ".tmp")
                 i = 1
                 cp.add_section("gcm")
                 cp.set("gcm", "gcm", encrypt(password, password[::-1]))
@@ -9087,12 +9098,16 @@ class Wmain(GladeComponent):
                         cp.add_section(section)
                         HostUtils.save_host_to_ini(cp, section, host, password, keep_unread=False)
                         i += 1
-                with Path(filename + ".tmp").open("w") as f:
-                    cp.write(f)
-                Path(filename + ".tmp").rename(filename)
-            except (OSError, PermissionError) as e:
+                # The umask decides its mode, as for every file the user saves.
+                configfile.write(Path(filename), cp, 0o666)
+            except (OSError, UnicodeError) as e:
                 msgbox(f"{_('Invalid file')}: {e}")
                 return
+            except Exception as e:
+                # A fault of GCM's own: its text could quote a stored value, so its class alone is
+                # shown (#522), and it is raised on for its traceback.
+                msgbox(f"{_('Invalid file')}: {type(e).__name__}")
+                raise
             # Written, so what the file lacks can be said: a kept password is not exported.
             unread = hosts_with_unread_pass()
             if unread:

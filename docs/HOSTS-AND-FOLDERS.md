@@ -133,6 +133,9 @@ password and then **replaces your entire server list** with what the file holds 
 not a merge, and GCM confirms before doing it. The import is saved at once, so the list it
 replaces is gone from `gcm.conf` too: export the old list first if you may want it back.
 
+An export takes the name you chose only once the file is written whole. Where it cannot be,
+as on a full disk, GCM says why, and an earlier file of that name stays as it was.
+
 An export imports into any GCM, one just installed included, whatever that GCM started
 from, and so does an export from an older GCM, 1.2.0 and 1.2.1 included.
 

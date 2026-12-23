@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import configparser
+import errno
 import logging
 import os
 import re
@@ -14,9 +15,10 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from gnome_connection_manager.utils import crypto
+from tests.test_configfile import MODE_BITS, UMASKS, mode_of, umask
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
 
 def make_host(app_module):
@@ -1070,18 +1072,95 @@ def test_a_leftover_from_an_interrupted_save_does_not_stop_the_next(
     tmp_path, app_module, monkeypatch, leftover
 ):
     """Measured before the fix: writeConfig read gcm.conf.tmp first, so a leftover raised
-    DuplicateSectionError or ParsingError on every save and nothing was saved again."""
+    DuplicateSectionError or ParsingError on every save and nothing was saved again. Such a
+    file, from an older GCM, is now neither read nor removed (#616)."""
     path = write_minimal_hosts_config(tmp_path, [{}])
     load_hosts(app_module, monkeypatch, path)
     save_config(app_module)
     tmp = Path(f"{path}.tmp")
-    tmp.write_text(leftover(path.read_text()))
+    left = leftover(path.read_text())
+    tmp.write_text(left)
     monkeypatch.setattr(app_module.conf, "FONT", "Monospace 13")
 
     save_config(app_module)
 
     assert saved_sections(path).get("options", "font") == "Monospace 13"
-    assert not tmp.exists()
+    assert tmp.read_text() == left
+
+
+# -- the modes of a save (#616) --------------------------------------------------
+
+
+def save_into(app_module: Any, monkeypatch: pytest.MonkeyPatch, folder: Path) -> None:
+    """The real `writeConfig`, with `folder` as GCM's own: it makes it where it is not there."""
+    monkeypatch.setattr(
+        app_module, "CONFIG_DIRECTORY", app_module.CONFIG_DIRECTORY._replace(path=folder)
+    )
+    monkeypatch.setattr(app_module, "CONFIG_FILE", str(folder / "gcm.conf"))
+    monkeypatch.setattr(app_module, "groups", {})
+    monkeypatch.setattr(app_module, "shortcuts", {})
+    monkeypatch.setattr(app_module, "snippets", [])
+    _wmain_that_saves(app_module).writeConfig()
+
+
+def modes_after_a_save(
+    app_module: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    root: Path,
+    prepare: Callable[[Path], None],
+) -> dict[int, tuple[int, int]]:
+    """Under each umask, `prepare` the folder and save: its mode, and gcm.conf's, after."""
+    modes: dict[int, tuple[int, int]] = {}
+    for mask in UMASKS:
+        folder = root / f"{mask:03o}" / "gcm"
+        prepare(folder)
+        with umask(mask):
+            save_into(app_module, monkeypatch, folder)
+        modes[mask] = (mode_of(folder), mode_of(folder / "gcm.conf"))
+    return modes
+
+
+def no_folder_yet(folder: Path) -> None:
+    pass
+
+
+def a_folder_of_0755(folder: Path) -> None:
+    folder.mkdir(parents=True)
+    folder.chmod(0o755)
+
+
+def a_folder_of_0755_and_a_gcm_conf_of_0664(folder: Path) -> None:
+    a_folder_of_0755(folder)
+    (folder / "gcm.conf").write_text("[options]\nfont = Monospace 13\n")
+    (folder / "gcm.conf").chmod(0o664)
+
+
+@MODE_BITS
+@pytest.mark.parametrize(
+    ("prepare", "expected"),
+    [
+        pytest.param(no_folder_yet, (0o700, 0o600), id="no folder yet"),
+        pytest.param(a_folder_of_0755, (0o755, 0o600), id="a folder that is there"),
+        pytest.param(
+            a_folder_of_0755_and_a_gcm_conf_of_0664,
+            (0o755, 0o600),
+            id="a gcm.conf that is there",
+        ),
+    ],
+)
+def test_a_save_gives_gcm_conf_to_the_user_alone_and_a_new_folder_too(
+    tmp_path: Path,
+    app_module: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    prepare: Callable[[Path], None],
+    expected: tuple[int, int],
+) -> None:
+    """The folder and gcm.conf, under all four umasks in one comparison, as under 077 alone a
+    folder and a file made with no mode of their own are 0700 and 0600 already. A folder that is
+    there keeps its mode, and gcm.conf comes out the same whatever the one it replaces had."""
+    modes = modes_after_a_save(app_module, monkeypatch, tmp_path, prepare)
+
+    assert modes == dict.fromkeys(UMASKS, expected)
 
 
 def test_a_save_keeps_a_file_it_cannot_read_aside_rather_than_write_over_it(
@@ -1101,6 +1180,93 @@ def test_a_save_keeps_a_file_it_cannot_read_aside_rather_than_write_over_it(
     assert aside.read_text() == broken
     assert str(aside) in caplog.text
     assert saved_sections(path).get("host 1", "name") == "router1"
+
+
+@MODE_BITS
+def test_a_file_kept_aside_is_for_you_alone_before_it_is_renamed(
+    tmp_path: Path, app_module: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A gcm.conf of mode 0664 that GCM cannot read is set aside as 0600, and was 0600 when
+    it was renamed: a mode set after the rename would leave it wider under its new name."""
+    path = write_minimal_hosts_config(tmp_path, [{}])
+    load_hosts(app_module, monkeypatch, path)
+    broken = path.read_text() + "a line with no equals sign\n"
+    path.write_text(broken)
+    path.chmod(0o664)
+    modes_when_renamed: list[int] = []
+    real_replace = os.replace
+
+    def replace_noting_the_mode(source: Any, target: Any) -> None:
+        if Path(source) == path:
+            modes_when_renamed.append(mode_of(Path(source)))
+        real_replace(source, target)
+
+    monkeypatch.setattr(os, "replace", replace_noting_the_mode)
+
+    save_config(app_module)
+
+    [aside] = tmp_path.glob("gcm.conf.unreadable-*")
+    assert aside.read_text() == broken
+    assert mode_of(aside) == 0o600
+    assert modes_when_renamed == [0o600]
+
+
+@MODE_BITS
+def test_a_gcm_conf_that_is_a_symbolic_link_is_set_aside_as_the_link_it_is(
+    tmp_path: Path, app_module: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A gcm.conf that is a symbolic link, as a dotfiles manager makes it, is renamed and not
+    followed: what it points to keeps its mode, content and place."""
+    dotfiles = tmp_path / "dotfiles"
+    dotfiles.mkdir()
+    target = write_minimal_hosts_config(dotfiles, [{}])
+    path = tmp_path / "gcm.conf"
+    path.symlink_to(target)
+    load_hosts(app_module, monkeypatch, path)
+    broken = target.read_text() + "a line with no equals sign\n"
+    target.write_text(broken)
+    target.chmod(0o664)
+
+    save_config(app_module)
+
+    [aside] = tmp_path.glob("gcm.conf.unreadable-*")
+    assert aside.is_symlink()
+    assert aside.resolve() == target.resolve()
+    assert mode_of(target) == 0o664
+    assert target.read_text() == broken
+    assert path.is_file()
+    assert not path.is_symlink()
+    assert saved_sections(path).get("host 1", "name") == "router1"
+
+
+def test_a_mode_that_cannot_be_changed_does_not_stop_a_file_being_set_aside(
+    tmp_path: Path,
+    app_module: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The save goes on where the mode is refused: it says so once, sets the file aside whole
+    and writes the new gcm.conf."""
+    path = write_minimal_hosts_config(tmp_path, [{}])
+    load_hosts(app_module, monkeypatch, path)
+    broken = path.read_text() + "a line with no equals sign\n"
+    path.write_text(broken)
+
+    refusal = PermissionError(errno.EPERM, os.strerror(errno.EPERM))
+
+    def refuse(*_args: Any, **_kwargs: Any) -> None:
+        raise refusal
+
+    monkeypatch.setattr(os, "chmod", refuse)
+
+    with caplog.at_level(logging.WARNING, logger="gnome_connection_manager"):
+        save_config(app_module)
+
+    [aside] = tmp_path.glob("gcm.conf.unreadable-*")
+    assert aside.read_text() == broken
+    assert saved_sections(path).get("host 1", "name") == "router1"
+    said = [text for text in caplog.messages if "for you alone" in text]
+    assert said == [f"Could not make gcm.conf for you alone: {refusal}"]
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads a file whatever its mode")
