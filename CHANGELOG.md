@@ -91,6 +91,25 @@ the git log.
   `include-system-site-packages = true` in `pyvenv.cfg`, and an `import gi` that works. Where
   the check fails, it prints what is wrong and the commands to run, and exits 1, the worktree
   kept (#605).
+- **`doit install_venv` and the setup guides now build the environment from `/usr/bin/python3`.**
+  For developers only. The README, `docs/DEVELOPING.md` and `docs/PROJECT_STRUCTURE.md` gave
+  `uv venv --system-site-packages` with no interpreter, and the task ran the same command. Where
+  `/usr/bin/python3` is not the version `.python-version` pins, as Ubuntu 26.04's 3.14.4 against
+  3.12.3, uv then made the `.venv` on a Python of its own, with no system site packages and no
+  `gi`, and `import gi` raised `ModuleNotFoundError`. `.github/CONTRIBUTING.md` gave
+  `uv sync --all-extras --dev` alone, which makes a `.venv` without the system's site packages
+  on any Python. The task also stopped at its first command wherever a `.venv` existed
+  (`A virtual environment already exists`), so it could not build one again. It now builds the
+  `.venv` as `doit worktree_create` does: `uv venv --clear` and `uv sync`, both with
+  `UV_PYTHON=/usr/bin/python3`, then checks `include-system-site-packages = true` and an
+  `import gi` that works; where either fails it prints what is wrong and the commands to run,
+  and fails. The guides give one set of steps, in `docs/DEVELOPING.md`, which the README,
+  `.github/CONTRIBUTING.md`, `docs/PROJECT_STRUCTURE.md`, `docs/WSL-SETUP.md` and the headless
+  guide link to; they use `uv sync --all-extras --dev` where the README had `--extra dev`,
+  which left out the security tools. A later `uv run`, `uv sync` or `doit install_dev` without
+  `UV_PYTHON` replaces such a `.venv` again where the system Python is not the pin's, as uv
+  follows the pin in `.python-version` over the `.venv` that is there, so the steps and the
+  task say to set `UV_PYTHON=/usr/bin/python3` in your shell (#625).
 - The `.deb` and the `.rpm` now declare the Python that GCM requires, `python3 >= 3.12`, the
   floor `pyproject.toml`'s `requires-python` sets. Both declared `python3` with no version,
   which Ubuntu 22.04's Python 3.10 satisfies. The install line now refuses a version that

@@ -269,15 +269,21 @@ under `[options]` in `gcm.conf`. [Updating](#updating) says how to install the n
 ## Running from source
 
 GCM uses [uv](https://github.com/astral-sh/uv) for dependency management and
-[doit](https://pydoit.org/) as a task runner. doit is a dev dependency, so `uv sync`
-installs it — there is nothing separate to install.
+[doit](https://pydoit.org/) as a task runner. doit is a dev dependency, which the setup
+installs — there is nothing separate to install.
 
 ```bash
 git clone <this repository>
 cd gnome-connection-manager
-uv venv --system-site-packages
-uv sync --extra dev
-doit app_launch
+```
+
+Then build the environment as
+[Setup Development Environment](docs/DEVELOPING.md#setup-development-environment) says:
+from `/usr/bin/python3`, with the system's site packages, where PyGObject is, and with
+`UV_PYTHON` set so that uv keeps it there. Then:
+
+```bash
+uv run doit app_launch
 ```
 
 Day to day:

@@ -315,20 +315,29 @@ def task_docs_screenshot() -> dict[str, Any]:
 
 
 def task_install_venv() -> dict[str, Any]:
-    """Create the development environment.
+    """Create the development environment, as CI builds it, and check what was built.
 
     Not `install_dev`. GCM imports GTK and VTE through PyGObject, which is an apt package
     living in the system interpreter's dist-packages -- it is not installable from PyPI.
-    The virtualenv therefore has to be created with --system-site-packages or every
-    `import gi` fails. A plain `uv sync` reuses an existing venv and keeps the setting, so
-    this only has to run once per checkout, but it does have to run first.
+    The virtualenv therefore has to be built from /usr/bin/python3, with
+    --system-site-packages, or every `import gi` fails: with no interpreter named, uv follows
+    `.python-version`, and where /usr/bin/python3 is another version, as on Ubuntu 26.04,
+    it makes the .venv on a Python of its own (#625).
+
+    It is built again on every run, whatever is there: the first command has --clear, where
+    `uv venv` alone stops at a .venv that exists. Both commands get UV_PYTHON naming
+    /usr/bin/python3, and the result is checked as `worktree_create` checks its own: the
+    system's site packages in pyvenv.cfg and an `import gi` that works. A check that fails
+    fails the task, with what is wrong and the commands to run.
+
+    It needs a `doit` that runs, so the first build of a clone is the two commands of
+    docs/DEVELOPING.md (Setup Development Environment). And a later `uv run`, `uv sync` or
+    `doit install_dev` in a shell without UV_PYTHON replaces this .venv again where
+    /usr/bin/python3 is not the version `.python-version` pins, so the task ends by saying
+    what to set (#625).
     """
     return {
-        "actions": [
-            "uv venv --system-site-packages",
-            "uv sync --all-extras --dev",
-            'echo "Development environment ready. Activate with: source .venv/bin/activate"',
-        ],
+        "actions": [_install_venv],
         "title": title_with_actions,
         "verbosity": 2,
     }
@@ -518,9 +527,9 @@ def ci_venv_problems(venv: Path) -> list[str]:
 
 
 def _commands_to_run_by_hand() -> list[str]:
-    """The two commands that build a worktree's .venv again, as the task runs them.
+    """The two commands that build a .venv again, as the tasks run them.
 
-    UV_PYTHON is named, as the task names it for both: without it the sync replaces the
+    UV_PYTHON is named, as the tasks name it for both: without it the sync replaces the
     .venv that the first made (#605).
     """
     return [
@@ -529,19 +538,20 @@ def _commands_to_run_by_hand() -> list[str]:
     ]
 
 
-def _build_venv_as_ci_does(branch: str) -> None:
-    """Build the .venv of the worktree just made for *branch* again, as CI builds GCM's.
+def _build_ci_venv(path: Path, quiet: bool) -> list[str]:
+    """Build the .venv of the checkout at *path* as CI builds GCM's, and say what is wrong.
 
     Both commands get UV_PYTHON naming /usr/bin/python3, whatever the shell had, and the
-    result is checked with `ci_venv_problems` (#605). A check that fails fails the task, as
-    the vendored task's sync does where it fails: the worktree is kept, and what is wrong
-    and the commands to run are printed. The task exists to build the CI-style .venv, and
-    a caller that makes several worktrees in a row reads the exit status.
+    result is checked with `ci_venv_problems`: what it found, or `[]` for a .venv that is
+    as CI's is (#605, #625). The first command has --clear, which replaces a .venv that is
+    there: `uv venv` alone stops at one (`A virtual environment already exists`), and the
+    task that builds the environment used to fail at its first command wherever one existed.
+    `quiet` is uv's --quiet, for a caller that has an account of its own to keep in sight.
+
+    A failed uv command raises `subprocess.CalledProcessError`, which this does not catch: a
+    caller that told a failed build from a good one, `[]`, by truthiness would take the one
+    for the other.
     """
-    path = git.worktree_for_branch(branch)
-    if path is None:
-        print(f"No worktree has {branch} checked out, so no .venv was built again.")
-        sys.exit(1)
     # The environment the vendored task gives its own sync, for the reasons it gives.
     env = {key: value for key, value in os.environ.items() if key != "VIRTUAL_ENV"}
     if "UV_CACHE_DIR" in env:
@@ -550,16 +560,48 @@ def _build_venv_as_ci_does(branch: str) -> None:
     # from .python-version, and replaces a .venv that is on another: named here, whatever the
     # shell had, it keeps the .venv `uv venv` made (#605).
     env["UV_PYTHON"] = SYSTEM_PYTHON
+    flags = ["--quiet"] if quiet else []
+    run_streamed([*VENV_COMMAND, "--clear", *flags], env=env, cwd=path)
+    run_streamed([*SYNC_COMMAND, *flags], env=env, cwd=path)
+    return ci_venv_problems(path / ".venv")
+
+
+def _say_why_a_venv_fails() -> None:
+    """Say why a .venv failed the check, and where `gi` comes from, as both tasks do after one.
+
+    The first line is for a .venv that `uv sync` replaced, the second for a system Python
+    that has no PyGObject (#605, #625).
+    """
+    print(
+        "(uv sync replaces a .venv that is not on the Python `.python-version` pins, "
+        "unless UV_PYTHON names it.)"
+    )
+    print(
+        f"If `import gi` still fails, PyGObject is missing for {SYSTEM_PYTHON}: "
+        "on Ubuntu, sudo apt install python3-gi"
+    )
+
+
+def _build_venv_as_ci_does(branch: str) -> None:
+    """Build the .venv of the worktree just made for *branch* again, as CI builds GCM's.
+
+    `_build_ci_venv` builds and checks it (#605). A check that fails fails the task, as
+    the vendored task's sync does where it fails: the worktree is kept, and what is wrong
+    and the commands to run are printed. The task exists to build the CI-style .venv, and
+    a caller that makes several worktrees in a row reads the exit status.
+    """
+    path = git.worktree_for_branch(branch)
+    if path is None:
+        print(f"No worktree has {branch} checked out, so no .venv was built again.")
+        sys.exit(1)
     try:
         # Quiet, so that the vendored task's account of how to work there stays in sight.
-        run_streamed([*VENV_COMMAND, "--clear", "--quiet"], env=env, cwd=path)
-        run_streamed([*SYNC_COMMAND, "--quiet"], env=env, cwd=path)
+        problems = _build_ci_venv(path, quiet=True)
     except subprocess.CalledProcessError:
         print("Building its .venv as CI builds GCM's failed. The worktree exists; run in it:")
         for command in _commands_to_run_by_hand():
             print("  " + command)
         sys.exit(1)
-    problems = ci_venv_problems(path / ".venv")
     if problems:
         print("Its .venv is not the one CI builds GCM's:")
         for problem in problems:
@@ -567,18 +609,50 @@ def _build_venv_as_ci_does(branch: str) -> None:
         print("The worktree exists; to build its .venv again, run in it:")
         for command in _commands_to_run_by_hand():
             print("  " + command)
-        print(
-            "(uv sync replaces a .venv that is not on the Python `.python-version` pins, "
-            "unless UV_PYTHON names it.)"
-        )
-        print(
-            f"If `import gi` still fails, PyGObject is missing for {SYSTEM_PYTHON}: "
-            "on Ubuntu, sudo apt install python3-gi"
-        )
+        _say_why_a_venv_fails()
         sys.exit(1)
     print(f"Its .venv is built again from {SYSTEM_PYTHON}, with the system's site packages,")
     print("where PyGObject is, as CI builds GCM's: its pyvenv.cfg includes them,")
     print("and `import gi` works in it.")
+
+
+def _install_venv() -> bool:
+    """Build this checkout's .venv as CI builds GCM's, and say what the shell must set (#625).
+
+    A python action that returns False where `doit install_venv` fails, as `_audit_lock`
+    does, and never exits: a uv command that failed, or a .venv that the check finds
+    wrong, each with what is wrong and the commands to run.
+
+    This runs in the .venv it replaces, when `uv run doit` or an activated shell started
+    it, so nothing after the build may need that .venv: it prints, and imports nothing.
+    """
+    try:
+        problems = _build_ci_venv(REPO, quiet=False)
+    except subprocess.CalledProcessError:
+        print("Building the .venv as CI builds GCM's failed. To build it again, run:")
+        for command in _commands_to_run_by_hand():
+            print("  " + command)
+        return False
+    if problems:
+        print("The .venv is not the one CI builds GCM's:")
+        for problem in problems:
+            print(f"  - {problem}")
+        print("To build it again, run:")
+        for command in _commands_to_run_by_hand():
+            print("  " + command)
+        _say_why_a_venv_fails()
+        return False
+    print(f"Development environment ready: .venv is built from {SYSTEM_PYTHON}, with the")
+    print("system's site packages, where PyGObject is, as CI builds GCM's, and `import gi`")
+    print("works in it.")
+    print("Activate with: source .venv/bin/activate")
+    print()
+    print("Keep uv on that Python. A `uv run`, a `uv sync` or a `doit install_dev` in a")
+    print("shell without UV_PYTHON replaces this .venv with one that has no `gi`, where")
+    print("/usr/bin/python3 is not the version `.python-version` pins. Set it where every")
+    print("shell sees it (docs/DEVELOPING.md, Setup Development Environment):")
+    print(f"  export UV_PYTHON={SYSTEM_PYTHON}")
+    return True
 
 
 def task_worktree_create() -> dict[str, Any]:

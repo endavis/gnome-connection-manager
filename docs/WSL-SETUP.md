@@ -142,6 +142,9 @@ the README's [Configuration](../README.md#configuration) describes.
   the environment on Python 3.13 and running `uv sync` without the variable. With the
   variable set, the environment stays on the interpreter it names. GCM's own tests run on
   3.12 only.
+- **To develop GCM**, not only run it, build the environment as
+  [Setup Development Environment](DEVELOPING.md#setup-development-environment) says: this
+  `uv sync` installs no `doit`.
 
 To update a clone:
 
