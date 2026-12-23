@@ -142,6 +142,15 @@ msgstr "Ungültiger Eintrag in der Konfigurationsdatei"
 msgid "Save as"
 msgstr "Speichern als"
 
+msgid "_Cancel"
+msgstr "_Abbrechen"
+
+msgid "_Open"
+msgstr "Ö_ffnen"
+
+msgid "_Save"
+msgstr "_Speichern"
+
 #: ../gnome_connection_manager.py:788 ../gnome_connection_manager.py:799
 #: ../gnome_connection_manager.py:919 ../gnome_connection_manager.py:1047
 #: ../gnome_connection_manager.py:1135 ../gnome_connection_manager.py:1209
@@ -1532,6 +1541,21 @@ msgstr "GCM konnte seine Konfigurationsdatei nicht lesen und wurde daher nicht g
 
 msgid "Nothing has been changed. Correct the file, or move it aside to start with an empty configuration."
 msgstr "Es wurde nichts geändert. Korrigieren Sie die Datei, oder verschieben Sie sie, um mit einer leeren Konfiguration zu beginnen."
+
+msgid "You must install expect"
+msgstr "Sie müssen expect installieren"
+
+msgid "Install it with: {}"
+msgstr "Installieren Sie es mit: {}"
+
+msgid "Error trying to open key_file"
+msgstr "Fehler beim Öffnen von key_file"
+
+msgid "Error initialising key_file"
+msgstr "Fehler beim Initialisieren von key_file"
+
+msgid "System doesn't support transparency"
+msgstr "Das System unterstützt keine Transparenz"
 
 msgid "Some settings in gcm.conf could not be read, so each is at its default."
 msgstr "Einige Einstellungen in gcm.conf konnten nicht gelesen werden und haben daher ihren Standardwert."

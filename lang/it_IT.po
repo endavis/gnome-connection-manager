@@ -145,6 +145,15 @@ msgstr "Voce non valida nel file di configurazione"
 msgid "Save as"
 msgstr "Salva come"
 
+msgid "_Cancel"
+msgstr "A_nnulla"
+
+msgid "_Open"
+msgstr "_Apri"
+
+msgid "_Save"
+msgstr "_Salva"
+
 #: ../gnome_connection_manager.py:788 ../gnome_connection_manager.py:799
 #: ../gnome_connection_manager.py:919 ../gnome_connection_manager.py:1047
 #: ../gnome_connection_manager.py:1135 ../gnome_connection_manager.py:1209
@@ -1538,6 +1547,21 @@ msgstr "GCM non è riuscito a leggere il suo file di configurazione, quindi non 
 
 msgid "Nothing has been changed. Correct the file, or move it aside to start with an empty configuration."
 msgstr "Non è stato modificato nulla. Correggi il file, oppure spostalo altrove per partire da una configurazione vuota."
+
+msgid "You must install expect"
+msgstr "Devi installare expect"
+
+msgid "Install it with: {}"
+msgstr "Installalo con: {}"
+
+msgid "Error trying to open key_file"
+msgstr "Errore nel tentativo di aprire key_file"
+
+msgid "Error initialising key_file"
+msgstr "Errore nell'inizializzazione di key_file"
+
+msgid "System doesn't support transparency"
+msgstr "Il sistema non supporta la trasparenza"
 
 msgid "Some settings in gcm.conf could not be read, so each is at its default."
 msgstr "Alcune impostazioni in gcm.conf non sono state lette, quindi ognuna ha il suo valore predefinito."

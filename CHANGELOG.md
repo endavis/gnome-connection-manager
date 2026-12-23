@@ -46,6 +46,30 @@ the git log.
   whole number, and a step whose limit is not under its job's (#640).
 
 ### Fixed
+- **GCM's labels and its Add Host dialog no longer break under a locale that is not UTF-8.**
+  glibc gave the glade file's translations back in the locale's own encoding, and GTK takes
+  only UTF-8. Started under `de_DE.ISO-8859-1`, `ru_RU.KOI8-R` or `ko_KR.EUC-KR`, GCM had GTK
+  warn `Invalid UTF-8` 7, 26 and 27 times as it opened Preferences and Add Host, and Add Host
+  raised `UnicodeDecodeError` and did not open, measured on Ubuntu 26.04. GCM now binds its
+  catalog to UTF-8, and all three locales draw, byte for byte, what the UTF-8 locale of the
+  same language draws, with no warning (#618).
+- **The buttons of Import Servers, Export Servers, Save buffer to file and a host's Browse
+  read Cancel, Open and Save in your language.** Cancel read `Cancel` even under German with
+  GTK's German catalog bound, and the other button read `document-open` or `document-save`:
+  GTK translates a button's label only where it is a stock id, and these two are icon names,
+  which it draws as text. The three now come from GCM's catalog, in the words its other texts
+  use and with an access key of their own in each of the eight languages. A language GCM has
+  no catalog for gets English, as it does for GCM's other texts. A test holds `app.py` to no
+  icon name as a button's text (#619).
+- **Five of GCM's start-up messages are translated.** `You must install expect` and its
+  advice `Install it with: ...`, in which the command stays as typed, the two errors about
+  the key file, `Error trying to open key_file` and `Error initialising key_file`, and the line
+  GCM writes on standard error where there is no compositor, `System doesn't support
+  transparency`, were English under every locale. All eight catalogs have them now. For
+  developers: a test fails on a text that reaches a message box or standard error without
+  `_()`, from the start-up functions of `app.py` and from `main.py`, `__main__.py` and
+  `utils/wslg.py`, and on a write to standard error outside them that nobody has listed
+  (#639).
 - **A search for text with a non-ASCII character, and Copy Address on such an address, cut the
   text short.** Both told VTE or GTK the text's length in characters, where they count bytes.
   A search for `búsqueda` was a search for `búsqued`, which `búsquedo` contains too, one for

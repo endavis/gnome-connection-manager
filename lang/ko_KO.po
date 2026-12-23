@@ -153,6 +153,15 @@ msgstr "설정 파일 정보에 이상이 있습니다."
 msgid "Save as"
 msgstr "다른이름으로 저장하기"
 
+msgid "_Cancel"
+msgstr "취소(_C)"
+
+msgid "_Open"
+msgstr "열기(_O)"
+
+msgid "_Save"
+msgstr "저장(_S)"
+
 #: ../gnome_connection_manager.py:788 ../gnome_connection_manager.py:799
 #: ../gnome_connection_manager.py:919 ../gnome_connection_manager.py:1047
 #: ../gnome_connection_manager.py:1135 ../gnome_connection_manager.py:1209
@@ -1603,6 +1612,21 @@ msgstr "GCM이 설정 파일을 읽을 수 없어서 시작하지 않았습니�
 
 msgid "Nothing has been changed. Correct the file, or move it aside to start with an empty configuration."
 msgstr "아무것도 바뀌지 않았습니다. 파일을 고치거나, 빈 설정으로 시작하려면 파일을 다른 곳으로 옮기십시오."
+
+msgid "You must install expect"
+msgstr "expect를 설치해야 합니다"
+
+msgid "Install it with: {}"
+msgstr "다음 명령으로 설치하십시오: {}"
+
+msgid "Error trying to open key_file"
+msgstr "key_file을 여는 중 오류가 발생했습니다"
+
+msgid "Error initialising key_file"
+msgstr "key_file을 초기화하는 중 오류가 발생했습니다"
+
+msgid "System doesn't support transparency"
+msgstr "시스템이 투명화를 지원하지 않습니다"
 
 msgid "Some settings in gcm.conf could not be read, so each is at its default."
 msgstr "gcm.conf의 일부 설정을 읽을 수 없어서 각각 기본값을 사용합니다."
