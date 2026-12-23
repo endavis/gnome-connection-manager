@@ -104,7 +104,7 @@ def test_a_process_reaped_after_the_open_has_ended(
     """The file is open when the process is reaped, so the read raises ProcessLookupError."""
 
     def open_then_reap(path: str) -> Any:
-        file = Path(path).open()  # noqa: SIM115 -- the caller reads it, then closes it
+        file = Path(path).open()  # noqa: SIM115  # the caller reads it, then closes it
         child.kill()
         child.wait()
         return file

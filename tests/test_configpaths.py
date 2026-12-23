@@ -234,7 +234,7 @@ def _import_under(
     environment = dict(os.environ, HOME=str(home))
     environment.pop("XDG_CONFIG_HOME", None)
     environment.update(extra_env or {})
-    return subprocess.run(  # noqa: S603
+    return subprocess.run(  # noqa: S603  # no shell: this interpreter running a script written above, on the test's own home
         [sys.executable, "-c", _IMPORT_SCRIPT, str(home)],
         capture_output=True,
         text=True,

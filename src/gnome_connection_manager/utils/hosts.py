@@ -188,7 +188,7 @@ class Host:
         # The host's `pass` text as gcm.conf has it, where it could not be read, and empty
         # where it was (#598). `password` is "" then, so the host connects as one without. A
         # save writes the text back until a password is typed. Not an argument either.
-        self.unread_pass = ""
+        self.unread_pass = ""  # nosec B105  # empty: a new record has no unread text
         try:
             self.i = 0
             self.group = self.get_arg(args, None)
@@ -292,7 +292,7 @@ class Host:
         return copy
 
 
-class NotAWholeNumber(ValueError):  # noqa: N818 -- named for what is wrong, as the log and tests show it
+class NotAWholeNumber(ValueError):  # noqa: N818  # named for what is wrong, as the log and tests show it
     """An option that holds a whole number holds something else (#522).
 
     Carries the option's name and never the value: ``int()``'s own message quotes it.

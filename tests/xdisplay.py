@@ -13,7 +13,7 @@ from __future__ import annotations
 import os
 import shutil
 import socket
-import subprocess  # nosec B404  # runs Xvfb
+import subprocess
 import time
 from pathlib import Path
 
@@ -135,7 +135,7 @@ def start(size: str = SCREEN) -> tuple[subprocess.Popen[bytes], str] | None:
         if number is None:
             break
         try:
-            process = subprocess.Popen(  # nosec B603
+            process = subprocess.Popen(
                 end_with_parent([xvfb, f":{number}", "-screen", "0", size, "-nolisten", "tcp"]),
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,

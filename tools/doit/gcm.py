@@ -90,12 +90,12 @@ def _run_sandbox(
     else:
         print(f"Kept {home}; --fresh rebuilds it")
     head = subprocess.run(
-        ["git", "rev-parse", "--short", "HEAD"],  # noqa: S607
+        ["git", "rev-parse", "--short", "HEAD"],  # noqa: S607  # the developer's own git, found on PATH, with fixed arguments
         cwd=REPO,
         capture_output=True,
         text=True,
         check=False,
-    ).stdout.strip()  # nosec B603 B607
+    ).stdout.strip()
     status = f"GCM {head or '(unknown commit)'}, GDK_DPI_SCALE={env.get('GDK_DPI_SCALE', '(unset)')}, HOME={home}"
     if "GCM_TRACE" in env:
         status += f", GCM_TRACE={env['GCM_TRACE']}"
@@ -104,12 +104,12 @@ def _run_sandbox(
         print(f"DISPLAY={started[1]} (Xvfb PID {started[0].pid})")
         return _run_on_display(sandbox.command(REPO), env, started[0])
     if wait:
-        done = subprocess.run(sandbox.command(REPO), env=env, cwd=REPO, check=False)  # nosec B603
+        done = subprocess.run(sandbox.command(REPO), env=env, cwd=REPO, check=False)
         return done.returncode == 0
     log = sandbox.log_file(home, datetime.now())
     log.parent.mkdir(parents=True, exist_ok=True)
     with log.open("ab") as stream:
-        process = subprocess.Popen(  # nosec B603
+        process = subprocess.Popen(
             sandbox.command(REPO),
             env=env,
             cwd=REPO,
@@ -151,7 +151,7 @@ def _run_on_display(command: list[str], env: dict[str, str], xvfb_process: Any) 
         number: signal.signal(number, end_both) for number in (signal.SIGTERM, signal.SIGINT)
     }
     try:
-        process = subprocess.Popen(command, env=env, cwd=REPO)  # nosec B603
+        process = subprocess.Popen(command, env=env, cwd=REPO)
         if signalled:
             process.terminate()
         process.wait()
@@ -396,9 +396,9 @@ def _compile_catalogs(lang_dir: Path | None = None) -> bool:
         mo = lang_dir / language / "LC_MESSAGES" / CATALOG
         mo.parent.mkdir(parents=True, exist_ok=True)
         if msgfmt:
-            subprocess.run([msgfmt, "-o", str(mo), str(po)], check=True)  # nosec B603
+            subprocess.run([msgfmt, "-o", str(mo), str(po)], check=True)
         else:
-            subprocess.run(  # nosec B603
+            subprocess.run(
                 [sys.executable, str(REPO / "tools" / "build_mo.py"), str(po), str(mo)],
                 check=True,
                 stdout=subprocess.DEVNULL,
@@ -535,7 +535,7 @@ def ci_venv_problems(venv: Path) -> list[str]:
         )
     python = venv / "bin" / "python"
     try:
-        done = subprocess.run(  # nosec B603
+        done = subprocess.run(
             [str(python), "-c", "import gi"],
             # The reason is the last line of its traceback, which Python 3.13 and later colour
             # under FORCE_COLOR even into a pipe.

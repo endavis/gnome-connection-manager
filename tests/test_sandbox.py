@@ -725,7 +725,7 @@ def run_driver(checkout: Path, prefix: list[str] | None = None) -> subprocess.Co
     GCM and Xvfb stay in the driver's process group, so a timeout that killed only the driver
     left both running, with no pid recorded yet for the test's cleanup to find.
     """
-    driver = subprocess.Popen(  # noqa: S603
+    driver = subprocess.Popen(  # noqa: S603  # no shell: fixed words, this interpreter running DRIVER, and the test's own checkout
         [*(prefix or []), sys.executable, "-c", DRIVER, str(checkout)],
         cwd=REPO,
         stdout=subprocess.PIPE,

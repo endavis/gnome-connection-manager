@@ -67,7 +67,7 @@ def main(argv: list[str] | None = None) -> int:
     [url] = sys.argv[1:] if argv is None else argv
     request = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json"})
     try:
-        with urllib.request.urlopen(request, timeout=5) as answer:
+        with urllib.request.urlopen(request, timeout=5) as answer:  # nosec B310  # GCM starts this process with TAGS_URL, a constant https URL
             body = answer.read()
     except Exception:
         return 1

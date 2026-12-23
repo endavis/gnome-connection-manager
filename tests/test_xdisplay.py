@@ -183,7 +183,7 @@ def _fast_clock():
 
 
 def test_stop_kills_what_will_not_terminate() -> None:
-    process = subprocess.Popen(  # noqa: S603
+    process = subprocess.Popen(  # noqa: S603  # a fixed list: sh running a constant script, with no input from outside
         ["/bin/sh", "-c", "trap '' TERM; echo ready; while :; do sleep 1; done"],
         stdout=subprocess.PIPE,
     )

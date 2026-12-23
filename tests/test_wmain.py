@@ -3385,7 +3385,7 @@ class PreferencesTerminal:
         self.calls.append(("scrollback", lines))
 
     def set_colors(self, foreground, background, palette):
-        spec = lambda colour: None if colour is None else colour.spec  # noqa: E731
+        spec = lambda colour: None if colour is None else colour.spec  # noqa: E731  # local to this method, and used only in the append below
         size = None if palette is None else len(palette)
         self.calls.append(("colours", spec(foreground), spec(background), size))
 

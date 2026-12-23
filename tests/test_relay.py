@@ -673,7 +673,7 @@ def test_off_the_main_thread_the_relay_runs_without_a_resize_handler(monkeypatch
     def run():
         try:
             result.append(relay_module.relay(["sh", "-c", "printf off; exit 7"]))
-        except Exception as error:  # noqa: BLE001 - shown by the assertion below
+        except Exception as error:  # noqa: BLE001  # shown by the assertion below
             result.append(error)
         finally:
             if os.getpid() != own:

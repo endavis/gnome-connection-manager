@@ -54,7 +54,7 @@ def dummy_app(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, str]]:
 
     module = sys.modules.get("gnome_connection_manager.app")
     if module is None:
-        import gnome_connection_manager.app as module  # noqa: F401
+        import gnome_connection_manager.app as module  # noqa: F401  # imported for its effect: the next line reads the module from sys.modules
 
         module = sys.modules["gnome_connection_manager.app"]
 

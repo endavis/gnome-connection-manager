@@ -67,7 +67,7 @@ import shlex
 import shutil
 import signal
 import socket
-import subprocess
+import subprocess  # nosec B404  # runs expect and the user's editor, as argument lists, never a shell
 import sys
 import tempfile
 import time
@@ -149,7 +149,7 @@ def bindtextdomain(app_name, locale_dir=None):
         builtins.__dict__["_"] = lambda x: x
 
 
-from gnome_connection_manager.utils import (  # noqa: E402
+from gnome_connection_manager.utils import (  # noqa: E402  # laid out below the gi.require_version pins; no utils module imports gi
     activity,
     afterlogin,
     childpython,
@@ -171,8 +171,8 @@ from gnome_connection_manager.utils import (  # noqa: E402
     vtehtml,
     wslg,
 )
-from gnome_connection_manager.utils import snippets as snippetlib  # noqa: E402
-from gnome_connection_manager.utils.folders import (  # noqa: E402
+from gnome_connection_manager.utils import snippets as snippetlib  # noqa: E402  # gi pins
+from gnome_connection_manager.utils.folders import (  # noqa: E402  # gi pins
     NAME_HAS_SEPARATOR,
     NAME_TAKEN,
     FolderError,
@@ -181,14 +181,14 @@ from gnome_connection_manager.utils.folders import (  # noqa: E402
     number,
     place,
 )
-from gnome_connection_manager.utils.folders import ROOT as ROOT_FOLDER  # noqa: E402
-from gnome_connection_manager.utils.hosts import Host, HostUtils, copy_name  # noqa: E402
-from gnome_connection_manager.utils.logpaths import (  # noqa: E402
+from gnome_connection_manager.utils.folders import ROOT as ROOT_FOLDER  # noqa: E402  # gi pins
+from gnome_connection_manager.utils.hosts import Host, HostUtils, copy_name  # noqa: E402  # gi pins
+from gnome_connection_manager.utils.logpaths import (  # noqa: E402  # gi pins
     describe_log_session,
     sanitize_tab_title,
     truncate_tab_label,
 )
-from gnome_connection_manager.utils.shortcuts import (  # noqa: E402
+from gnome_connection_manager.utils.shortcuts import (  # noqa: E402  # gi pins
     COMMON_PREFIX_KEYS,
     CONSOLE_FIRST_KEYS,
     FONT_SCALE_STEP,
@@ -5451,7 +5451,7 @@ class Wmain(GladeComponent):
                     prepend = "\n\n===== {} =====\n\n".format(_("End of previous session log"))
                 # Deliberately not a context manager: the handle lives as long as the
                 # terminal and is closed when the session ends.
-                terminal.log = Path(filename).open("a", 1)  # noqa: SIM115
+                terminal.log = Path(filename).open("a", 1)  # noqa: SIM115  # kept as terminal.log and written to later, so no with block can hold it
                 terminal.log.write(
                     "{}Session '{}' opened at {}\n{}\n".format(
                         prepend,
@@ -6302,7 +6302,7 @@ class Wmain(GladeComponent):
                 read.append(host)
                 texts.append(cp.get(section, "pass"))
                 # The section only: a host's name and fields are values (#513).
-                trace.note(trace.CONFIG, lambda: f"load: host section [{section}] read")  # noqa: B023
+                trace.note(trace.CONFIG, lambda: f"load: host section [{section}] read")  # noqa: B023  # note() calls the lambda at once, before the loop moves on
             except (configparser.Error, ValueError, AttributeError) as e:
                 # The section and the error's class; its message may quote a value, a
                 # password among them (#511, #513).
@@ -6313,7 +6313,7 @@ class Wmain(GladeComponent):
                 # `note` runs the lambda at once, so the loop's `section` is still this one.
                 refusal = trace.refused_host_line
                 options = len(cp.options(section))
-                trace.note(trace.CONFIG, lambda: refusal(section, error_class, options))  # noqa: B023
+                trace.note(trace.CONFIG, lambda: refusal(section, error_class, options))  # noqa: B023  # note() calls the lambda at once, before the loop moves on
                 unread_hosts.append(
                     configfile.UnreadHost(
                         section,
@@ -9468,7 +9468,7 @@ class Whost(GladeComponent):
     # The box offer_to_keep_password adds, and the stored text it is about (#598). For
     # every other host, and a dialog built without new(), as tests build one: none.
     keep_password: Gtk.CheckButton | None = None
-    old_unread_pass = ""
+    old_unread_pass = ""  # nosec B105  # empty: only a host with an unread password has such a text
     # What fill records of the host being edited, for OK to keep what the dialog does not show
     # (#635): its type, the settings it stored and the options this GCM does not know. For a
     # new host, and a dialog built without fill: none.

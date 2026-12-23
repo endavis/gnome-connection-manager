@@ -16,7 +16,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "src"))
 
-from gnome_connection_manager.app import plain_argv, relay_command  # noqa: E402
+from gnome_connection_manager.app import plain_argv, relay_command  # noqa: E402  # src/ on sys.path
 
 SHOW = """import sys
 sys.stderr.write("ARGV=" + repr(sys.argv) + "\\n")

@@ -31,7 +31,7 @@ if TYPE_CHECKING:
 
 PLACEHOLDERS = ("name", "address", "port", "user", "group", "folder", "type")
 
-PASSWORD_VARIABLE = "GCM_PASSWORD"
+PASSWORD_VARIABLE = "GCM_PASSWORD"  # nosec B105  # the name of the environment variable that carries the password, not the password
 
 _PLACEHOLDER = re.compile(r"\{(" + "|".join(PLACEHOLDERS) + r")\}")
 _ASKED = re.compile(r"\{\?([^{}]+)\}")

@@ -234,7 +234,7 @@ def format_window(window: Window) -> str:
 
 def run_powershell(argv: Sequence[str]) -> subprocess.CompletedProcess[str]:
     """Run the command, decoding its output as UTF-8 and never raising for its status."""
-    return subprocess.run(  # nosec B603  # argv is a PowerShell path and our own script
+    return subprocess.run(
         list(argv),
         capture_output=True,
         text=True,

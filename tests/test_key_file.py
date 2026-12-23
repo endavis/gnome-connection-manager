@@ -30,7 +30,7 @@ from tests.test_config import (
     RefusalDialog,
     _wmain_that_saves,
     make_host,
-    quick_keys,  # noqa: F401 -- a fixture
+    quick_keys,  # noqa: F401  # a fixture, which pytest finds by its name
     saved_passwords,
     saved_sections,
 )
@@ -60,7 +60,7 @@ CANNOT_BE_READ = pytest.mark.skipif(
 def app(
     app_module: types.ModuleType,
     monkeypatch: pytest.MonkeyPatch,
-    quick_keys: None,  # noqa: F811
+    quick_keys: None,  # noqa: F811  # asks for the fixture imported above
 ) -> types.ModuleType:
     """GCM's module, with a configuration folder that is empty as yet, and the messages it draws
     kept in `RefusalDialog.shown`."""
@@ -322,7 +322,7 @@ def host_in(
 
 
 def test_a_second_passphrase_reads_what_the_first_does_not(
-    quick_keys: None,  # noqa: F811
+    quick_keys: None,  # noqa: F811  # asks for the fixture imported above
 ) -> None:
     config, stored = host_in("hunter2", LOGIN)
     with_the_key = LOGIN + KEY
@@ -342,7 +342,7 @@ def test_a_second_passphrase_reads_what_the_first_does_not(
 
 
 def test_a_host_is_saved_with_the_pass_line_it_is_given_and_nothing_encrypted(
-    quick_keys: None,  # noqa: F811
+    quick_keys: None,  # noqa: F811  # asks for the fixture imported above
 ) -> None:
     config, _stored = host_in("hunter2", LOGIN)
     host = HostUtils.load_host_from_ini(config, "host 1", LOGIN)
