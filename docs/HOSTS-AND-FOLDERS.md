@@ -14,11 +14,12 @@ tags:
 
 The panel on the left is the server tree: folders, and the hosts filed under them. This
 page covers making folders, moving things between them, putting them in the order you
-want, and what a host carries with it when you export or import. Then the hosts
-themselves: the host dialog, commands a host runs on this computer before connecting and
-after disconnecting, the kinds of host besides a terminal session (RDP and VNC desktops,
-web pages, and command lines of your own), and an SSH host's files, opened over SFTP or
-mounted with SSHFS and listed in the Mounted tab.
+want, what a host carries with it when you export or import, and what happens to the
+changes of two GCMs open at once. Then the hosts themselves: the host dialog, commands a
+host runs on this computer before connecting and after disconnecting, the kinds of host
+besides a terminal session (RDP and VNC desktops, web pages, and command lines of your own),
+and an SSH host's files, opened over SFTP or mounted with SSHFS and listed in the Mounted
+tab.
 
 Every host lives in a folder. There is no such thing as a host at the top level — a drop
 there is refused — so the first thing a new installation needs is a folder.
@@ -149,6 +150,41 @@ A host whose stored password GCM
 one, and GCM names those hosts once the file is written. An import can hold such passwords
 too, where a file was merged by hand from exports with different passwords. GCM reads the
 ones the password you give fits, keeps the others as they are, and names their hosts.
+
+## Two GCMs at once
+
+GCM can run more than once. Each one keeps its own copy of your hosts, folders and snippets
+while it runs, and a save does not replace `gcm.conf` with that copy. It applies what *this*
+GCM changed to the file it finds, and keeps what the other GCM changed.
+
+- A host, folder or snippet added in one GCM is still in the file after the other saves. The
+  other GCM's window shows it only once GCM is started again.
+- Changes to different hosts, or to different fields of one host, are all kept.
+- The same field changed in both, a host's address say, keeps the value of whichever GCM saved
+  later.
+- A host deleted in one GCM and edited in the other stays, as it was edited: nothing anybody
+  typed is thrown away. Moving a host up or down in its folder is no edit, so it does not bring
+  back a host the other GCM deleted.
+- **Import Hosts** replaces the list of the GCM that imports, as it says. A host the other GCM
+  added since stays.
+- A line of `gcm.conf` that this GCM does not know, one a newer GCM wrote, stays, as a host's
+  own lines do.
+
+Two GCMs that save at one moment take turns. A save waits up to two seconds for the other, and
+then goes on, as it also does on a file system with no lock to take.
+
+### An older GCM beside a newer one
+
+An older GCM, from before this, writes its whole list whenever it saves, and closing its window
+is a save. **So after an update, close the older GCM first.**
+
+- Where the newer GCM saves after the older one, the file holds everything the newer one has, and
+  what the older one added or changed. A host deleted in the older one comes back.
+- Where the older GCM saves last, what the newer one changed is gone from the file. The newer one
+  still has it, and writes it again the next time it saves.
+
+GCM sees that an older one has saved by the line `merged-saves` in `[options]`, which an older
+GCM leaves out.
 
 ## The host dialog
 

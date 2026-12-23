@@ -114,3 +114,111 @@ diff = '''
 -        server_records(groups, folders, keep_unread=False),
 +        server_records(groups, folders, keep_unread=None),
 '''
+
+[[accepted]]
+module = "gnome_connection_manager.utils.merge"
+function = "x_pass_unit"
+reason = "A unit is made only to be compared with another by `==` (`merge_record`, `hosts_from`, `edited`) and is never written or shown, so how its tag is spelt does not matter while the two tags differ at their start, as `XXtext:XX` and `plain:` do: the same two units are equal under either spelling."
+diff = '''
+-        return "text:" + records.kept[key]
++        return "XXtext:XX" + records.kept[key]
+'''
+
+[[accepted]]
+module = "gnome_connection_manager.utils.merge"
+function = "x_pass_unit"
+reason = "A unit is made only to be compared with another by `==` (`merge_record`, `hosts_from`, `edited`) and is never written or shown, so how its tag is spelt does not matter while the two tags differ at their start, as `TEXT:` and `plain:` do: the same two units are equal under either spelling."
+diff = '''
+-        return "text:" + records.kept[key]
++        return "TEXT:" + records.kept[key]
+'''
+
+[[accepted]]
+module = "gnome_connection_manager.utils.merge"
+function = "x_pass_unit"
+reason = "A unit is made only to be compared with another by `==` (`merge_record`, `hosts_from`, `edited`) and is never written or shown, so how its tag is spelt does not matter while the two tags differ at their start, as `text:` and `XXplain:XX` do: the same two units are equal under either spelling."
+diff = '''
+-    return "plain:" + records.hosts[key]["pass"]
++    return "XXplain:XX" + records.hosts[key]["pass"]
+'''
+
+[[accepted]]
+module = "gnome_connection_manager.utils.merge"
+function = "x_pass_unit"
+reason = "A unit is made only to be compared with another by `==` (`merge_record`, `hosts_from`, `edited`) and is never written or shown, so how its tag is spelt does not matter while the two tags differ at their start, as `text:` and `PLAIN:` do: the same two units are equal under either spelling."
+diff = '''
+-    return "plain:" + records.hosts[key]["pass"]
++    return "PLAIN:" + records.hosts[key]["pass"]
+'''
+
+[[accepted]]
+module = "gnome_connection_manager.utils.merge"
+function = "x_empty_state"
+reason = "`empty_state()` is the base of a GCM that has no file to read, and `merge` reads a base only through `side`, which looks an `[options]` or `[window]` section up with `.get(section, {})` and reads `kept` only for the hosts a state holds, of which an empty one has none: `merge` gave one result for the original and for each of these spellings of it, with and without a key and with `ours0` empty and not, measured."
+diff = '''
+-    return State({"options": {}, "window": {}}, Records({}, {}, {}, {}, {}))
++    return State({"XXoptionsXX": {}, "window": {}}, Records({}, {}, {}, {}, {}))
+'''
+
+[[accepted]]
+module = "gnome_connection_manager.utils.merge"
+function = "x_empty_state"
+reason = "`empty_state()` is the base of a GCM that has no file to read, and `merge` reads a base only through `side`, which looks an `[options]` or `[window]` section up with `.get(section, {})` and reads `kept` only for the hosts a state holds, of which an empty one has none: `merge` gave one result for the original and for each of these spellings of it, with and without a key and with `ours0` empty and not, measured."
+diff = '''
+-    return State({"options": {}, "window": {}}, Records({}, {}, {}, {}, {}))
++    return State({"OPTIONS": {}, "window": {}}, Records({}, {}, {}, {}, {}))
+'''
+
+[[accepted]]
+module = "gnome_connection_manager.utils.merge"
+function = "x_empty_state"
+reason = "`empty_state()` is the base of a GCM that has no file to read, and `merge` reads a base only through `side`, which looks an `[options]` or `[window]` section up with `.get(section, {})` and reads `kept` only for the hosts a state holds, of which an empty one has none: `merge` gave one result for the original and for each of these spellings of it, with and without a key and with `ours0` empty and not, measured."
+diff = '''
+-    return State({"options": {}, "window": {}}, Records({}, {}, {}, {}, {}))
++    return State({"options": {}, "XXwindowXX": {}}, Records({}, {}, {}, {}, {}))
+'''
+
+[[accepted]]
+module = "gnome_connection_manager.utils.merge"
+function = "x_empty_state"
+reason = "`empty_state()` is the base of a GCM that has no file to read, and `merge` reads a base only through `side`, which looks an `[options]` or `[window]` section up with `.get(section, {})` and reads `kept` only for the hosts a state holds, of which an empty one has none: `merge` gave one result for the original and for each of these spellings of it, with and without a key and with `ours0` empty and not, measured."
+diff = '''
+-    return State({"options": {}, "window": {}}, Records({}, {}, {}, {}, {}))
++    return State({"options": {}, "WINDOW": {}}, Records({}, {}, {}, {}, {}))
+'''
+
+[[accepted]]
+module = "gnome_connection_manager.utils.merge"
+function = "x_empty_state"
+reason = "`empty_state()` is the base of a GCM that has no file to read, and `merge` reads a base only through `side`, which looks an `[options]` or `[window]` section up with `.get(section, {})` and reads `kept` only for the hosts a state holds, of which an empty one has none: `merge` gave one result for the original and for each of these spellings of it, with and without a key and with `ours0` empty and not, measured."
+diff = '''
+-    return State({"options": {}, "window": {}}, Records({}, {}, {}, {}, {}))
++    return State({"options": {}, "window": {}}, Records({}, {}, None, {}, {}))
+'''
+
+[[accepted]]
+module = "gnome_connection_manager.utils.merge"
+function = "x_has_no_ids"
+reason = "`config.get(name, \"id\", fallback=None)` gives None for a host section with no `id` and its text for one with it, and `any()` takes None as it takes \"\": both gave `has_no_ids` true for a file whose host has no `id` and false for one that has it, measured."
+diff = '''
+-    return bool(hosts) and not any(config.get(name, "id", fallback="") for name in hosts)
++    return bool(hosts) and not any(config.get(name, "id", fallback=None) for name in hosts)
+'''
+
+[[accepted]]
+module = "gnome_connection_manager.utils.merge"
+function = "x_has_no_ids"
+reason = "RawConfigParser lowercases an option's name before it looks it up (`optionxform`), so `ID` reads the `id` option: `get` gave `7` for both spellings of a section holding `ID = 7`, and `has_no_ids` was false for a file whose host has `ID = 1`, measured."
+diff = '''
+-    return bool(hosts) and not any(config.get(name, "id", fallback="") for name in hosts)
++    return bool(hosts) and not any(config.get(name, "ID", fallback="") for name in hosts)
+'''
+
+[[accepted]]
+module = "gnome_connection_manager.utils.merge"
+function = "x_prepare"
+reason = "`mark` holds None or the text `mark_of` read, which is never empty, and the line that follows is `mark = mark or make_mark()`, which takes \"\" as it takes None: a plain save writes `make_mark()`'s mark either way."
+diff = '''
+-    mark = None
++    mark = ""
+'''

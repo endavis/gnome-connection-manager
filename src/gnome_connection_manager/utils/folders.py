@@ -42,6 +42,10 @@ ROOT = ""
 SEPARATOR = "/"
 SECTION_PREFIX = "folder "
 FOLDER_ID_BYTES = 4
+# Every option of a folder's section that this GCM reads and `records` writes. One of any other
+# name is an option it does not know, such as one a newer GCM wrote, and a save keeps it (#668).
+# A new option of a folder's goes in here, and in `records`, and `Folder` carries it.
+FOLDER_OPTIONS = frozenset({"name", "parent", "position", "tab-color"})
 
 
 def new_folder_id(taken: Collection[str] = ()) -> str:
@@ -410,6 +414,14 @@ class FolderTree:
         A config with no folder sections gives an empty tree, and `bind` then builds it
         from the hosts' `group` strings.
         """
+        tree = cls.read(cp)
+        return tree, tree.repair()
+
+    @classmethod
+    def read(cls, cp: configparser.RawConfigParser) -> FolderTree:
+        """Every ``[folder <id>]`` section as a record, as the file has it: nothing is
+        repaired, so what two GCMs wrote can be compared as they wrote it (#612). `load` is
+        this and then `repair`."""
         tree = cls()
         for section in cp.sections():
             if not section.startswith(SECTION_PREFIX):
@@ -424,7 +436,7 @@ class FolderTree:
                 parse_position(cp.get(section, "position", fallback=None)),
                 cp.get(section, "tab-color", fallback=""),
             )
-        return tree, tree.repair()
+        return tree
 
     def records(self) -> dict[str, dict[str, str]]:
         """Each folder as the options its section holds, keyed by id, in the order a save

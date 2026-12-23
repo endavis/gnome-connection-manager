@@ -507,11 +507,17 @@ def references(tree: ast.AST, watched: set[str]) -> dict[str, set[str]]:
 
 def test_every_save_goes_through_the_functions_that_tell_the_user() -> None:
     """`writeConfig` is called by `try_save` alone, and `try_save` by the three that decide
-    what is said: a bare call again is the traceback and the dialog left open (#600)."""
+    what is said, and by the start's save of what a load made up, which says nothing: a bare
+    call again is the traceback and the dialog left open (#600)."""
     found = references(ast.parse(APP.read_text(encoding="utf-8")), {"writeConfig", "try_save"})
 
     assert found["writeConfig"] == {"try_save"}
-    assert found["try_save"] == {"on_wMain_destroy", "save_before_quit", "save_changes"}
+    assert found["try_save"] == {
+        "on_wMain_destroy",
+        "save_before_quit",
+        "save_changes",
+        "save_what_the_load_made_up",
+    }
 
 
 def test_the_scan_finds_a_reference_in_a_method_a_function_and_a_module() -> None:

@@ -707,3 +707,77 @@ def test_bind_files_a_host_without_a_group_at_the_top(group):
 
     assert record.group == ""
     assert tree.folders[record.folder].parent == ROOT
+
+
+# -- reading as the file has it, and the options a folder knows (#612, #668) ---------------------
+
+
+def a_file_with_every_kind_of_trouble():
+    """Two folders of one path, a ring, a parent that names nothing, and a `/` in a name."""
+    cp = configparser.RawConfigParser()
+    for folder_id, name, parent in (
+        ("a", "web", ""),
+        ("b", "web", ""),
+        ("c", "ring one", "d"),
+        ("d", "ring two", "c"),
+        ("e", "orphan", "nowhere"),
+        ("f", "with/slash", ""),
+    ):
+        cp.add_section(f"folder {folder_id}")
+        cp.set(f"folder {folder_id}", "name", name)
+        cp.set(f"folder {folder_id}", "parent", parent)
+    return cp
+
+
+def test_read_gives_the_tree_as_the_file_has_it_and_load_repairs_it():
+    cp = a_file_with_every_kind_of_trouble()
+
+    read = FolderTree.read(cp)
+    loaded, fixes = FolderTree.load(cp)
+
+    assert {i: (f.name, f.parent) for i, f in read.folders.items()} == {
+        "a": ("web", ""),
+        "b": ("web", ""),
+        "c": ("ring one", "d"),
+        "d": ("ring two", "c"),
+        "e": ("orphan", "nowhere"),
+        "f": ("with/slash", ""),
+    }
+    assert fixes
+    assert {i: (f.name, f.parent) for i, f in loaded.folders.items()} != {
+        i: (f.name, f.parent) for i, f in read.folders.items()
+    }
+
+
+def test_load_is_read_and_then_repair():
+    cp = a_file_with_every_kind_of_trouble()
+    tree = FolderTree.read(cp)
+    fixes = tree.repair()
+
+    loaded, loaded_fixes = FolderTree.load(cp)
+
+    assert loaded_fixes == fixes
+    assert loaded.records() == tree.records()
+
+
+def test_read_makes_a_folder_with_no_parent_a_top_level_one_and_skips_a_blank_id():
+    cp = configparser.RawConfigParser()
+    cp.add_section("folder x")
+    cp.set("folder x", "name", "x")
+    cp.add_section("folder  ")
+
+    assert FolderTree.read(cp).records() == {"x": {"name": "x", "parent": ""}}
+
+
+def test_every_option_a_folder_is_written_with_is_one_it_knows():
+    """`FOLDER_OPTIONS` is what `read` takes and `records` writes: an option in `records` that is
+    not in it would be kept by a save as one nothing knows, beside the one the save wrote."""
+    tree = FolderTree()
+    tree.folders["x"] = Folder("x", "name", "parent", 3, "#aabbcc")
+
+    written = tree.records()["x"]
+
+    assert set(written) == set(folders.FOLDER_OPTIONS)
+    plain = FolderTree()
+    plain.folders["y"] = Folder("y", "name")
+    assert set(plain.records()["y"]) <= folders.FOLDER_OPTIONS

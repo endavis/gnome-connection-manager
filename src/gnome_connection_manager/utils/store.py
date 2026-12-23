@@ -8,7 +8,7 @@ and gives back what it found: `read_options`, `read_shortcuts` and `read_hosts`.
 first plain data, section by section and option by option: `options_written` for the options,
 `records_written` for the rest, as `Records`. Only then is it text in a `RawConfigParser`,
 `write_options` and `write_records`, so that what a save writes can be compared before it is
-written (the work that follows, #612). An export of the hosts is the same under a password of
+written, which `utils/merge.py` does (#612). An export of the hosts is the same under a password of
 its own: `export_config` makes it from `server_records`, with a `[gcm]` section first that holds
 the password backwards, encrypted with it. `open_export` checks the password of a file somebody
 chose against that section, and `read_export` reads the rest.
@@ -28,14 +28,16 @@ it is tested directly, with no `gi` stub.
 from __future__ import annotations
 
 import configparser
-from typing import TYPE_CHECKING, NamedTuple
+import re
+from typing import TYPE_CHECKING, NamedTuple, cast
 
 from gnome_connection_manager.utils import configfile, crypto
 from gnome_connection_manager.utils import snippets as snippetlib
+from gnome_connection_manager.utils.folders import FOLDER_OPTIONS, FolderTree, number, path_in
 from gnome_connection_manager.utils.folders import SECTION_PREFIX as FOLDER_PREFIX
-from gnome_connection_manager.utils.folders import FolderTree, number, path_in
 from gnome_connection_manager.utils.hosts import HostUtils, host_record, host_section, kept_pass
 from gnome_connection_manager.utils.shortcuts import bound_key, parse_custom_keys
+from gnome_connection_manager.utils.snippets import SNIPPET_OPTIONS
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
@@ -111,11 +113,16 @@ class WindowState(NamedTuple):
     """What the window is now, which a save writes to [window] in place of what a load read.
 
     The caller reads it from the widgets: no `conf` attribute follows the rows the server tree
-    has collapsed or the width of its panel as they change.
+    has collapsed or the width of its panel as they change. Where a load has not yet drawn
+    the tree, `loaded_window` gives it as the load read it instead (#612).
     """
 
     rows: Sequence[str]  # the collapsed rows, each as the tree's own path
-    folders: Sequence[str]  # the ids of the collapsed folders
+    # The ids of the collapsed folders, or None where nothing knows them yet: a file from
+    # before folder ids has only `rows` until the tree has been drawn once, and
+    # `collapsed-folder-ids` is then left out, never written as empty, which the next start
+    # would read as every folder open.
+    folders: Sequence[str] | None
     panel_width: int
     maximized: bool  # saved as no size, -1, which the next start opens maximized
 
@@ -178,6 +185,30 @@ class Records(NamedTuple):
     # command's name has a space.
     shortcuts: dict[str, str]
     snippets: dict[str, dict[str, str]]  # by snippet id, as `snippets.records` gives them
+
+
+class State(NamedTuple):
+    """Everything a save writes, as plain data: what two GCMs' files are compared by (#612).
+
+    `options` is `{"options": {...}, "window": {...}}`, each option as the text it is written
+    as, the unread ones that are put back included (`state_written`). `records` holds the
+    passwords plain, and the texts written as they are in `Records.kept`. `read_state` gives
+    the same shape for a file as it is, so that a save and a file can be compared option by
+    option, which `utils/merge.py` does.
+    """
+
+    options: dict[str, dict[str, str]]
+    records: Records
+
+
+# Options a GCM wrote once and gave up on purpose, which a load still reads to carry over to
+# what replaced them, as {kind of section: {option, ...}}, the kind being `options`, `window`,
+# `shortcuts`, `folder` or `snippet`. A save must not write one back as an option it does not
+# know (#668): `merge.carried_options` leaves these out. Empty: every name that any commit
+# passed to `cp.set` for `[options]`, `[window]` or `[shortcuts]` is in the table or is a command
+# today, bar `font-size`, which only a test wrote (#522). `tests/test_merge.py` holds each name
+# put here to be one a load reads.
+RETIRED: dict[str, frozenset[str]] = {}
 
 
 def read_options(
@@ -299,6 +330,52 @@ def refile_ambiguous_hosts(groups: Mapping[str, list[Host]], ambiguous: Collecti
                 host.folder = ""
 
 
+class HostSections(NamedTuple):
+    """What the loop over a file's `[host ...]` sections found (#612)."""
+
+    hosts: list[Host]  # those that could be read, in the file's order
+    texts: list[str]  # the `pass` text of each, as the file has it
+    sections: list[HostSection]  # every section, in the file's order
+    unread: list[configfile.UnreadHost]  # those that were refused, in that order
+
+
+def read_host_sections(
+    config: configparser.RawConfigParser, *, passphrase: str, also: str | None, legacy: bool
+) -> HostSections:
+    """Read each `[host ...]` section of `config`, as `read_hosts` and `read_state` both do.
+
+    A section that cannot be read comes back as a `HostSection` with its `UnreadHost`, as the
+    file has it, and the others go on. Nothing is repaired here: no id is made unique.
+    """
+    hosts: list[Host] = []
+    texts: list[str] = []
+    unread: list[configfile.UnreadHost] = []
+    sections: list[HostSection] = []
+    for section in config.sections():
+        if not section.startswith(configfile.HOST_PREFIX):
+            continue
+        options = len(config.options(section))
+        try:
+            host = HostUtils.load_host_from_ini(
+                config, section, passphrase, legacy=legacy, also=also
+            )
+            hosts.append(host)
+            texts.append(config.get(section, "pass"))
+            sections.append(HostSection(section, options, None))
+        except (configparser.Error, ValueError, AttributeError) as error:
+            # Only the error's class is kept, as its message may quote a value, a password
+            # among them (#511, #513).
+            refused = configfile.UnreadHost(
+                section,
+                {k: v for k, v in config.items(section) if k not in config.defaults()},
+                type(error).__name__,
+                getattr(error, "option", ""),
+            )
+            unread.append(refused)
+            sections.append(HostSection(section, options, refused))
+    return HostSections(hosts, texts, sections, unread)
+
+
 def read_hosts(
     reading: configfile.Reading, *, passphrase: str, also: str | None, legacy: bool
 ) -> HostsRead:
@@ -318,36 +395,12 @@ def read_hosts(
     names that repeat within a folder are told apart, in the file's order.
     """
     config = reading.config
+    read, texts, sections, unread = read_host_sections(
+        config, passphrase=passphrase, also=also, legacy=legacy
+    )
     groups: dict[str, list[Host]] = {}
-    read: list[Host] = []
-    texts: list[str] = []
-    unread: list[configfile.UnreadHost] = []
-    sections: list[HostSection] = []
-    for section in config.sections():
-        if not section.startswith(configfile.HOST_PREFIX):
-            continue
-        options = len(config.options(section))
-        try:
-            host = HostUtils.load_host_from_ini(
-                config, section, passphrase, legacy=legacy, also=also
-            )
-            if host.group not in groups:
-                groups[host.group] = []
-            groups[host.group].append(host)
-            read.append(host)
-            texts.append(config.get(section, "pass"))
-            sections.append(HostSection(section, options, None))
-        except (configparser.Error, ValueError, AttributeError) as error:
-            # Only the error's class is kept, as its message may quote a value, a password
-            # among them (#511, #513).
-            refused = configfile.UnreadHost(
-                section,
-                {k: v for k, v in config.items(section) if k not in config.defaults()},
-                type(error).__name__,
-                getattr(error, "option", ""),
-            )
-            unread.append(refused)
-            sections.append(HostSection(section, options, refused))
+    for host in read:
+        groups.setdefault(host.group, []).append(host)
 
     # Only now is the whole list known, so only now can a repeated id be seen. A
     # record with no id of its own already has one by this point -- Host mints it.
@@ -453,9 +506,10 @@ def options_written(
         "app-title": values["APP_TITLE"] or title,
         "rdp-client": values["RDP_CLIENT"],
     }
-    in_window: dict[str, object] = {
-        "collapsed-folders": ",".join(window.rows),
-        "collapsed-folder-ids": ",".join(window.folders),
+    in_window: dict[str, object] = {"collapsed-folders": ",".join(window.rows)}
+    if window.folders is not None:
+        in_window["collapsed-folder-ids"] = ",".join(window.folders)
+    in_window |= {
         "left-panel-width": window.panel_width,
         "window-width": -1 if window.maximized else values["WINDOW_WIDTH"],
         "window-height": -1 if window.maximized else values["WINDOW_HEIGHT"],
@@ -755,3 +809,243 @@ def export_config(
         lambda plain: encrypt(password, plain),
     )
     return config
+
+
+# -- a save and a file, as the same data (#612) ---------------------------------------------
+
+# A command of a custom command's, which a save writes beside each snippet that has a key, for
+# an older GCM to read: `shortcutN` and `commandN`, never a command's name.
+PAIR_OPTION = re.compile(r"(?:shortcut|command)[0-9]+")
+
+
+def loaded_window(values: Mapping[str, object]) -> WindowState:
+    """The window as a load read it, from `values` as `read_options` gives them (#612).
+
+    For the save a load makes of what it made up, and for what a load would have saved, which
+    a later save is compared with: neither may take the window from the widgets, as `loadConfig`
+    runs before the tree is drawn, the window is maximized or sized, and the panel is set to its
+    width. The collapsed rows and folders, the panel's width and the size are the file's, so a
+    file with the size -1 keeps it, and the window is not maximized. A file from before folder
+    ids has no `COLLAPSED_FOLDER_IDS`, and `WindowState.folders` is None then.
+    """
+    rows = values["COLLAPSED_FOLDERS"]
+    ids = values["COLLAPSED_FOLDER_IDS"]
+    return WindowState(
+        rows=str(rows).split(",") if rows else [],
+        folders=None if ids is None else (str(ids).split(",") if ids else []),
+        panel_width=cast("int", values["LEFT_PANEL_WIDTH"]),
+        maximized=False,
+    )
+
+
+def state_written(
+    values: Mapping[str, object],
+    window: WindowState,
+    *,
+    title: str,
+    version: str,
+    key_problem: bool,
+    unread: list[configfile.Unread],
+    groups: Mapping[str, Iterable[Host]],
+    folders: FolderTree,
+    shortcuts: Mapping[str, list[str] | Snippet],
+    unbound: Iterable[str],
+    snippets: Iterable[Snippet],
+    stored: Mapping[str, str] | None = None,
+) -> tuple[State, list[configfile.Unread]]:
+    """What a save writes, as a `State`: `options_written` with the text of each unread option
+    that `put_back_unread` puts back put in as data, and `records_written` (#612).
+
+    The arguments are those of the two, and of `write_options`' `unread`. The list is the
+    unread options still held, as `write_options` returns them. The data is the same as what
+    `write_options` and `write_records` put into a configuration, so `write_state` writes it.
+    """
+    options = options_written(values, window, title=title, version=version, key_problem=key_problem)
+    # As `write_options` has `put_back_unread` do it, a value that could not be read stays as
+    # written while its setting still holds the default used in its place (#173).
+    current = {(section, option): values[attr] for attr, section, option, _kind in CONFIG_OPTIONS}
+    held: list[configfile.Unread] = []
+    for record in unread:
+        if current.get((record.section, record.option)) == record.used:
+            options[record.section][record.option] = record.text
+            held.append(record)
+    records = records_written(groups, folders, shortcuts, unbound, snippets, stored=stored)
+    return State(options, records), held
+
+
+def write_state(
+    config: configparser.RawConfigParser,
+    state: State,
+    unread_hosts: list[configfile.UnreadHost],
+    encrypt: Callable[[str], str],
+) -> None:
+    """Write `state` into `config`: its options, then everything of `write_records` (#612).
+
+    `unread_hosts` are the `[host N]` sections gcm.conf has that GCM could not read, which go
+    after the hosts, as `write_records` has them go. The text is what `write_options` and
+    `write_records` have always written, option by option. `add_section` is the plain one, so a
+    section left in `config` raises rather than being written into twice.
+    """
+    for section, texts in state.options.items():
+        config.add_section(section)
+        for option, text in texts.items():
+            config.set(section, option, text)
+    write_records(config, state.records, unread_hosts, encrypt)
+
+
+def own_options(config: configparser.RawConfigParser, section: str) -> dict[str, str]:
+    """The options `section` of `config` sets itself, in the file's order, as text.
+
+    `config.items` also gives what a section only inherits from `[DEFAULT]`, which a save
+    would write into the section as if it had set it. An option the section sets to what
+    `[DEFAULT]` holds is not told from that, and is left out, as a host's `unknown_options` are.
+    """
+    defaults = config.defaults()
+    return {option: text for option, text in config.items(section) if defaults.get(option) != text}
+
+
+def read_options_as_text(config: configparser.RawConfigParser) -> dict[str, dict[str, str]]:
+    """`[options]` and `[window]` as they are: every option each sets, the unknown ones too."""
+    return {
+        section: own_options(config, section) if config.has_section(section) else {}
+        for section in ("options", "window")
+    }
+
+
+def with_unknown_options(
+    config: configparser.RawConfigParser,
+    prefix: str,
+    records: dict[str, dict[str, str]],
+    known: Collection[str],
+) -> None:
+    """Add to each record of `records` the options its section sets that are not in `known`,
+    as text: those a newer GCM may have written, which this one keeps (#668). `prefix` is the
+    kind of section, and the id of a record is what follows it, stripped as the readers strip it.
+    """
+    for section in config.sections():
+        record = records.get(section[len(prefix) :].strip()) if section.startswith(prefix) else None
+        if record is None:
+            continue
+        for option, text in own_options(config, section).items():
+            if option not in known:
+                record[option] = text
+
+
+def shortcuts_as_written(
+    config: configparser.RawConfigParser, snippet_records: Mapping[str, Mapping[str, str]]
+) -> dict[str, str]:
+    """`[shortcuts]` of `config` as `Records.shortcuts` holds it, in the file's order: each
+    option but the pairs of custom commands, and for each `shortcutN` the marker of the snippet
+    that has its key, which a save writes it for, standing where that pair does. A snippet with
+    a key whose pair the file lacks has its marker last. Two snippets of one key are told apart
+    by their order, and a pair no snippet has is a command of an older GCM, which a load
+    migrates and a save never writes (`snippets.migrate`).
+    """
+    unplaced = {
+        snippet_id: record["key"]
+        for snippet_id, record in snippet_records.items()
+        if record.get("key")
+    }
+    found: dict[str, str] = {}
+    own = own_options(config, "shortcuts") if config.has_section("shortcuts") else {}
+    for option, text in own.items():
+        if option.startswith("shortcut") and PAIR_OPTION.fullmatch(option):
+            snippet_id = next((i for i, key in unplaced.items() if key == text), None)
+            if snippet_id is not None:
+                found[snippetlib.SECTION_PREFIX + snippet_id] = unplaced.pop(snippet_id)
+        elif not PAIR_OPTION.fullmatch(option):
+            found[option] = text
+    for snippet_id, key in unplaced.items():
+        found[snippetlib.SECTION_PREFIX + snippet_id] = key
+    return found
+
+
+def read_state(
+    config: configparser.RawConfigParser,
+    *,
+    passphrase: str,
+    also: str | None,
+    legacy: bool,
+    keyless: bool = False,
+) -> tuple[State, list[configfile.UnreadHost]]:
+    """A gcm.conf as it is, in the shape a save writes it: a `State`, and the host sections
+    that `HostUtils.load_host_from_ini` refuses (#612).
+
+    Nothing is repaired and no value is changed: no `ensure_unique_ids`, `sync_folders`,
+    `ensure_unique_names` or `FolderTree.repair`, so what two GCMs wrote can be compared as
+    they wrote it. Each record is made by the load's own readers, never read as raw options,
+    as a raw `commands` is escaped twice and a folder with no `parent` would raise in
+    `path_in`: a host by `HostUtils.load_host_from_ini`, `host_record` and `kept_pass`, a
+    folder by `FolderTree.read`, a snippet by `snippets.load`. The key of a host is
+    `configfile.free_name` of its id, as `server_records` has it. An option these do not know
+    is added to its record as text: those of a folder or a snippet that are not in
+    `FOLDER_OPTIONS` or `SNIPPET_OPTIONS`. `[options]` and `[window]` hold every option they set
+    (`own_options`), the unknown ones too, and `[shortcuts]` what it sets bar the
+    `shortcutN`/`commandN` pairs, which `snippets.load` reads. A host whose `folder` is empty
+    or none of the file's keeps its `group`, as an option of its record, which `host_section`
+    writes as it is.
+
+    `passphrase`, `also` and `legacy` read the passwords, as for `read_hosts`: each file by
+    its own `version`. `keyless` is that GCM has no key to encrypt with, `key_problem`: every
+    host's `pass` is then a text written as it is, `Records.kept` holding the file's, as a
+    save that has no key writes them.
+    """
+    tree = FolderTree.read(config)
+    folder_records = tree.records()
+    with_unknown_options(config, FOLDER_PREFIX, folder_records, FOLDER_OPTIONS)
+
+    snippet_records = snippetlib.records(snippetlib.load(config))
+    with_unknown_options(config, snippetlib.SECTION_PREFIX, snippet_records, SNIPPET_OPTIONS)
+
+    shortcuts = shortcuts_as_written(config, snippet_records)
+
+    read = read_host_sections(config, passphrase=passphrase, also=also, legacy=legacy)
+    hosts: dict[str, dict[str, str]] = {}
+    kept: dict[str, str] = {}
+    taken: set[str] = set()
+    for host, text in zip(read.hosts, read.texts, strict=True):
+        key = configfile.free_name(host.id, taken)
+        taken.add(key)
+        record = host_record(host)
+        if host.group and host.folder not in tree.folders:
+            record["group"] = host.group
+        hosts[key] = record
+        stored = kept_pass(host, stored=text if keyless else None)
+        if stored is not None:
+            kept[key] = stored
+
+    records = Records(folder_records, hosts, kept, shortcuts, snippet_records)
+    return State(read_options_as_text(config), records), read.unread
+
+
+def made_up(ours0: State, reading: configfile.Reading) -> bool:
+    """Whether a load gave what it read something the file does not hold (#612).
+
+    True where some id of a host, a folder or a snippet in `ours0` is not in the file `reading`
+    parsed, as a host without an `id` is given one, a folder that a host's `group` named is made,
+    and a snippet made of a custom command is: those ids are random, so two GCMs started from
+    one such file would make up different ones. Also true where `reading.kept_apart` is not 0:
+    a repeated folder or snippet section was given a random id while the file was parsed.
+    """
+    if reading.kept_apart:
+        return True
+    config = reading.config
+
+    def ids_of(prefix: str) -> set[str]:
+        return {
+            section[len(prefix) :].strip()
+            for section in config.sections()
+            if section.startswith(prefix)
+        }
+
+    host_ids = {
+        config.get(section, "id", fallback="")
+        for section in config.sections()
+        if section.startswith(configfile.HOST_PREFIX)
+    }
+    records = ours0.records
+    return (
+        not {record["id"] for record in records.hosts.values()} <= host_ids
+        or not records.folders.keys() <= ids_of(FOLDER_PREFIX)
+        or not records.snippets.keys() <= ids_of(snippetlib.SECTION_PREFIX)
+    )
