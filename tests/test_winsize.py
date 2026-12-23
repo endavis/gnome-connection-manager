@@ -285,12 +285,15 @@ def command(script: Path) -> list[str]:
     return [EXPECT or "expect", str(script), "ssh", "-l", "me", "example.invalid"]
 
 
-# A fake ssh that asks for the password with echo off, as ssh does, and starts a session whose
-# terminal is raw. The session says its size as its own terminal has it.
+# A fake ssh that asks for the password as ssh does, opening the terminal itself and turning echo
+# off first, and starts a session whose terminal is raw. The session says its size as its own
+# terminal has it.
 SESSION = r"""
+exec 3</dev/tty
 stty -echo
 printf "me@example.invalid's password: "
-read answer
+read answer <&3
+exec 3<&-
 stty raw
 printf 'SESSION<%s>\r\n' "$(stty size)"
 """

@@ -1333,10 +1333,16 @@ names another host or differs from the one you trusted.
 ## When ssh does not ask for the stored password
 
 For a host with a stored password, GCM types the password when ssh asks for it, and
-nothing you type into the tab before then becomes part of it. ssh need not ask: it tries
-your keys first, from `~/.ssh` or an agent, and logs in with one the server accepts. The
-tab is then yours about a second after the session starts, and the host's commands after
-login run.
+nothing you type into the tab before then becomes part of it. It types the password once,
+and only while ssh is really asking: ssh hides what is typed while it reads a password,
+and its question is the last line shown. GCM never types the user name for an SSH host,
+as ssh has it from the host's **User**. If the password is wrong, ssh asks again, and that
+question is yours.
+
+ssh need not ask: it tries your keys first, from `~/.ssh` or an agent, and logs in with
+one the server accepts. The tab is then yours as soon as the server prints its first
+line, or about a second after the session starts where it prints none, and the host's
+commands after login run.
 
 ssh can also ask something else first, such as the passphrase of a key that no agent
 holds. GCM does not answer that, and the question is yours one to two seconds after it
@@ -1345,6 +1351,29 @@ shows. So is the rest of the login: if ssh asks for the password after it, type 
 A question that shows what you type looks to GCM like ssh still connecting, and GCM goes
 on waiting for the password. For a host that asks one, leave the password out, and ssh
 asks you for everything itself.
+
+### A host reached through a jump host
+
+With `ProxyJump` in your ssh configuration, or `-J` among the host's **Extra arguments**,
+ssh connects to the jump host first, through a second ssh of its own, and where that host
+asks for a password, the question is that program's. It is yours: type the password and
+press Enter. GCM answers when the ssh it started asks, and types the stored password at
+the question for the host itself, after yours. It leaves a question of a program ssh
+started, such as a jump host's, to you.
+
+The stored password is the host's own. If you stored the jump host's password instead, as
+the host itself takes a key, GCM no longer types it, and the jump host asks you at each
+login. A key for the jump host, in `~/.ssh` or in an agent, avoids the question.
+
+### A Telnet host
+
+Telnet's terminal shows a password being read only when the server asks the client to
+stop echoing, which a device need not do, so GCM goes by the text: it types the user
+name at a `login:` or `Username:` question, and the password at a `Password:` question,
+each once, and only where the question is the last line shown. A device that asks for the
+password alone gets it. A second question for the user name is yours, as is any question
+GCM does not know, such as `Login:` with a capital, once 20 seconds have passed with
+nothing it knows.
 
 ## Reporting a drag or menu problem
 

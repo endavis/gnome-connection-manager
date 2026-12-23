@@ -4440,8 +4440,8 @@ def test_a_failed_connection_shows_why_in_its_tab_against_real_gtk():
 
 # A first connection to a host with a stored password (#214, #216). ssh.expect runs a fake
 # ssh that asks about the host's key and waits for an answer, prints a banner and asks for
-# the password, turning echo off first as ssh does. It reports what it was given rather
-# than the password.
+# the password, opening the terminal and turning echo off first as ssh does. It reports what
+# it was given rather than the password.
 _FAKE_FIRST_CONNECTION = r"""#!/bin/sh
 printf "The authenticity of host 'example.invalid (192.0.2.1)' can't be established.\n"
 printf "ED25519 key fingerprint is SHA256:GCMTESTFINGERPRINT.\n"
@@ -4449,10 +4449,12 @@ printf "Are you sure you want to continue connecting (yes/no/[fingerprint])? "
 read answer
 printf "Warning: Permanently added 'example.invalid' (ED25519) to the list of known hosts.\n"
 printf "GCM-TEST banner: authorised use only\n"
+exec 3</dev/tty
 stty -echo
 printf "me@example.invalid's password: "
-read pw
+read pw <&3
 stty echo
+exec 3<&-
 printf "\nWelcome (answer %s, password %s)\n" "$answer" \
     "$([ "$pw" = not-a-password ] && echo right || echo wrong)"
 """

@@ -15,14 +15,26 @@ script is given the password in its environment, as GCM gives it (#314).
 The script starts gcm-winsize, which passes the tab's size on (#666), so each copy of it
 has the helper beside it, as an install does, unless a test is about a copy without one.
 The helper's own tests are in tests/test_winsize.py.
+
+The script answers a question only while the program is really asking it (#677). The fakes
+give each program a greeting, a banner or a certificate with the word login or password in
+it, and ssh a question of a program it started, such as a jump host's ssh, and the tests see
+what is shown and what is typed: nothing is typed for that text, ssh's own question is
+answered once, and the terminal is the user's as soon as a session has started. A fake ssh
+asks as ssh does: it opens /dev/tty itself, which the script looks for, turns echo off,
+writes the question, reads the answer there and closes it. A value of the host's that begins
+with a dash is typed as it is (#678). Three tests run a real ssh against a real sshd as this
+user, and skip where there is none.
 """
 
 from __future__ import annotations
 
 import fcntl
 import os
+import pwd
 import select
 import shutil
+import socket
 import struct
 import subprocess
 import termios
@@ -33,7 +45,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 import pytest
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Callable, Iterator, Mapping, Sequence
 
 SCRIPT = Path(__file__).resolve().parents[1] / "data" / "scripts" / "ssh.expect"
 HELPER = SCRIPT.parent / "gcm-winsize"
@@ -51,12 +63,26 @@ PROGRAMS = {
     "rdp": (None, ["/v:example.invalid", "/port:3389", "/u:me"]),
 }
 
+
+def _ssh_asks(question: str, into: str = "pw") -> str:
+    """The lines of a fake that asks `question` as ssh does: it opens the terminal itself,
+    turns echo off, writes the question, reads the answer from the terminal into `into`, turns
+    echo on and closes the terminal. The script tells ssh's own question from the question of a
+    program ssh started by which process has the terminal open. `question` may hold \\n and
+    \\r, which the shell writes as a line break."""
+    return (
+        f"exec 3</dev/tty\nstty -echo\nprintf '%b' \"{question}\"\n"
+        f"IFS= read -r {into} <&3\nstty echo\nexec 3<&-\n"
+    )
+
+
 # A first connection: ssh asks about the host's key and waits for an answer, asking again
 # until it gets one it takes, then the banner and the password prompt. The fake reports
 # what it was given, not the password.
 QUESTION = "(yes/no/[fingerprint])? "
 ASKED_AGAIN = "Please type 'yes', 'no' or the fingerprint: "
-FIRST_CONNECTION = r"""
+FIRST_CONNECTION = (
+    r"""
 printf "The authenticity of host 'example.invalid (192.0.2.1)' can't be established.\r\n"
 printf "ED25519 key fingerprint is SHA256:GCMTESTFINGERPRINT.\r\n"
 printf "This key is not known by any other names.\r\n"
@@ -71,14 +97,13 @@ while :; do
 done
 printf "Warning: Permanently added 'example.invalid' (ED25519) to the list of known hosts.\r\n"
 printf "GCM-TEST banner: authorised use only\r\n"
-stty -echo
-printf "me@example.invalid's password: "
-read pw
-stty echo
-printf "\r\nWelcome (answer %s, password %s)\r\n" "$answer" \
+"""
+    + _ssh_asks("me@example.invalid's password: ")
+    + r"""printf "\r\nWelcome (answer %s, password %s)\r\n" "$answer" \
     "$([ "$pw" = not-a-password ] && echo right || echo wrong)"
 exit 0
 """
+)
 
 # telnet's own lines, a banner, then login: and Password:, and a refusal.
 TELNET_LOGIN = r"""
@@ -173,6 +198,10 @@ stty echo
 printf "\r\npassphrase [%s]\r\n" "$phrase"
 exit 0
 """
+
+# What a fake prints of the password it read: whether it was the stored one, never the
+# password itself.
+RIGHT = '"$([ "$pw" = not-a-password ] && echo right || echo wrong)"'
 
 
 class Run(NamedTuple):
@@ -518,8 +547,9 @@ def test_a_slow_connection_still_gets_the_password(tmp_path):
     """While ssh connects, its terminal is canonical with echo, and the script waits on
     for the password, here for 3 s, rather than hand the terminal over."""
     fake = (
-        'sleep 3\nstty -echo\nprintf "me@example.invalid\'s password: "\nread pw\nstty echo\n'
-        'printf "\\r\\nWelcome (password %s)\\r\\n" '
+        "sleep 3\n"
+        + _ssh_asks("me@example.invalid's password: ")
+        + 'printf "\\r\\nWelcome (password %s)\\r\\n" '
         '"$([ "$pw" = not-a-password ] && echo right || echo wrong)"\nexit 0\n'
     )
 
@@ -529,22 +559,307 @@ def test_a_slow_connection_still_gets_the_password(tmp_path):
     assert "Welcome (password right)" in seen, seen
 
 
+# -- ssh answers a question only while ssh is asking one (#677) ---------------
+
+
+def _asks(question: str) -> str:
+    """The rest of a fake ssh that asks `question` as ssh does, reads the password, and says
+    whether it was the stored one."""
+    return _ssh_asks(question) + f'printf "\\r\\nWelcome (password %s)\\r\\n" {RIGHT}\nexit 0\n'
+
+
+# A key login: the session has started, so ssh's terminal is raw, when the server's
+# greeting arrives, and sshd's greeting holds the word login:. The session reports what it
+# was typed, 11 bytes as the answer's.
+KEY_GREETING = r"""
+printf "Authenticated with a key\r\n"
+stty raw -echo
+printf "Last login: Tue Dec 22 18:30:01 2026 from 192.0.2.5\r\n"
+printf "remote$ "
+typed=$(dd bs=1 count=11 2>/dev/null)
+printf "\r\nthe session was typed [%s]\r\n" "$typed"
+exit 0
+"""
+
+
+def test_a_key_login_types_nothing_into_the_session(tmp_path: Path) -> None:
+    """After a login with a key sshd's greeting, `Last login:`, is shown and nothing is typed
+    into the session: ssh has the user from -l, so the script never types it. The script once
+    typed the user name and Enter there, as the line holds `login:` (#677)."""
+    answers = [("remote$ ", b"echo typed\r")]
+
+    code, seen, _ = _run(tmp_path, KEY_GREETING, answers=answers, seconds=10)
+
+    assert code == 0, seen
+    assert "the session was typed [echo typed]" in seen, seen
+    assert seen.count("Last login:") == 1
+    assert PASSWORD not in seen
+
+
+@pytest.mark.parametrize(
+    "greeting",
+    [
+        'printf "Reminder, your password: expires in 3 days\\r\\nremote$ "\n',
+        'printf "Reminder, your password: "\nsleep 0.3\nprintf "expires in 3 days\\r\\nremote$ "\n',
+    ],
+    ids=["a whole line", "a line that stops at the word"],
+)
+def test_a_greeting_with_the_word_password_in_it_is_shown_and_nothing_is_typed(
+    tmp_path: Path, greeting: str
+) -> None:
+    """A greeting with the word password in it, whole or stopping at the word and going on a
+    moment later, is shown, and nothing is typed into the session: once the session has
+    started the terminal is the user's (#677)."""
+    fake = (
+        "stty raw -echo\n"
+        + greeting
+        + 'typed=$(dd bs=1 count=11 2>/dev/null)\nprintf "\\r\\nthe session was typed [%s]\\r\\n" "$typed"\n'
+        "exit 0\n"
+    )
+
+    code, seen, _ = _run(tmp_path, fake, answers=[("remote$ ", b"echo typed\r")], seconds=10)
+
+    assert code == 0, seen
+    assert "the session was typed [echo typed]" in seen, seen
+
+
+def test_a_greeting_in_one_piece_with_the_prompt_is_shown_once(tmp_path: Path) -> None:
+    """The greeting and the session's prompt arrive in one piece: the greeting's lines are
+    shown, the terminal is the user's, and the prompt, which has no line end yet, is shown
+    once."""
+    fake = (
+        "stty raw -echo\n"
+        'printf "Last login: Tue Dec 22 18:30:01 2026 from 192.0.2.5\\r\\nWelcome\\r\\nremote$ "\n'
+        'typed=$(dd bs=1 count=11 2>/dev/null)\nprintf "\\r\\nthe session was typed [%s]\\r\\n" "$typed"\n'
+        "exit 0\n"
+    )
+
+    code, seen, _ = _run(tmp_path, fake, answers=[("remote$ ", b"echo typed\r")], seconds=10)
+
+    assert code == 0, seen
+    assert seen.count("Welcome") == 1
+    assert seen.count("remote$ ") == 1
+    assert "the session was typed [echo typed]" in seen, seen
+
+
+@pytest.mark.parametrize(
+    "banner",
+    [
+        'printf "Authorised use only. Forgotten your password: call the helpdesk.\\r\\n"\nsleep 0.3\n',
+        'printf "Authorised use only. Forgotten your password: "\nsleep 0.4\n'
+        'printf "call the helpdesk.\\r\\n"\n',
+    ],
+    ids=["a whole line", "a line that stops at the word"],
+)
+def test_a_banner_with_the_word_password_in_it_is_shown_and_the_password_is_typed_once_at_the_question(
+    tmp_path: Path, banner: str
+) -> None:
+    """A banner with the word password in it, whole or stopping at the word, is shown as it
+    is while ssh connects with echo on. ssh turns echo off before it writes its question, so
+    the password is typed once, at the question after the banner (#677)."""
+    fake = banner + _asks("me@example.invalid's password: ")
+
+    code, seen, _ = _run(tmp_path, fake, seconds=10)
+
+    assert code == 0, seen
+    assert "Welcome (password right)" in seen, seen
+    assert PASSWORD not in seen
+
+
+@pytest.mark.parametrize("connection", ["ssh", "rdp"])
+def test_a_line_with_the_word_password_in_the_middle_is_shown_and_nothing_is_typed_for_it(
+    tmp_path: Path, connection: str
+) -> None:
+    """The question of ssh and of FreeRDP is the last line that has arrived: a line that goes
+    on after the word password is shown, and nothing is typed for it, with echo off too. The
+    program reads what was typed before the question, which is nothing, and the password is
+    typed at the question that follows."""
+    question = "me@example.invalid's password: " if connection == "ssh" else "Password: "
+    fake = (
+        "exec 3</dev/tty\nstty -echo\n"
+        'printf "Server notice: your password: expires in 3 days\\r\\n"\n'
+        "early=$(timeout --foreground 0.3 dd bs=1 count=1 2>/dev/null)\n"
+        'printf "typed early [%s]\\r\\n" "$early"\n'
+        f'printf "{question}"\nIFS= read -r pw <&3\nstty echo\nexec 3<&-\n'
+        f'printf "\\r\\nWelcome (password %s)\\r\\n" {RIGHT}\nexit 0\n'
+    )
+
+    code, seen, _ = _run(tmp_path, fake, connection, seconds=10)
+
+    assert code == 0, seen
+    assert "typed early []" in seen, seen
+    assert "Welcome (password right)" in seen, seen
+
+
+# -- a program ssh started: a jump host's ssh (#677) ----------------------------
+
+
+def _through_a_jump_host(question: str, asked: int = 1) -> str:
+    """A fake ssh that starts a program on the same terminal before it asks for the host's
+    password, as ssh starts a jump host's ssh: a child process that opens the terminal
+    itself, asks `question` `asked` times, and says what it read. The fake's own process then
+    asks the host's question, says whether the password it read was the stored one, and says
+    what its session was typed in the 0.3 s after."""
+    child = (
+        "(\nn=0\n"
+        f"while [ $n -lt {asked} ]; do\n"
+        'if [ $n -gt 0 ]; then printf "Permission denied, please try again.\\r\\n"; fi\n'
+        + _ssh_asks(question, "jump")
+        + 'printf "\\r\\nthe jump host was given [%s]\\r\\n" "$jump"\n'
+        "n=$((n + 1))\ndone\n)\n"
+    )
+    return (
+        child
+        + _ssh_asks("me@example.invalid's password: ")
+        + f'printf "\\r\\nthe host was given a password that was %s\\r\\n" {RIGHT}\n'
+        "stty raw -echo min 0 time 3\n"
+        "typed=$(dd bs=1 count=64 2>/dev/null)\n"
+        'printf "the session was typed [%s]\\r\\n" "$typed"\nexit 0\n'
+    )
+
+
+@pytest.mark.parametrize(
+    ("question", "waits_for"),
+    [
+        ("\\nPassword: ", "Password: "),
+        ("\\rPassword: ", "Password: "),
+        ("me@example.invalid's password: ", "password: "),
+        ("(jumper@jump.example) Password: ", "Password: "),
+    ],
+    ids=["on two lines", "after a carriage return", "user@host's password", "(user@host) Password"],
+)
+def test_a_question_of_a_program_ssh_started_is_the_users(
+    tmp_path: Path, question: str, waits_for: str
+) -> None:
+    """ssh starts a jump host's ssh on the same terminal, and that asks for its own password
+    first. The question is the user's: it is shown and handed over until Enter, as the host
+    key question is. The stored password is typed once, when ssh itself asks, and nothing is
+    typed into the session after it (#677)."""
+    fake = _through_a_jump_host(question)
+
+    code, seen, _ = _run(tmp_path, fake, answers=[(waits_for, b"jump-pw\r")], seconds=10)
+
+    assert code == 0, seen
+    assert "the jump host was given [jump-pw]" in seen, seen
+    assert "the host was given a password that was right" in seen, seen
+    assert "the session was typed []" in seen, seen
+    assert PASSWORD not in seen
+
+
+def test_a_question_of_a_program_ssh_started_asked_again_is_the_users_again(
+    tmp_path: Path,
+) -> None:
+    """The jump host's ssh asks again after a wrong password, in the same words, and that is
+    the user's again. The stored password is typed once, at ssh's own question."""
+    fake = _through_a_jump_host("jumper@jump.example's password: ", asked=2)
+    answers = [
+        ("jump.example's password: ", b"jump-pw\r"),
+        ("jump.example's password: ", b"jump-pw2\r"),
+    ]
+
+    code, seen, _ = _run(tmp_path, fake, answers=answers, seconds=10)
+
+    assert code == 0, seen
+    assert "the jump host was given [jump-pw]" in seen, seen
+    assert "the jump host was given [jump-pw2]" in seen, seen
+    assert "the host was given a password that was right" in seen, seen
+    assert "the session was typed []" in seen, seen
+
+
+def test_ssh_s_question_is_answered_where_proc_does_not_show_its_files(tmp_path: Path) -> None:
+    """The script looks at ssh's open files in /proc, and where that cannot be read for ssh,
+    here for a program that is executable and not readable, it types the password at ssh's
+    question, and shows nothing of the look."""
+    shell = tmp_path / "shell"
+    shutil.copy(Path("/bin/sh").resolve(), shell)
+    shell.chmod(0o111)
+    body = tmp_path / "body.sh"
+    body.write_text(_asks("me@example.invalid's password: "))
+
+    code, seen, _ = _run(tmp_path, f"exec {shell} {body}\n", seconds=10)
+
+    assert code == 0, seen
+    assert "Welcome (password right)" in seen, seen
+    assert "while executing" not in seen, seen
+
+
+# -- the terminal is the user's as soon as the session has greeted (#677) -----
+
+
+# The session has started, ssh's terminal is raw, and the server's greeting is its first line.
+# The session then waits for one byte for 0.7 s and no longer, by the terminal's own timeout
+# (min 0 time 7), which no dd or shell has to implement: a byte typed at the greeting is read
+# only where the script hands the terminal over within that.
+GREETS_THEN_WAITS = r"""
+stty raw -echo min 0 time 7
+printf "Welcome to example.invalid\r\n"
+got=$(dd bs=1 count=1 2>/dev/null)
+printf "the session got [%s]\r\n" "$got"
+exit 0
+"""
+
+
+def _banner_of(lines: int) -> str:
+    """The commands of a fake that prints a pre-login text of this many lines."""
+    return (
+        f"i=0\nwhile [ $i -lt {lines} ]; do "
+        'printf "banner line %s of the pre-login text\\r\\n" $i; i=$((i+1)); done\n'
+    )
+
+
+def test_a_session_is_the_users_as_soon_as_it_greets(tmp_path: Path) -> None:
+    """The greeting is the session's first line: the terminal is the user's as soon as it
+    arrives, so a byte typed at the greeting reaches the session within 0.7 s."""
+    code, seen, _ = _run(tmp_path, GREETS_THEN_WAITS, answers=[("Welcome to", b"x")], seconds=10)
+
+    assert code == 0, seen
+    assert "the session got [x]" in seen, seen
+
+
+def test_a_long_banner_costs_few_looks_and_still_gets_the_password(tmp_path: Path) -> None:
+    """A banner of 40,000 lines is shown whole once, few looks are made at ssh's terminal, a
+    look being a program, stty, and the password is typed at the question after it. An stty
+    first in the PATH counts the looks, which are `stty -a`, and runs the real one for
+    everything else, the script's own and the fake's among it."""
+    stty = shutil.which("stty")
+    assert stty, "stty is not installed"
+    shim = tmp_path / "bin" / "stty"
+    shim.parent.mkdir()
+    looks = tmp_path / "looks"
+    shim.write_text(
+        f'#!/bin/sh\ncase "$*" in -a) echo look >> "{looks}" ;; esac\nexec {stty} "$@"\n'
+    )
+    shim.chmod(0o755)
+    fake = _banner_of(40000) + _asks("me@example.invalid's password: ")
+    environment = {"PATH": f"{shim.parent}{os.pathsep}{os.environ['PATH']}"}
+
+    code, seen, _ = _run(tmp_path, fake, seconds=60, env=environment)
+
+    made = looks.read_text().count("look") if looks.exists() else 0
+    assert code == 0, seen[-300:]
+    assert "Welcome (password right)" in seen, seen[-300:]
+    assert seen.count("banner line") == 40000
+    # A look at every chunk is 408 to 412. The script's are 9 to 17 when the machine is idle,
+    # and up to 109 with eight runs at once on four CPUs, where the longest wait between
+    # looks, 100 ms, adds to them.
+    assert made < 250, f"{made} looks at ssh's terminal"
+
+
 # -- the password, which GCM gives in the environment (#314) -----------------
 
 # ssh asking for the password after a banner and a second, up to three times as it does
 # by default, then a session that reads a line. It says how many characters each try it
 # refused had, never what, and what the session read.
-PASSWORD_TRIES = r"""
+PASSWORD_TRIES = (
+    r"""
 printf "GCM-TEST banner\r\n"
 sleep 1
 n=0
 while [ $n -lt 3 ]; do
     n=$((n+1))
-    stty -echo
-    printf "me@example.invalid's password: "
-    read pw
-    stty echo
-    printf "\r\n"
+"""
+    + _ssh_asks("me@example.invalid's password: ")
+    + r"""    printf "\r\n"
     if [ "$pw" = not-a-password ]; then
         printf "accepted on try %s\r\nremote$ " $n
         read line
@@ -555,6 +870,7 @@ while [ $n -lt 3 ]; do
 done
 exit 255
 """
+)
 
 
 @pytest.mark.parametrize(("typed", "read"), [(b"\r", ""), (b"ls", "ls")])
@@ -582,8 +898,8 @@ def test_a_password_is_typed_with_its_spaces(monkeypatch, tmp_path, connection, 
     the spaces off itself."""
     monkeypatch.setitem(globals(), "PASSWORD", password)
     fake = (
-        'stty -echo\nprintf "me@example.invalid\'s password: "\nIFS= read -r pw\nstty echo\n'
-        f'if [ "$pw" = \'{password}\' ]; then printf "\\r\\nright\\r\\n"; '
+        _ssh_asks("me@example.invalid's password: ")
+        + f'if [ "$pw" = \'{password}\' ]; then printf "\\r\\nright\\r\\n"; '
         'else printf "\\r\\nwrong\\r\\n"; fi\nexit 0\n'
     )
 
@@ -610,8 +926,7 @@ def test_a_session_after_the_password_gets_the_tabs_size(tmp_path):
     session reads its size once that is not the 24 by 80 the tab started with, which is
     the helper's first copy, which the pause delays, however busy the machine is."""
     fake = (
-        'stty -echo\nprintf "me@example.invalid\'s password: "\nread pw\nstty echo\n'
-        'printf "\\r\\nremote$ "\nread line\nn=0\n'
+        _ssh_asks("me@example.invalid's password: ") + 'printf "\\r\\nremote$ "\nread line\nn=0\n'
         'while [ "$(stty size)" = "24 80" ] && [ "$n" -lt 200 ]; do sleep 0.05; n=$((n + 1)); done\n'
         'printf "\\r\\nsize [%s]\\r\\n" "$(stty size)"\nexit 0\n'
     )
@@ -790,6 +1105,100 @@ def test_a_prompt_the_script_does_not_know_is_shown_at_once(tmp_path):
     assert answered_at and answered_at[0] < 2.5, answered_at
 
 
+# -- telnet answers each question once, at the end of what has arrived (#677) --
+
+# A banner with login: and password: in its sentences, a pause, then the two questions.
+TELNET_BANNER = (
+    r"""
+printf "Trying 192.0.2.1...\r\nConnected to example.invalid.\r\n"
+printf "Please give your login: name and password: as issued.\r\n\r\n"
+sleep 0.2
+printf "login: "
+read user
+stty -echo
+printf "Password: "
+read pw
+stty echo
+printf "\r\nuser [%s] password %s\r\n" "$user" """
+    + RIGHT
+    + "\nexit 0\n"
+)
+
+
+def test_a_telnet_banner_with_login_and_password_in_it_is_shown_and_each_question_answered_once(
+    tmp_path: Path,
+) -> None:
+    """A banner with login: and password: in its sentences is shown as it is. The user name is
+    typed once, at the login: question, and the password once, at the Password: question:
+    each ends what has arrived (#677)."""
+    code, seen, _ = _run(tmp_path, TELNET_BANNER, "telnet", seconds=10)
+
+    assert code == 0, seen
+    assert "user [me] password right" in seen, seen
+    assert PASSWORD not in seen
+
+
+def test_a_telnet_question_followed_by_a_colour_or_cursor_move_is_answered(tmp_path: Path) -> None:
+    """A device can set a colour or move the cursor after its question: the script allows for
+    terminal control sequences after the words, and types the user name and the password at
+    the questions. That is allowed for, and was not measured with a real device."""
+    fake = (
+        r"""
+printf "Trying 192.0.2.1...\r\nConnected\r\n\r\n"
+printf "login: \033[24;11H"
+read user
+stty -echo
+printf "Password: \033[0m"
+read pw
+stty echo
+printf "\r\nuser [%s] password %s\r\n" "$user" """
+        + RIGHT
+        + "\nexit 0\n"
+    )
+
+    code, seen, _ = _run(tmp_path, fake, "telnet", seconds=10)
+
+    assert code == 0, seen
+    assert "user [me] password right" in seen, seen
+
+
+def test_a_telnet_device_that_asks_only_for_a_password_gets_it(tmp_path: Path) -> None:
+    """The two questions are answered independently: a device that asks for a password alone
+    gets it."""
+    fake = (
+        r"""
+printf "Trying 192.0.2.1...\r\nConnected\r\n\r\n"
+stty -echo
+printf "Password: "
+read pw
+stty echo
+printf "\r\npassword %s\r\n" """
+        + RIGHT
+        + "\nexit 0\n"
+    )
+
+    code, seen, _ = _run(tmp_path, fake, "telnet", seconds=10)
+
+    assert code == 0, seen
+    assert "password right" in seen, seen
+    assert PASSWORD not in seen
+
+
+def test_a_second_telnet_login_question_is_the_users(tmp_path: Path) -> None:
+    """The user name is typed once. A device that asks for it again, after a name it refused,
+    gets the user's answer, as ssh's second password question does."""
+    fake = (
+        'printf "login: "\nread first\nprintf "login: "\nread second\n'
+        'printf "\\r\\nfirst [%s] second [%s]\\r\\n" "$first" "$second"\nexit 0\n'
+    )
+    answers = [("login: ", b""), ("login: ", b"someone\n")]
+
+    code, seen, _ = _run(tmp_path, fake, "telnet", answers=answers, seconds=10, telnet_timeout=5)
+
+    assert code == 0, seen
+    assert "first [me] second [someone]" in seen, seen
+
+
 # -- FreeRDP (#225) ----------------------------------------------------------
 
 
@@ -868,3 +1277,225 @@ def test_freerdp_gets_its_arguments_as_given(tmp_path):
 
     assert code == 0
     _in_order(seen, "[/v:example.invalid]", "[/port:3389]", "[/u:CORP\\me]", "[/t:A B]")
+
+
+# A certificate with the word Password: in it, in the middle of a line and at the end of one,
+# where the output stops for 0.4 s, with echo on as FreeRDP's terminal has it until FreeRDP
+# reads the password. The question about the certificate and the one about the domain are
+# read with echo on too.
+RDP_CERTIFICATE_WITH_WORDS = (
+    r"""
+printf "Certificate details for example.invalid:3389 (RDP-Server):\r\n"
+printf "\tCommon Name: example.invalid\r\n"
+printf "\tIssuer: CN = Password: Reset Authority\r\n"
+printf "\tSubject: CN = example.invalid, OU = Password: "
+sleep 0.4
+printf "\r\n\tThumbprint:  GCM:TEST:THUMBPRINT\r\n"
+printf "Do you trust the above certificate? (Y/T/N) "
+read answer
+printf "\r\nDomain:          "
+read domain
+stty -echo
+printf "\r\n\r\nPassword:        "
+read pw
+stty echo
+printf "\r\nconnected (answer %s, domain [%s], password %s)\r\n" "$answer" "$domain" """
+    + RIGHT
+    + "\nexit 0\n"
+)
+
+
+def test_an_rdp_certificate_with_the_word_password_in_it_is_shown_and_the_password_is_typed_once(
+    tmp_path: Path,
+) -> None:
+    """A certificate with the word Password: in it, in the middle of a line and at the end of
+    one, is shown as it is, and so are the question about the certificate and the one about
+    the domain. The password is typed once, where FreeRDP asks for it with what is typed
+    hidden (#677)."""
+    code, seen, _ = _run(
+        tmp_path,
+        RDP_CERTIFICATE_WITH_WORDS,
+        "rdp",
+        answers=[(RDP_QUESTION, b"Y\r")],
+        seconds=10,
+    )
+
+    assert code == 0, seen
+    assert "connected (answer Y, domain [], password right)" in seen, seen
+    assert PASSWORD not in seen
+
+
+# -- values of the host's that begin with a dash (#678) ------------------------
+
+
+@pytest.mark.parametrize("connection", ["ssh", "telnet", "rdp"])
+def test_a_value_that_begins_with_a_dash_is_typed(tmp_path: Path, connection: str) -> None:
+    """A stored password such as -made-up-pw and a Telnet user name such as -me are typed as
+    they are: a value that begins with a dash stopped the script with `bad flag` (#678)."""
+    question = "me@example.invalid's password: " if connection == "ssh" else "Password: "
+    fake = (
+        ('printf "login: "\nread user\n' if connection == "telnet" else "")
+        + _ssh_asks(question)
+        + 'printf "\\r\\nuser [%s] password %s\\r\\n" "$user" '
+        + '"$([ "$pw" = -made-up-pw ] && echo right || echo wrong)"\nexit 0\n'
+    )
+    arguments = ["-l", "-me", "example.invalid", "23"] if connection == "telnet" else None
+
+    code, seen, _ = _run(
+        tmp_path,
+        fake,
+        connection,
+        seconds=10,
+        env={"GCM_PASSWORD": "-made-up-pw"},
+        arguments=arguments,
+    )
+
+    assert "bad flag" not in seen, seen
+    assert code == 0, seen
+    assert "password right" in seen, seen
+    if connection == "telnet":
+        assert "user [-me]" in seen, seen
+
+
+# -- a real ssh and a real sshd (#677) ---------------------------------------------
+
+SSHD = shutil.which(
+    "sshd", path=os.pathsep.join([os.environ.get("PATH", ""), "/usr/sbin", "/sbin"])
+)
+SSH = shutil.which("ssh")
+SSH_KEYGEN = shutil.which("ssh-keygen")
+needs_sshd = pytest.mark.skipif(
+    not (SSHD and SSH and SSH_KEYGEN), reason="needs ssh, ssh-keygen and sshd"
+)
+
+
+class Server(NamedTuple):
+    port: int
+    log: Path
+    ssh: str  # the text of a fake ssh that runs the installed one, told to read the test's own file
+
+
+def _free_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return int(probe.getsockname()[1])
+
+
+@pytest.fixture
+def start_sshd(tmp_path: Path) -> Iterator[Callable[..., Server]]:
+    """sshd as this user on 127.0.0.1, and an ssh that reads a configuration of the test's
+    only: measured, ssh -F still reads the default keys in ~/.ssh unless it is given an
+    IdentityFile and told IdentitiesOnly. The server's command greets, waits 1.5 s, and says
+    what was typed meanwhile. An sshd that is not root's checks no password, and logs each as
+    failed. `banner` is what sshd shows before the login, and `key` the one ssh offers: `good`
+    is accepted, `other` is not."""
+    servers: list[subprocess.Popen[bytes]] = []
+
+    def start(greeting: str, banner: str | None = None, key: str = "good") -> Server:
+        root = tmp_path / "sshd"
+        root.mkdir(mode=0o700)
+        for name in ("hostkey", "good", "other"):
+            subprocess.run(
+                ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(root / name)], check=True
+            )
+        shutil.copy(root / "good.pub", root / "authorized_keys")
+        (root / "greeting.txt").write_text(greeting + "\n")
+        greeter = root / "greeter.sh"
+        greeter.write_text(
+            f"#!/bin/sh\ncat {root}/greeting.txt\n"
+            "typed=$(timeout 1.5 dd bs=64 count=1 2>/dev/null)\n"
+            "printf 'the remote command read: [%s]\\n' \"$typed\"\n"
+        )
+        greeter.chmod(0o755)
+        banner_line = ""
+        if banner is not None:
+            (root / "banner.txt").write_text(banner)
+            banner_line = f"Banner {root}/banner.txt\n"
+        (root / "ssh_config").write_text(
+            f"Host *\n  UserKnownHostsFile {root}/known_hosts\n  GlobalKnownHostsFile /dev/null\n"
+            f"  StrictHostKeyChecking no\n  IdentitiesOnly yes\n  IdentityAgent none\n"
+            f"  IdentityFile {root}/{key}\n  NumberOfPasswordPrompts 1\n"
+        )
+        log = root / "sshd.log"
+        # Another worker can take the port between its choosing and sshd binding it.
+        for _attempt in range(5):
+            port = _free_port()
+            (root / "sshd_config").write_text(
+                f"Port {port}\nListenAddress 127.0.0.1\nHostKey {root}/hostkey\n"
+                f"PidFile {root}/sshd.pid\nAuthorizedKeysFile {root}/authorized_keys\n"
+                "UsePAM no\nStrictModes no\nPasswordAuthentication yes\n"
+                f"KbdInteractiveAuthentication no\nForceCommand {greeter}\n{banner_line}"
+            )
+            with log.open("w") as out:
+                server = subprocess.Popen(
+                    [str(SSHD), "-D", "-e", "-f", str(root / "sshd_config")],
+                    stdout=out,
+                    stderr=subprocess.STDOUT,
+                )
+            servers.append(server)
+            deadline = time.monotonic() + 10
+            while server.poll() is None and time.monotonic() < deadline:
+                try:
+                    socket.create_connection(("127.0.0.1", port), 1).close()
+                    break
+                except OSError:
+                    time.sleep(0.05)
+            if server.poll() is None:
+                break
+        else:
+            pytest.fail(f"sshd did not start: {log.read_text()}")
+        return Server(port, log, f'exec {SSH} -F {root}/ssh_config "$@"\n')
+
+    yield start
+    for server in servers:
+        if server.poll() is None:
+            server.terminate()
+        server.wait(timeout=10)
+
+
+@needs_sshd
+@pytest.mark.parametrize(
+    "greeting",
+    [
+        "Last login: Tue Dec 22 18:30:01 2026 from 192.0.2.5",
+        "Reminder, your password: expires in 3 days",
+    ],
+    ids=["Last login", "a password mentioned"],
+)
+def test_a_real_ssh_session_is_typed_nothing(
+    tmp_path: Path, start_sshd: Callable[..., Server], greeting: str
+) -> None:
+    """A real ssh logs in with a key, and the server's command greets with `Last login:` or
+    with a line that has the word password in it, then reads what was typed. The greeting is
+    shown and the command reads nothing. -T is among the host's arguments, as a host can
+    have it: an sshd that is not root's cannot give a login a terminal (#677)."""
+    server = start_sshd(greeting)
+    user = pwd.getpwuid(os.getuid()).pw_name
+    arguments = ["-l", user, "-p", str(server.port), "-T", "127.0.0.1"]
+
+    code, seen, _ = _run(tmp_path, server.ssh, arguments=arguments, seconds=30)
+
+    assert code == 0, seen
+    assert greeting in seen, seen
+    assert "the remote command read: []" in seen, seen
+
+
+@needs_sshd
+def test_a_real_ssh_gets_the_password_once_at_its_question(
+    tmp_path: Path, start_sshd: Callable[..., Server]
+) -> None:
+    """sshd shows a banner with the word password in it and no newline at its end, so ssh's
+    question follows it on the same line. The key ssh offers is not accepted, so ssh asks:
+    the password is typed once, at the question, and sshd's log has one failed attempt. The
+    banner is shown, and the password is not."""
+    banner = "Authorised use only. Forgotten your password: call the helpdesk."
+    server = start_sshd("unused", banner=banner, key="other")
+    user = pwd.getpwuid(os.getuid()).pw_name
+    arguments = ["-l", user, "-p", str(server.port), "127.0.0.1"]
+
+    code, seen, _ = _run(tmp_path, server.ssh, arguments=arguments, seconds=30)
+
+    assert code == 255, seen
+    assert banner in seen, seen
+    assert PASSWORD not in seen
+    assert server.log.read_text().count("Failed password for") == 1, server.log.read_text()
