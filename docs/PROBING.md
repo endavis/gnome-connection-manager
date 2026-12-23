@@ -38,7 +38,9 @@ log was not kept (#495).
   its display, `":N"`, or None, and `stop(process)` ends it. `doit app_sandbox --xvfb` uses
   them (#509). It waits for the server's abstract socket, the only one an Xvfb gets under
   WSLg, which mounts `/tmp/.X11-unix` read-only, and counts the display as its own only
-  once the lock file names its process.
+  once the lock file names its process. The server also ends with the process that called
+  `start()`, killed or not (#628), so keep that process running while the probe uses the
+  display: a script that calls `start()` and exits takes its display with it.
 - **Keep the probe off the desktop.** Give it `DISPLAY=:N` and `GDK_BACKEND=x11`, and unset
   `WAYLAND_DISPLAY`, `GDK_SCALE` and `GDK_DPI_SCALE`: GTK prefers Wayland whenever
   `WAYLAND_DISPLAY` is set. `GDK_BACKEND=x11` is not optional: measured with GTK 3.24.52,

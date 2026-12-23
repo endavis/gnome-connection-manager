@@ -109,7 +109,8 @@ Notes for future coding agents working on Gnome Connection Manager (GCM).
   checks that the Makefile installs every script here executable. Notes: its comments.
 - `data/style.css`, `data/icon.png`, `data/ui/donate.gif` – assets.
 - `tests/` – the automated suite (see below). `tests/conftest.py` stubs all of `gi`;
-  `tests/xdisplay.py` starts an Xvfb of a run's own, `doit app_sandbox --xvfb` too (#509).
+  `tests/xdisplay.py` starts an Xvfb of a run's own, `doit app_sandbox --xvfb` too (#509);
+  it ends with the process that started it, killed or not (#628).
 - `lang/` – gettext `.po` sources and compiled `.mo` files under
   `<lang>/LC_MESSAGES/gcm-lang.mo`, for de, es, fr, it, ko, pl, pt and ru. English has none:
   the msgids are English (ADR-0003, #390). Notes: `docs/design/translations.md`, a conflict in a rebase too.
@@ -142,7 +143,7 @@ Notes for future coding agents working on Gnome Connection Manager (GCM).
   Mounted tab. Written because the only account of folders was `docs/SPEC.md`, which
   specifies a Qt port that is not being built (#193).
 - Every setting Preferences draws a control for must be named in one of those two, by its
-  `gcm.conf` key or by its label. `tests/test_docs.py` enforces both directions now:
+  `gcm.conf` key or by its label, in bold. `tests/test_docs.py` enforces both directions:
   guide to code, and code to guide against `UNDOCUMENTED_SETTINGS`, whose entries each
   carry a reason. Four settings had shipped with a control and no mention anywhere before
   the second direction existed.
@@ -246,9 +247,8 @@ flakiness unless asked.
   clean run exited 1 and printed nothing. So `tests/conftest.py` keeps the real `gi` out
   of mutmut's process, and a selected test that wants it asks with
   `pytest.importorskip("gi")`, which the same test checks. Nor does that process get an
-  Xvfb, or keep a display at all: mutmut ends a mutant that runs too long with SIGXCPU,
-  then SIGKILL, so `pytest_unconfigure` never stopped one, and each such mutant left its
-  Xvfb running (#341). A pytest that a selected test starts has no mutmut in it, and
+  Xvfb, or keep a display at all: nothing there draws, and each mutant's run would start one
+  (#341). A pytest that a selected test starts has no mutmut in it, and
   starts an Xvfb of its own. A test that reads the source
   rather than running it sees every mutant at once, and is left out or deselected there.
   The test file is GCM's own: the template's, which a sync offers, checks the template's

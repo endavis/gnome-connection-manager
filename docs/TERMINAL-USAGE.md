@@ -564,6 +564,15 @@ status-bar = true
 
 Edit that with GCM closed.
 
+### The window's title
+
+**Title**, on the General tab of Preferences, is what the title of the main window and of a
+[console window](#a-console-in-a-window-of-its-own) starts with: `Gnome Connection Manager`
+until you change it. The name of the tab the window shows follows it, as in
+`Gnome Connection Manager - web-01`. A console window is always titled so. The main window
+is titled so only while **Dynamic title**, on the same tab, is ticked. Unticked, as it is by
+default, neither the tab nor **Title** changes the main window's title.
+
 ## Finding a console among many
 
 Once the tabs stop fitting, the tab strip grows arrows and most of your sessions are off

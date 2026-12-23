@@ -3,10 +3,14 @@
 Lives in `tests/`, not `tools/` or `utils/`: `tests/conftest.py` imports it, and mutmut's
 copy of the tree has no `tools/`, while `utils/` would ship in the package and be mutated
 where no Xvfb runs. `tools/doit/gcm.py` imports it lazily.
+
+It imports only the standard library: three tests copy it alone into a scratch folder, beside
+a copy of `tests/conftest.py`, to run a pytest of their own.
 """
 
 from __future__ import annotations
 
+import os
 import shutil
 import socket
 import subprocess  # nosec B404  # runs Xvfb
@@ -59,6 +63,54 @@ def holder(lock: Path) -> int | None:
         return None
 
 
+# What `end_with_parent` has `sh` run, with the pid of the process that must still be its
+# parent as `$0` and the command as `$@`: go on only while that process is, then become the
+# command.
+IF_STILL_ITS_CHILD = 'test "$PPID" = "$0" || exit 1; exec "$@"'
+
+
+def end_with_parent(argv: list[str], parent: int | None = None) -> list[str]:
+    """`argv`, wrapped so that the kernel ends its program with the process that started it (#628).
+
+    A pytest ended by SIGKILL, or by the OOM killer, never reached `pytest_unconfigure`, and a
+    SIGKILL of doit runs no handler either, so an Xvfb stayed up with its lock and its display
+    number. The command is now `setpriv --pdeathsig=TERM`, util-linux's, which has the kernel
+    send its program a SIGTERM when its parent ends; then `sh -c IF_STILL_ITS_CHILD <parent>`;
+    then `argv`. Each execs the next, so `Popen` gives the pid of the command's own program,
+    which `start()` compares with the lock file. Measured, a program that printed its own pid
+    printed `Popen`'s in 20 of 20 starts.
+
+    The signal is TERM, not KILL, as KILL runs no clean-up: after a parent's SIGKILL an Xvfb
+    given KILL left its /tmp/.X<n>-lock and its socket in 6 of 6 rounds, and one given TERM in
+    0 of 6. A SIGTERM in an Xvfb's first moments can still leave its lock, as `give_up` says
+    (#568).
+
+    `sh` is there for the moment before `setpriv` has asked, as the kernel signals only a child
+    that has asked by the time its parent ends. With `setpriv` alone, a parent SIGKILLed the
+    instant `Popen` returned left the child running in 29 of 200 starts (Python 3.12.3, and
+    util-linux 2.39.3 and 2.41.3 alike). `sh` finds that its parent is no longer the process
+    named in `$0` and exits: 0 of 200 were left.
+
+    The signal follows the thread that started the child, not the process: a child whose
+    starting thread ended while the process went on was ended with it, measured. Every caller
+    of `start()` is on its process's main thread, those of xdist's workers included.
+
+    Not `preexec_fn`, which can ask for the same signal: it left none of 200 running either,
+    but it runs Python between fork and exec, which subprocess's documentation calls unsafe
+    beside threads, and xdist's workers have two OS threads.
+
+    Where `setpriv` is not installed `argv` comes back as it is, and the server ends only
+    through `stop()`. `parent` is the process the command must be a child of: this one unless a
+    test names another, to see that the command then runs nothing.
+    """
+    setpriv = shutil.which("setpriv")
+    if setpriv is None:
+        return argv
+    started_by = str(os.getpid() if parent is None else parent)
+    ends_with_it = [setpriv, "--pdeathsig=TERM", "--", "/bin/sh", "-c", IF_STILL_ITS_CHILD]
+    return [*ends_with_it, started_by, *argv]
+
+
 def start(size: str = SCREEN) -> tuple[subprocess.Popen[bytes], str] | None:
     """Spawn an Xvfb of this run's own and return (process, ":N"), or None.
 
@@ -71,6 +123,9 @@ def start(size: str = SCREEN) -> tuple[subprocess.Popen[bytes], str] | None:
 
     An attempt it gives up on ends through `give_up`, not a bare kill: a lock left behind
     would make `free_number()` skip that number from then on (#568).
+
+    The server ends with the process that started it, however that ends (`end_with_parent`,
+    #628), so the caller must be a thread that lasts as long as the display is needed.
     """
     xvfb = shutil.which("Xvfb")
     if xvfb is None:
@@ -81,7 +136,7 @@ def start(size: str = SCREEN) -> tuple[subprocess.Popen[bytes], str] | None:
             break
         try:
             process = subprocess.Popen(  # nosec B603
-                [xvfb, f":{number}", "-screen", "0", size, "-nolisten", "tcp"],
+                end_with_parent([xvfb, f":{number}", "-screen", "0", size, "-nolisten", "tcp"]),
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )

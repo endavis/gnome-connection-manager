@@ -70,6 +70,20 @@ the git log.
   `_()`, from the start-up functions of `app.py` and from `main.py`, `__main__.py` and
   `utils/wslg.py`, and on a write to standard error outside them that nobody has listed
   (#639).
+- **A killed test run no longer leaves its Xvfb running.** For developers only. A pytest ended
+  by `kill -9`, or by the OOM killer, never reached `pytest_unconfigure`, so the Xvfb the suite
+  had started stayed up, with its lock file and its display number. So did the Xvfb of
+  `doit app_sandbox --xvfb` when doit was killed, and that of a `doit docs_screenshot` whose
+  doit alone got a SIGTERM. Each Xvfb now ends with the process that started it, however that
+  process ends: `tests/xdisplay.py` starts it through `setpriv --pdeathsig=TERM`, from
+  util-linux, and an `sh` that checks the parent is still there, for one that ended before
+  `setpriv` asked. Tests kill a pytest, plain and under `-n 2`, and a doit, and find no server
+  and no lock left. Where `setpriv` is not installed the Xvfb starts as it did. A script of
+  your own that calls `start()` has its display only while it runs (#628).
+- **The guide says what Title does.** Preferences' **Title** was named in neither guide.
+  `docs/TERMINAL-USAGE.md` now says that it begins a window's title, that a console window
+  always shows it followed by the tab's name, and that the main window shows it only while
+  **Dynamic title** is ticked, which it is not by default (#628).
 - **A search for text with a non-ASCII character, and Copy Address on such an address, cut the
   text short.** Both told VTE or GTK the text's length in characters, where they count bytes.
   A search for `búsqueda` was a search for `búsqued`, which `búsquedo` contains too, one for
