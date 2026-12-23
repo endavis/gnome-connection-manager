@@ -26,6 +26,7 @@ right after a rename.
 from __future__ import annotations
 
 import configparser
+import contextlib
 import json
 import secrets
 
@@ -327,13 +328,17 @@ class HostUtils:
             return default
 
     @staticmethod
-    def load_host_from_ini(cp, section, pwd, *, legacy=False):
+    def load_host_from_ini(cp, section, pwd, *, legacy=False, also: str | None = None):
         """Read one host. `pwd` and `legacy` are the caller's to supply.
 
         They used to be defaulted here from `get_password()` and `conf.VERSION`, both of
         which live in app.py -- the two couplings that kept this out of utils/ (#138).
         `conf.VERSION` speaks for gcm.conf, whose hosts these are: an export's are read by
         `load_host_from_export`.
+
+        `also` is a second passphrase, tried where `pwd` does not read the password: for one
+        stored while GCM had no key file (#599). It reads AES only, never XOR, whose reading
+        nothing checks.
         """
         group = cp.get(section, "group")
         name = cp.get(section, "name")
@@ -347,6 +352,9 @@ class HostUtils:
             password = crypto.decrypt(pwd, stored, legacy=legacy)
         except crypto.DecryptionError:
             password, unread = "", stored
+            if also is not None:
+                with contextlib.suppress(crypto.DecryptionError):
+                    password, unread = crypto.decrypt(also, stored), ""
         description = HostUtils.get_val(cp, section, "description", "")
         private_key = HostUtils.get_val(cp, section, "private_key", "")
         port = HostUtils.get_val(cp, section, "port", "22")
@@ -448,19 +456,25 @@ class HostUtils:
         return host
 
     @staticmethod
-    def save_host_to_ini(cp, section, host, pwd, *, keep_unread: bool = True):
+    def save_host_to_ini(
+        cp, section, host, pwd, *, keep_unread: bool = True, stored: str | None = None
+    ):
         """Write one host. `pwd` is the caller's to supply, as for load_host_from_ini.
 
         A password that could not be read is written back as the file had it, until one is
         typed (#598). An export passes `keep_unread` False and gets none: its passwords are
-        encrypted with its own, and this text is not.
+        encrypted with its own, and this text is not. `stored`, where given, is the `pass` line
+        as it is, for a save while GCM has no key to encrypt with: `pwd` and the host's
+        password are not used then (#599).
         """
         cp.set(section, "group", host.group)
         cp.set(section, "name", host.name)
         cp.set(section, "description", host.description)
         cp.set(section, "host", host.host)
         cp.set(section, "user", host.user)
-        if host.unread_pass and not host.password:
+        if stored is not None:
+            cp.set(section, "pass", stored)
+        elif host.unread_pass and not host.password:
             cp.set(section, "pass", host.unread_pass if keep_unread else "")
         else:
             cp.set(section, "pass", crypto.encrypt(pwd, host.password))
@@ -473,9 +487,9 @@ class HostUtils:
         # stripped from an end, they are written exactly as well, for a GCM that knows to
         # read that first (#243). Under a name with no dot, as an option with one is a
         # connection type's setting.
-        stored = legacy_commands(host.commands)
-        cp.set(section, "commands", stored)
-        if read_legacy_commands(stored.strip()) != host.commands:
+        commands = legacy_commands(host.commands)
+        cp.set(section, "commands", commands)
+        if read_legacy_commands(commands.strip()) != host.commands:
             cp.set(section, "commands-json", json.dumps(host.commands, ensure_ascii=False))
         cp.set(section, "keepalive", host.keep_alive)
         cp.set(section, "font-color", host.font_color)

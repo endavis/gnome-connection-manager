@@ -761,12 +761,6 @@ msgstr "Debe instalar expect"
 msgid "Install it with: {}"
 msgstr "Instálelo con: {}"
 
-msgid "Error trying to open key_file"
-msgstr "Error al intentar abrir key_file"
-
-msgid "Error initialising key_file"
-msgstr "Error al inicializar key_file"
-
 msgid "System doesn't support transparency"
 msgstr "El sistema no admite transparencia"
 
@@ -1106,11 +1100,26 @@ msgstr "GCM no se está ejecutando en X11, así que FreeRDP muestra el escritori
 msgid "WSLg could not open the shared memory it draws windows through, so GCM's window may stay blank, its title starting with [WARN:COPY MODE]. Run `wsl --shutdown` in Windows, then start GCM again. See docs/WSL-SETUP.md, 'When something goes wrong'."
 msgstr "WSLg no pudo abrir la memoria compartida con la que dibuja las ventanas, por lo que la ventana de GCM puede quedar en blanco, con un título que empieza por [WARN:COPY MODE]. Ejecute `wsl --shutdown` en Windows y luego inicie GCM de nuevo. Consulte docs/WSL-SETUP.md, 'When something goes wrong'."
 
+msgid "GCM cannot use its key file, so it cannot store passwords."
+msgstr "GCM no puede usar su archivo de clave, así que no puede guardar contraseñas."
+
+msgid "Each password in gcm.conf stays as it is, and GCM connects without those it cannot read. A password you type works until GCM closes."
+msgstr "Cada contraseña de gcm.conf se conserva tal como está, y GCM se conecta sin las que no puede leer. Una contraseña que usted ingrese funciona hasta que se cierre GCM."
+
+msgid "Close GCM, then correct the file, such as its permissions. If it is empty or is not a key, move it away instead: GCM makes a new key when it starts."
+msgstr "Cierre GCM y luego corrija el archivo, por ejemplo sus permisos. Si está vacío o no es una clave, en vez de corregirlo, muévalo a otro lugar: GCM crea una clave nueva al iniciarse."
+
+msgid "The file is empty"
+msgstr "El archivo está vacío"
+
+msgid "The file is not text"
+msgstr "El archivo no es texto"
+
 msgid "Some stored passwords could not be read, so GCM connects to these hosts without one."
 msgstr "No se pudieron leer algunas contraseñas guardadas, así que GCM se conecta a estos servidores sin contraseña."
 
-msgid "GCM reads them with your login name and the key in {file}. If either has changed or is missing, put it right and start GCM again."
-msgstr "GCM las lee con su nombre de usuario y la clave de {file}. Si alguno cambió o falta, corríjalo e inicie GCM de nuevo."
+msgid "GCM reads them with your login name and the key in {file}. One of the two may have changed: where there is no key file, GCM makes a new one. If you have the old file, close GCM, put it in place of the new one and start GCM again. Passwords stored since then have to be typed again."
+msgstr "GCM las lee con su nombre de usuario y la clave de {file}. Puede que uno de los dos haya cambiado: donde no hay archivo de clave, GCM crea uno nuevo. Si tiene el archivo anterior, cierre GCM, colóquelo en lugar del nuevo e inicie GCM de nuevo. Las contraseñas guardadas desde entonces deben ingresarse de nuevo."
 
 msgid "They are not encrypted with the password you gave, as where two exports were merged into one file."
 msgstr "No están cifradas con la contraseña que usted ingresó, como cuando se unieron dos exportaciones en un solo archivo."

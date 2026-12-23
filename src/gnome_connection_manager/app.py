@@ -941,10 +941,11 @@ def try_save(controller: "Wmain") -> str | None:
     """Save gcm.conf. None where it was saved, else what to say of it: the file and why (#600).
 
     The one caller of `writeConfig`, which raises an OSError where the disk or the folder
-    refuses the file, and a UnicodeError where the locale's encoding lacks a character.
-    gcm.conf is then as it was, as a save writes gcm.conf.tmp first, and what GCM holds in
-    memory goes into the next save that works. Nothing else is caught: it would be a fault
-    of GCM's own, and its text could quote a stored value.
+    refuses the file, or refuses the key file where GCM has none yet (#599), and a UnicodeError
+    where the locale's encoding lacks a character. gcm.conf is then as it was, as a save makes
+    the key and writes gcm.conf.tmp first, and what GCM holds in memory goes into the next
+    save that works. Nothing else is caught: it would be a fault of GCM's own, and its text
+    could quote a stored value.
 
     It shows nothing, for the one save GCM makes by itself, as its window closes. A save
     after something the user did is `save_changes`, and a quit's is `save_before_quit`.
@@ -1015,7 +1016,18 @@ def place_copy(original, copy):
         place(order, copy, original, after=True)
 
 
-enc_passwd = ""
+# What `load_encryption_key` found of the key file (#599), and after it exactly one of these three
+# is set: `enc_passwd`, the key file's text; `key_missing`, where there is no key file, so one
+# is to be made; or `key_problem`, why the key file that is there gives no key.
+NO_KEY = ""
+enc_passwd = NO_KEY
+key_missing = False
+key_problem = ""
+# A key GCM makes begins with this, and no key a GCM up to 2.3.0 made does: see `reading_keys`.
+AES_KEY_PREFIX = "aes-"
+# Each host's `pass` text as `loadConfig` read it, by the host's id. A save writes it back as it
+# is while there is no key to encrypt with (#599).
+stored_texts: dict[str, str] = {}
 
 
 class GladeComponent:
@@ -1183,7 +1195,9 @@ class conf:  # noqa: N801  # a settings namespace, referenced as conf.X througho
     SHOW_PANEL = True
     # The version of the gcm.conf GCM started from, 0 where it had none, and as it was read it
     # stays while GCM runs: a save writes the newest and leaves this alone (#601). So it says
-    # how to read that file's passwords, and never an export's, whose own texts say it.
+    # how to read that file's passwords, and never an export's, whose own texts say it. A save
+    # writes no version only for a file that had none, while the key file gives no key: its
+    # passwords are kept as they were, XOR (#599).
     VERSION = 0
     UPDATE_TITLE = 0
     # A status bar under each window's consoles, giving the whole title of the tab shown
@@ -1836,9 +1850,9 @@ def dialog_parent(preferred: Gtk.Window | None = None) -> Gtk.Window | None:
     - else the main window;
     - else None.
 
-    `wMain` does not exist until a Wmain is built, and a Wmain is half built while
-    `load_encryption_key` can already ask for a message, so each is read from what is
-    there. Where WSLg puts a window that has a parent is not measured.
+    `wMain` does not exist until a Wmain is built, and a Wmain is half built while it starts,
+    so each is read from what is there. Where WSLg puts a window that has a parent is not
+    measured.
     """
     modal = modal_window()
     if modal is not None:
@@ -3022,36 +3036,115 @@ def get_password() -> str:
     return (get_username() or "") + enc_passwd
 
 
+def reading_keys() -> tuple[str, str | None]:
+    """What a password of gcm.conf is read with, and what is tried where that does not read it.
+
+    A password is stored with the login name and the key. One stored while there was no key file
+    has the login name and no key, and that is the second try, for AES only: its reading tells
+    a wrong passphrase (#599).
+
+    An XOR text, from a gcm.conf with no `version`, has one reading, as nothing tells a wrong
+    one from a password. A key that begins with AES_KEY_PREFIX was made by a GCM that never
+    writes XOR, so XOR beside it was stored before that key was made, while there was no key
+    file, and the login name reads it. Beside any other key the login name and the key read it,
+    as they always did. Where the key file gives no key, "" reads nothing, and each text stays
+    as it is.
+    """
+    login = get_username() or ""
+    if conf.VERSION != 0:
+        return get_password(), (login if enc_passwd else None)
+    if key_problem:
+        return "", None
+    return (login if enc_passwd.startswith(AES_KEY_PREFIX) else get_password()), None
+
+
 def load_encryption_key() -> None:
-    """Load the encryption key from file."""
-    global enc_passwd
+    """Read the key file. It writes nothing: not to the file, and not to make one (#599).
+
+    Afterwards exactly one of the three globals is set: `enc_passwd`, the file's text;
+    `key_missing`, where there is no key file; or `key_problem`, why the file that is there
+    gives no key. An empty file gives none: it is there, so GCM writes nothing into it, and no
+    password is stored under an empty key.
+    """
+    global enc_passwd, key_missing, key_problem
+    enc_passwd, key_missing, key_problem = NO_KEY, False, ""
+    path = Path(KEY_FILE)
     try:
-        if Path(KEY_FILE).exists():
-            with Path(KEY_FILE).open() as f:
-                enc_passwd = f.read()
-        else:
-            enc_passwd = ""
-    except (OSError, PermissionError) as e:
-        msgbox(f"{_('Error trying to open key_file')}: {e}")
-        enc_passwd = ""
+        with path.open(encoding="utf-8") as f:
+            enc_passwd = f.read()
+    except FileNotFoundError as error:
+        # `open` finds no file behind a link to nothing either, but the name is in use there:
+        # no key file can be made, and none can be read.
+        key_missing = not path.is_symlink()
+        key_problem = "" if key_missing else str(error.strerror)
+    except OSError as error:
+        key_problem = str(error.strerror or error)
+    except UnicodeError:
+        key_problem = _("The file is not text")
+    else:
+        key_problem = "" if enc_passwd else _("The file is empty")
+
+
+def write_key(handle: int, key: str) -> None:
+    """Write `key` into the open file `handle`, down to the disk, and close it."""
+    with os.fdopen(handle, "w", encoding="utf-8") as f:
+        f.write(key)
+        f.flush()
+        os.fsync(f.fileno())
+
+
+def make_key_file(key: str) -> None:
+    """Make the key file holding `key`, where there is none, whole or not at all (#599).
+
+    The key is written to a file of its own in the same folder, mode 0600, and `os.link` gives
+    that file the key file's name too. It fails where the name is in use, so a key file that is
+    there is never written to, and the name never holds half a key. A FileExistsError says that
+    the name is in use, and any other OSError that no key file can be made.
+    """
+    # See writeConfig: the directory is main()'s job, but this must not depend on it (#118).
+    folder = configpaths.ensure(Path(KEY_FILE).parent)
+    handle, name = tempfile.mkstemp(prefix=".gcm.key.", dir=folder)
+    try:
+        write_key(handle, key)
+        try:
+            os.link(name, KEY_FILE)
+        except FileExistsError:
+            raise
+        except OSError:
+            # A file system without hard links: the key file is made where it stands instead,
+            # and O_EXCL keeps it from a name in use. A write that fails removes it again.
+            handle = os.open(KEY_FILE, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            try:
+                write_key(handle, key)
+            except OSError:
+                Path(KEY_FILE).unlink()
+                raise
+    finally:
+        Path(name).unlink()
 
 
 def initialise_encyption_key() -> None:
-    """Initialize a new encryption key and save it to file."""
-    global enc_passwd
-    # secrets, not random. This key encrypts the host passwords saved in gcm.conf, and
-    # random.random() is a Mersenne Twister seeded from the clock, so the key was
-    # reproducible by anyone who could estimate when it was generated. Existing key files
-    # are untouched -- this only changes how a new one is made (bandit B311).
-    enc_passwd = secrets.token_hex(16)
+    """Make the key file where there is none, and take its key (#599).
+
+    Where another GCM made one since `load_encryption_key` looked, `os.link` finds the name in
+    use, and that GCM's key is taken. Where no key can be had it raises an OSError: the folder
+    or the disk refuses the file, or a file that gives no key has turned up. `key_missing` stays
+    set then, and the next save tries again and says why where it cannot.
+    """
+    global enc_passwd, key_missing, key_problem
+    # `secrets`, not `random`, whose numbers follow from a seed taken from the clock (bandit
+    # B311). The key is 32 characters, as a GCM up to 2.3.0 writes: where gcm.conf has no
+    # `version` it writes its own over the key file in place, and leaves a longer key half there.
+    key = AES_KEY_PREFIX + secrets.token_urlsafe(21)
     try:
-        # See writeConfig: the directory is main()'s job, but this must not depend on
-        # main() having run -- the failure below is a modal dialog (#118).
-        configpaths.ensure(CONFIG_DIRECTORY.path)
-        with os.fdopen(os.open(KEY_FILE, os.O_WRONLY | os.O_CREAT, 0o600), "w") as f:
-            f.write(enc_passwd)
-    except (OSError, PermissionError) as e:
-        msgbox(f"{_('Error initialising key_file')}: {e}")
+        make_key_file(key)
+    except FileExistsError:
+        load_encryption_key()
+        if not enc_passwd:
+            key_missing, key_problem = True, ""
+            raise
+    else:
+        enc_passwd, key_missing = key, False
 
 
 def encrypt(passw: str, string: str) -> str:
@@ -3483,7 +3576,15 @@ class Wmain(GladeComponent):
         global wMain
         wMain = self
 
+        # The key file is read, or made where there is none, before gcm.conf is: a first start
+        # then reads its passwords as every later one does (#599).
         load_encryption_key()
+        if key_missing:
+            try:
+                initialise_encyption_key()
+            except OSError as error:
+                # Only logged: the next save tries again, and says why where it cannot (#600).
+                logger.warning("Could not make the key file: %s", error)
 
         self.initLeftPane()
 
@@ -3499,9 +3600,6 @@ class Wmain(GladeComponent):
         self._context_tab_widget = None
         self._context_tree_path = None
         self._drag_source_path = None
-
-        if conf.VERSION == 0:
-            initialise_encyption_key()
 
         settings = Gtk.Settings.get_default()
         settings.set_property("gtk-menu-images", True)
@@ -6018,6 +6116,29 @@ class Wmain(GladeComponent):
         dialog.destroy()
         return False
 
+    def report_unusable_key(self) -> bool:
+        """Say that the key file that is there gives no key, and why (#599).
+
+        Said in place of `report_unread_passwords`: the passwords that one would name are
+        unread for this cause, so it is told once. Run from an idle once the window is up,
+        hence the False.
+        """
+        msgbox(
+            _("GCM cannot use its key file, so it cannot store passwords."),
+            self.wMain,
+            detail="{}\n{}\n\n{}\n\n{}".format(
+                KEY_FILE,
+                key_problem,
+                _(
+                    "Each password in gcm.conf stays as it is, and GCM connects without those it cannot read. A password you type works until GCM closes."
+                ),
+                _(
+                    "Close GCM, then correct the file, such as its permissions. If it is empty or is not a key, move it away instead: GCM makes a new key when it starts."
+                ),
+            ),
+        )
+        return False
+
     def report_unread_passwords(self, imported: bool = False) -> bool:
         """Say which hosts' stored passwords could not be read (#598).
 
@@ -6033,7 +6154,7 @@ class Wmain(GladeComponent):
             )
         else:
             why = _(
-                "GCM reads them with your login name and the key in {file}. If either has changed or is missing, put it right and start GCM again."
+                "GCM reads them with your login name and the key in {file}. One of the two may have changed: where there is no key file, GCM makes a new one. If you have the old file, close GCM, put it in place of the new one and start GCM again. Passwords stored since then have to be typed again."
             ).format(file=KEY_FILE)
         kept = _(
             "GCM keeps each stored password as it is until you edit the host and type the password again, or say there that it has none. Hosts that never had one can be listed too, as GCM encrypts an empty password as well."
@@ -6105,7 +6226,7 @@ class Wmain(GladeComponent):
         return False
 
     def loadConfig(self):
-        global groups, folders, unread_options, unread_hosts, renamed_hosts
+        global groups, folders, unread_options, unread_hosts, renamed_hosts, stored_texts
 
         # main() has already refused a file that cannot be read at all (#161). What is
         # left to handle is what a hand merge leaves behind, which reads without loss.
@@ -6162,14 +6283,16 @@ class Wmain(GladeComponent):
         # Leer lista de hosts
         groups = {}
         read = []
+        texts = []
         unread_hosts = []
+        passphrase, also = reading_keys()
         for section in cp.sections():
             if not section.startswith("host "):
                 continue
             host = cp.options(section)
             try:
                 host = HostUtils.load_host_from_ini(
-                    cp, section, get_password(), legacy=conf.VERSION == 0
+                    cp, section, passphrase, legacy=conf.VERSION == 0, also=also
                 )
 
                 if host.group not in groups:
@@ -6177,6 +6300,7 @@ class Wmain(GladeComponent):
 
                 groups[host.group].append(host)
                 read.append(host)
+                texts.append(cp.get(section, "pass"))
                 # The section only: a host's name and fields are values (#513).
                 trace.note(trace.CONFIG, lambda: f"load: host section [{section}] read")  # noqa: B023
             except (configparser.Error, ValueError, AttributeError) as e:
@@ -6206,6 +6330,8 @@ class Wmain(GladeComponent):
             # A count rather than which entries: a Host carries the stored password, and
             # CodeQL taints every attribute read off one, naming included.
             logger.warning("Reassigned %d duplicate host id(s)", len(reassigned))
+        # By the id each host has now, once the repeated ones are told apart.
+        stored_texts = {host.id: text for host, text in zip(read, texts, strict=True)}
 
         unread = hosts_with_unread_pass()
         if unread:
@@ -6425,6 +6551,12 @@ class Wmain(GladeComponent):
     def writeConfig(self):
         global groups, unread_options
 
+        # The start could not make the key file: made first here, so that no password is
+        # encrypted under a key the key file does not hold. Where it raises, nothing of gcm.conf
+        # has been touched (#599).
+        if key_missing:
+            initialise_encyption_key()
+
         # Start from the file being replaced, less what this save writes, so a section GCM
         # never writes survives -- [keys] (#163). Never from gcm.conf.tmp: that is this
         # save's own output, and one left by an interrupted save made every later save fail.
@@ -6459,7 +6591,11 @@ class Wmain(GladeComponent):
         cp.set("options", "paste-confirm-lines", conf.PASTE_CONFIRM_LINES)
         cp.set("options", "paste-confirm-bytes", conf.PASTE_CONFIRM_BYTES)
         cp.set("options", "log-path", conf.LOG_PATH)
-        cp.set("options", "version", app_fileversion)
+        # A file from before `version` keeps none while there is no key: each of its passwords
+        # is written as it was read, XOR, and a `version` would have the next start read it as
+        # AES (#599).
+        if conf.VERSION != 0 or not key_problem:
+            cp.set("options", "version", app_fileversion)
         cp.set("options", "auto-close-tab", conf.AUTO_CLOSE_TAB)
         cp.set("options", "cycle-tabs", conf.CYCLE_TABS)
         cp.set("options", "update-title", conf.UPDATE_TITLE)
@@ -6498,7 +6634,11 @@ class Wmain(GladeComponent):
             for host in groups[grupo]:
                 section = "host " + str(i)
                 cp.add_section(section)
-                HostUtils.save_host_to_ini(cp, section, host, get_password())
+                # While the key file gives no key a password is not encrypted: each host's `pass`
+                # line is what the file had, or empty for a host with none, and a password typed
+                # in this session is not saved (#599).
+                kept = stored_texts.get(host.id, host.unread_pass) if key_problem else None
+                HostUtils.save_host_to_ini(cp, section, host, get_password(), stored=kept)
                 i += 1
         # Hosts gcm.conf has that GCM could not read, kept as they are (#499).
         configfile.put_back_hosts(cp, unread_hosts, i)
@@ -13174,7 +13314,11 @@ class GcmApplication(Gtk.Application):
             GLib.idle_add(self._controller.report_unread_options)
             if unread_hosts:
                 GLib.idle_add(self._controller.report_unread_hosts)
-            if hosts_with_unread_pass():
+            # One message for one cause: where the key file gives no key, the hosts that leaves
+            # unread are not named as well (#599).
+            if key_problem:
+                GLib.idle_add(self._controller.report_unusable_key)
+            elif hosts_with_unread_pass():
                 GLib.idle_add(self._controller.report_unread_passwords)
             if renamed_hosts:
                 GLib.idle_add(self._controller.report_renamed_hosts, renamed_hosts)

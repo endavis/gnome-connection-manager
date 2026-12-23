@@ -97,11 +97,10 @@ the git log.
   use and with an access key of their own in each of the eight languages. A language GCM has
   no catalog for gets English, as it does for GCM's other texts. A test holds `app.py` to no
   icon name as a button's text (#619).
-- **Five of GCM's start-up messages are translated.** `You must install expect` and its
-  advice `Install it with: ...`, in which the command stays as typed, the two errors about
-  the key file, `Error trying to open key_file` and `Error initialising key_file`, and the line
-  GCM writes on standard error where there is no compositor, `System doesn't support
-  transparency`, were English under every locale. All eight catalogs have them now. For
+- **Three of GCM's start-up messages are translated.** `You must install expect` and its
+  advice `Install it with: ...`, in which the command stays as typed, and the line GCM writes
+  on standard error where there is no compositor, `System doesn't support transparency`, were
+  English under every locale. All eight catalogs have them now. For
   developers: a test fails on a text that reaches a message box or standard error without
   `_()`, from the start-up functions of `app.py` and from `main.py`, `__main__.py` and
   `utils/wslg.py`, and on a write to standard error outside them that nobody has listed
@@ -187,6 +186,15 @@ the git log.
   anyway before any session is ended, and closing the window ends GCM without asking, with the
   reason on standard error. Delete no longer saves when you cancel it or nothing is selected
   (#600).
+- **GCM no longer replaces its key file, and makes one wherever there is none.** Stored passwords
+  are encrypted with your login name and the key in `.gcm.key`. A start without a `gcm.conf`, or
+  with an old one that has no `version` line, put a new key over the one that was there. So after
+  moving `gcm.conf` aside and back, none of its passwords could be read. GCM now makes a key file
+  only where there is none, and never writes to one that is there. A password stored while there
+  was no key file is still read, and the next save stores it under the key. Where the key file
+  gives no key, because it is empty, is not text or may not be read, GCM says so once, keeps each
+  stored password as it is and stores no new one. The notice about passwords GCM cannot read now
+  says what to do if you still have the old key file (#599).
 - **The test suite no longer opens its windows on your desktop when Xvfb is missing.** For
   developers only. The suite used to fall back to your own display, and on a Wayland desktop
   its real-GTK tests took the screen over. It now clears `DISPLAY` and `WAYLAND_DISPLAY`,

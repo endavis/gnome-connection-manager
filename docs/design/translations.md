@@ -126,9 +126,8 @@ came to leave about 200 untranslated.
 - The two buttons of each file dialog (#619), and of `EntryDialog`, which asks for a text or
   a password (#661), listed in `DIALOG_BUTTONS` beside `MENUS`, are held to the same: in
   each dialog the two keys differ, Cancel's from Open's, Save's or OK's, in every catalog and
-  in English. A message that names `key_file` keeps it as written, underscore and all, as
-  `GCM_PASSWORD` is kept: the test's `_UNDERSCORED_NAMES` lists both, as names and not access
-  keys (#639).
+  in English. A message that names `GCM_PASSWORD` keeps it as written, underscore and all:
+  the test's `_UNDERSCORED_NAMES` lists it, as a name and not an access key (#639).
 - The test reads `_()` in either quote, since a message inside an f-string takes the
   other quote, `f"{_('Invalid file')}: {e}"`, unless it holds an apostrophe, as
   `_("Can't open file for writing")` does, which Python 3.12 allows in double quotes
@@ -259,18 +258,16 @@ What the module does before that cannot translate. Everything `app.py`,
 | `require_readable_config` | its message and "Nothing has been changed ..." | dialog or stderr | yes | already `_()` |
 | `require_readable_config` | `UnreadableError`'s text: path, line, the parser's words | the dialog's detail | yes | stays: a technical detail from `configfile` and `configparser`, not from the four files |
 | `main()` | WSLg's notice | `print(_(notice), file=sys.stderr)` | yes | already translated: `src/gnome_connection_manager/utils/wslg.py` marks it with `N_`, which `main()` translates where it prints |
-| `Wmain.__init__`, `load_encryption_key` | "Error trying to open key_file: {error}" | `msgbox`, before the window is shown | yes | translated |
-| `Wmain.__init__`, `initialise_encyption_key` | "Error initialising key_file: {error}" | `msgbox` | yes | translated |
+| `Wmain.__init__` | "Could not make the key file: {error}" | `logger.warning`, where the key file cannot be made | yes | a log line, stays English: the next save says why it cannot save (#599) |
 | `Wmain.update_visual` | "System doesn't support transparency" | `sys.stderr.write`, at start-up, from `Wmain.__init__`, when there is no compositor, and from `Wmain.on_composited_changed` as one stops (#660) | yes | translated: it says why Preferences' Transparency does nothing, and goes out as the WSLg notice does, not through `logger` |
 | `require_config_dir` | `logger.debug` of the directory chosen | log | yes | a log line, stays English |
 | `main.py`, `__main__.py` | nothing is printed | | | nothing to do |
 
 `Wmain.on_tab_scroll`'s `[D] on_tab_scroll: ...` line is a debug line for a log, and is not
-shown before the window. The five texts now wrapped are `You must install expect`, its
-advice `Install it with: {}`, `Error trying to open key_file`, `Error initialising
-key_file` and `System doesn't support transparency`. A msgid keeps `key_file` as written,
-as `GCM_PASSWORD` is kept, and the command is filled into the advice, so that no catalog
-holds it.
+shown before the window. The three texts now wrapped are `You must install expect`, its
+advice `Install it with: {}` and `System doesn't support transparency`. The two errors
+about `key_file` were wrapped as well, until the key functions stopped showing messages
+(#599). The command is filled into the advice, so that no catalog holds it.
 
 The tests, in `tests/test_i18n.py`:
 
@@ -287,10 +284,10 @@ The tests, in `tests/test_i18n.py`:
   `tests/test_dialog_parents.py`. So a new one is read by a person, who translates it or
   lists it with the reason it is for a log.
 - Behaviour tests set the German catalog as `app_module._` and read the expected text from
-  `lang/de_DE.po`: `require_expect` on stderr and in a dialog, the two key-file messages,
-  and `Wmain.update_visual`. They are in `tests/test_package.py`, `tests/test_encryption.py`
-  and `tests/test_wmain.py`, which `tests/test_mutmut_config.py` requires in the mutmut
-  selection. `tests/test_i18n.py` takes no `app_module` and imports nothing of the package,
+  `lang/de_DE.po`: `require_expect` on stderr and in a dialog, and `Wmain.update_visual`.
+  They are in `tests/test_package.py` and `tests/test_wmain.py`, which
+  `tests/test_mutmut_config.py` requires in the mutmut selection.
+  `tests/test_i18n.py` takes no `app_module` and imports nothing of the package,
   so it needs no place there: its rules read `app.py` as text.
 
 ## A catalog in a rebase

@@ -1405,20 +1405,57 @@ a `[keys]` block you wrote by hand survive. If the file cannot be read at that m
 renames it `gcm.conf.unreadable-<YYYYMMDD-HHMMSS>` and writes a new one beside it, rather
 than writing over something it could not understand.
 
+### The key file
+
+GCM encrypts each stored password with your login name and the key in `.gcm.key`, a hidden
+file beside `gcm.conf`. It makes that file when it starts and finds none, whatever `gcm.conf`
+holds or lacks, and never writes to one that is there. So moving `gcm.conf` aside and putting
+it back leaves the key as it was, and its passwords are read again. A new key is written in
+one piece, so a full disk leaves no half of one, and where two GCMs start together the second
+takes the first's key.
+
+A password stored while there was no key file is read all the same, and the next save stores
+it under the key.
+
+Where the key file is there but gives no key, GCM says so once its window is up. That is a
+file it may not read, an empty one, one that is not text, a folder of that name, or a link to
+a file that is not there:
+
+> **GCM cannot use its key file, so it cannot store passwords.**
+>
+> /home/you/.config/gcm/.gcm.key
+> Permission denied
+>
+> Each password in gcm.conf stays as it is, and GCM connects without those it cannot read. A
+> password you type works until GCM closes.
+>
+> Close GCM, then correct the file, such as its permissions. If it is empty or is not a key,
+> move it away instead: GCM makes a new key when it starts.
+
+An empty file holds no key, but GCM does not write into a key file that is there, so move it
+away. GCM reads the key file only as it starts: put it right with GCM closed, then start GCM
+again.
+
+In a folder GCM may not write to, or on a full disk, it can make no key. It says nothing at
+the start then: the next save says why it fails, as
+[below](#when-gcm-cannot-save-its-configuration) says, and passwords can be stored once the
+folder can be written to.
+
 ### A stored password GCM cannot read
 
 `gcm.conf` holds each host's password encrypted, and GCM reads it with your login name and
-the key in `.gcm.key`, a hidden file beside it. A password stored under a key or login name
-that is no longer there cannot be read. That is every password in the file when it is
-copied or restored without the `.gcm.key` it was saved with, or when GCM starts under
-another login name. GCM says so once the window is up and names the hosts, the first ten
-and how many more. A host that never had a password can be among them, since GCM encrypts
-an empty one as well.
+the key in [`.gcm.key`](#the-key-file), a hidden file beside it. A password stored under a key
+or login name that is no longer there cannot be read. That is every password in the file when
+it is copied or restored without the `.gcm.key` it was saved with, since GCM then makes a new
+key, or when GCM starts under another login name. GCM says so once the window is up and names
+the hosts, the first ten and how many more. A host that never had a password can be among
+them, since GCM encrypts an empty one as well.
 
 Until you do something about it, GCM connects to such a host as to one without a stored
-password, and every save writes the stored text back as it was. So put the `.gcm.key` the
-file was saved with back, with GCM closed, and the next start reads the passwords stored
-under it again.
+password, and every save writes the stored text back as it was. So if you still have the
+`.gcm.key` the file was saved with, such as the one on the computer it was copied from,
+close GCM and put it in place of the new one: the next start reads the passwords stored
+under it again. It does not read those stored under the new key, so type those again.
 
 If that key is gone, type the password again in the host's dialog, which has a box under
 **Password** for such a host alone: **Keep the unreadable password**. While it is ticked,

@@ -1551,12 +1551,6 @@ msgstr "Sie müssen expect installieren"
 msgid "Install it with: {}"
 msgstr "Installieren Sie es mit: {}"
 
-msgid "Error trying to open key_file"
-msgstr "Fehler beim Öffnen von key_file"
-
-msgid "Error initialising key_file"
-msgstr "Fehler beim Initialisieren von key_file"
-
 msgid "System doesn't support transparency"
 msgstr "Das System unterstützt keine Transparenz"
 
@@ -1896,11 +1890,26 @@ msgstr "GCM läuft nicht unter X11, daher zeigt FreeRDP den Desktop in einem eig
 msgid "WSLg could not open the shared memory it draws windows through, so GCM's window may stay blank, its title starting with [WARN:COPY MODE]. Run `wsl --shutdown` in Windows, then start GCM again. See docs/WSL-SETUP.md, 'When something goes wrong'."
 msgstr "WSLg konnte den gemeinsamen Speicher, über den es Fenster zeichnet, nicht öffnen, daher bleibt das Fenster von GCM möglicherweise leer, mit einem Titel, der mit [WARN:COPY MODE] beginnt. Führen Sie `wsl --shutdown` in Windows aus und starten Sie GCM dann erneut. Siehe docs/WSL-SETUP.md, 'When something goes wrong'."
 
+msgid "GCM cannot use its key file, so it cannot store passwords."
+msgstr "GCM kann seine Schlüsseldatei nicht verwenden und daher keine Passwörter speichern."
+
+msgid "Each password in gcm.conf stays as it is, and GCM connects without those it cannot read. A password you type works until GCM closes."
+msgstr "Jedes Passwort in gcm.conf bleibt unverändert, und GCM verbindet sich ohne die Passwörter, die es nicht lesen kann. Ein Passwort, das Sie eingeben, funktioniert, bis GCM geschlossen wird."
+
+msgid "Close GCM, then correct the file, such as its permissions. If it is empty or is not a key, move it away instead: GCM makes a new key when it starts."
+msgstr "Schließen Sie GCM und korrigieren Sie dann die Datei, zum Beispiel ihre Zugriffsrechte. Ist sie leer oder kein Schlüssel, verschieben Sie sie stattdessen an einen anderen Ort: GCM erstellt beim Start einen neuen Schlüssel."
+
+msgid "The file is empty"
+msgstr "Die Datei ist leer"
+
+msgid "The file is not text"
+msgstr "Die Datei ist kein Text"
+
 msgid "Some stored passwords could not be read, so GCM connects to these hosts without one."
 msgstr "Einige gespeicherte Passwörter konnten nicht gelesen werden, daher verbindet sich GCM mit diesen Hosts ohne Passwort."
 
-msgid "GCM reads them with your login name and the key in {file}. If either has changed or is missing, put it right and start GCM again."
-msgstr "GCM liest sie mit Ihrem Anmeldenamen und dem Schlüssel in {file}. Wenn sich eines davon geändert hat oder fehlt, stellen Sie es wieder her und starten Sie GCM neu."
+msgid "GCM reads them with your login name and the key in {file}. One of the two may have changed: where there is no key file, GCM makes a new one. If you have the old file, close GCM, put it in place of the new one and start GCM again. Passwords stored since then have to be typed again."
+msgstr "GCM liest sie mit Ihrem Anmeldenamen und dem Schlüssel in {file}. Eines der beiden kann sich geändert haben: Wo es keine Schlüsseldatei gibt, erstellt GCM eine neue. Wenn Sie die alte Datei haben, schließen Sie GCM, ersetzen Sie die neue Datei durch sie und starten Sie GCM neu. Seitdem gespeicherte Passwörter müssen erneut eingegeben werden."
 
 msgid "They are not encrypted with the password you gave, as where two exports were merged into one file."
 msgstr "Sie sind nicht mit dem Passwort verschlüsselt, das Sie angegeben haben, etwa weil zwei Exporte in einer Datei zusammengeführt wurden."

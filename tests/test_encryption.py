@@ -18,7 +18,6 @@ import pytest
 from gnome_connection_manager.utils import crypto
 from tests.test_export_import import assert_holds, run_a_gcm
 from tests.test_hosts import CONFIG_OF_1_2_1, KEY_OF_1_2_1, PASSWORDS_OF_1_2_1
-from tests.test_i18n import german_catalog, german_text
 
 
 def test_get_username_prefers_user_env(app_module, monkeypatch: pytest.MonkeyPatch):
@@ -56,53 +55,6 @@ def test_initialise_encryption_key_creates_file_with_permissions(app_module):
     contents = key_path.read_text()
     assert contents
     assert (key_path.stat().st_mode & 0o777) == 0o600
-
-
-# -- the key file's two errors are said in the users' language (#639) ---------
-
-
-@pytest.fixture
-def key_file_that_cannot_be_used(app_module, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
-    """`KEY_FILE` made a directory, which can be neither read nor written as a file, with the
-    German catalog as `app_module._` and a recorder for the message boxes the errors ask for.
-    Returns the path and the messages."""
-    key_file = tmp_path / "a-directory-for-the-key-file"
-    key_file.mkdir()
-    messages: list[str] = []
-    monkeypatch.setattr(app_module, "KEY_FILE", str(key_file))
-    monkeypatch.setattr(app_module, "_", german_catalog().gettext)
-    monkeypatch.setattr(app_module, "msgbox", messages.append)
-    return key_file, messages
-
-
-def test_a_key_file_that_cannot_be_opened_is_reported_in_the_users_language(
-    app_module, key_file_that_cannot_be_used
-):
-    """The message box read `Error trying to open key_file: ...` under every locale (#639).
-
-    The reason after it is the system's own, as `open` raised it, and not translated by GCM.
-    """
-    key_file, messages = key_file_that_cannot_be_used
-    with pytest.raises(OSError) as refused:
-        key_file.open()
-
-    app_module.load_encryption_key()
-
-    assert messages == [f"{german_text('Error trying to open key_file')}: {refused.value}"]
-    assert app_module.enc_passwd == ""
-
-
-def test_a_key_file_that_cannot_be_written_is_reported_in_the_users_language(
-    app_module, key_file_that_cannot_be_used
-):
-    """The message box read `Error initialising key_file: ...` under every locale (#639)."""
-    key_file, messages = key_file_that_cannot_be_used
-    with pytest.raises(OSError) as refused:
-        os.open(str(key_file), os.O_WRONLY | os.O_CREAT, 0o600)
-
-    app_module.initialise_encyption_key()
-
-    assert messages == [f"{german_text('Error initialising key_file')}: {refused.value}"]
 
 
 # -- the wrappers that keep conf out of utils/crypto.py (#137) --------------
