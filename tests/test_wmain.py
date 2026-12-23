@@ -6292,6 +6292,24 @@ def test_buffer_terminal_fake_matches_real_vte_api():
         assert hasattr(Vte.Terminal, name), f"Vte.Terminal has no {name}"
 
 
+def test_buffer_text_fake_matches_real_gtk_api():
+    """Guards against the fake buffer and its iterator offering methods GTK lacks, as the
+    terminal's guard above does: a fake that offers what the real widget does not is how
+    #30 and #41 shipped. `render_styled` now asks for `get_start_iter` and `apply_tag`, and
+    moves its iterators with `set_offset` (#637)."""
+    gi = pytest.importorskip("gi", reason="PyGObject not available")
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import Gtk
+
+    for fake, real in ((FakeTextBuffer, Gtk.TextBuffer), (FakeTextIter, Gtk.TextIter)):
+        offered = [name for name in vars(fake) if not name.startswith("_")]
+        assert offered, f"{fake.__name__} offers nothing to check"
+        for name in offered:
+            assert hasattr(real, name), f"{real.__name__} has no {name}"
+    assert {"get_start_iter", "apply_tag"} <= set(vars(FakeTextBuffer))
+    assert "set_offset" in vars(FakeTextIter)
+
+
 # 12000 lines printed into a 10000-row buffer, as measured for #179: rows 0..2001 have
 # been dropped, and the prompt is on row 12001, the bottom of a 46-row screen.
 OVERFLOWED = [str(n) for n in range(2002, 12001)] + ["$"]
@@ -6429,11 +6447,28 @@ def test_buffer_html_handles_a_tuple_return(app_module):
     assert app_module.terminal_buffer_html(terminal) == "<pre>x\n</pre>"
 
 
+class FakeTextIter:
+    """What render_styled asks of a Gtk.TextIter: to be moved to a character offset."""
+
+    def __init__(self):
+        self.offset = 0
+
+    def set_offset(self, offset):
+        self.offset = offset
+
+
 class FakeTextBuffer:
-    """Enough Gtk.TextBuffer for render_styled and trim_trailing_blank_lines."""
+    """Enough Gtk.TextBuffer for render_styled."""
 
     def __init__(self):
         self.text = ""
+        self.applied = []
+
+    def get_start_iter(self):
+        return FakeTextIter()
+
+    def apply_tag(self, tag, start, end):
+        self.applied.append((tag, start.offset, end.offset))
 
     def get_end_iter(self):
         return len(self.text)
