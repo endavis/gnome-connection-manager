@@ -28,6 +28,11 @@ memory and leaves the rest -- [keys], which people write by hand -- to be carrie
 fails leaves the earlier file as it was. It neither reads nor touches any other file: a
 `gcm.conf.tmp` or a `<name>.tmp` that an older GCM left behind stays as it is.
 
+A save keeps the bytes it read and wrote, to know the file again by, and merges what another
+GCM changed into what this one has (#612). So `load` is `read_bytes` and then `parse`, which a
+save calls apart, `write` returns the bytes it wrote, and `locked` is the lock a save does all
+three under: `flock` on the folder, which it goes on without where it cannot have it.
+
 The text is UTF-8 (#662). `write` always writes it so, where an older GCM wrote the locale's
 encoding, and `load` reads it so first. A file that as a whole is not valid UTF-8 is read as a
 whole in the locale's encoding instead, as an older GCM wrote it under a locale that is not
@@ -58,9 +63,11 @@ from __future__ import annotations
 
 import configparser
 import contextlib
+import io
 import locale
 import os
 import secrets
+import time
 from typing import TYPE_CHECKING, NamedTuple
 
 from gnome_connection_manager.utils.folders import SECTION_PREFIX as FOLDER_PREFIX
@@ -69,7 +76,9 @@ from gnome_connection_manager.utils.snippets import SECTION_PREFIX as SNIPPET_PR
 from gnome_connection_manager.utils.snippets import new_snippet_id
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from pathlib import Path
+    from types import ModuleType
 
 HOST_PREFIX = "host "
 
@@ -219,45 +228,68 @@ def decode_text(raw: bytes) -> str:
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
-def load(path: Path) -> Reading:
-    """Read gcm.conf at `path`. A file that does not exist is an empty configuration.
+def read_bytes(path: Path) -> bytes | None:
+    """The bytes of the file at `path`, None where there is no file.
 
-    The text is UTF-8, as `write` writes it, or else the whole file's in the locale's encoding,
-    as an older GCM wrote it there (`decode_text`, #662).
-
-    Raises UnreadableError, naming the file and where possible the line, when it exists
-    and cannot be read in full. For a file that neither encoding reads, the line is that of its
-    first byte that is not UTF-8.
+    Raises UnreadableError, naming the file, where it exists and cannot be opened (#161).
     """
     try:
-        text = decode_text(path.read_bytes())
+        return path.read_bytes()
     except FileNotFoundError:
-        text = ""
-    except UnicodeDecodeError as error:
-        line = error.object[: error.start].count(b"\n") + 1
-        raise UnreadableError(f"{path}: line {line} is not valid {error.encoding}") from error
+        return None
     except OSError as error:
         raise UnreadableError(f"{path}: {error.strerror or error}") from error
+
+
+def parse(raw: bytes, source: str = "<gcm.conf>") -> Reading:
+    """Read gcm.conf's bytes: UTF-8, or else the whole file in the locale's encoding, as an
+    older GCM wrote it there (`decode_text`, #662). `source` names the file in a refusal.
+
+    Raises UnreadableError, naming the file and where possible the line, where the bytes cannot
+    be read in full. For bytes that neither encoding reads, the line is that of the first byte
+    that is not UTF-8.
+    """
     try:
-        return read_config(text, str(path))
+        text = decode_text(raw)
+    except UnicodeDecodeError as error:
+        line = error.object[: error.start].count(b"\n") + 1
+        raise UnreadableError(f"{source}: line {line} is not valid {error.encoding}") from error
+    try:
+        return read_config(text, source)
     except configparser.Error as error:
         raise UnreadableError(str(error)) from error
 
 
-def write(path: Path, config: configparser.RawConfigParser, mode: int) -> None:
-    """Write `config` to `path`, whole or not at all, in a new file of `mode` less the umask.
+def load(path: Path) -> Reading:
+    """Read gcm.conf at `path`: `read_bytes` and then `parse`, which say what they refuse. A
+    file that does not exist is an empty configuration.
 
-    The file is written beside `path` under a name of its own, never one that is taken, and
-    down to the disk, and only then gets `path`'s name. So where this raises, the file at
-    `path` is as it was and no other file is left (#616). The text is UTF-8, whatever the
-    locale, which `load` reads first (#662).
+    A save reads the bytes itself, to keep them (#612), and parses them as this does.
     """
+    raw = read_bytes(path)
+    return parse(b"" if raw is None else raw, str(path))
+
+
+def write(path: Path, config: configparser.RawConfigParser, mode: int) -> bytes:
+    """Write `config` to `path`, whole or not at all, in a new file of `mode` less the umask.
+    Returns the bytes it wrote, which are the file's.
+
+    The text is rendered once, into memory, and so the bytes returned are those on disk: a save
+    keeps them, to know the file again by (#612). The file is written beside `path` under a name
+    of its own, never one that is taken, and down to the disk, and only then gets `path`'s name.
+    So where this raises, the file at `path` is as it was and no other file is left (#616). The
+    text is UTF-8, whatever the locale, which `load` reads first (#662): a character it cannot
+    hold raises `UnicodeEncodeError` before any file is made.
+    """
+    buffer = io.StringIO()
+    config.write(buffer)
+    data = buffer.getvalue().encode("utf-8")
     temporary = path.parent / f".gcm-{secrets.token_hex(8)}.tmp"
     # Before the `try`, so that a file that has the name already is not written or removed.
     handle = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
     try:
-        with os.fdopen(handle, "w", encoding="utf-8") as file:
-            config.write(file)
+        with os.fdopen(handle, "wb") as file:
+            file.write(data)
             file.flush()
             os.fsync(file.fileno())
         temporary.replace(path)
@@ -265,6 +297,82 @@ def write(path: Path, config: configparser.RawConfigParser, mode: int) -> None:
         with contextlib.suppress(OSError):  # so that the first failure is the one told
             temporary.unlink()
         raise
+    return data
+
+
+# How long `locked` tries for the lock, and how long it waits between two tries.
+LOCK_WAIT = 2.0  # pragma: no mutate -- how long a save waits, never what it writes
+LOCK_POLL = 0.01  # pragma: no mutate -- how often a save asks again
+
+
+def flock_module() -> ModuleType | None:
+    """The `fcntl` module, None where the platform has none (Windows)."""
+    try:
+        import fcntl
+    except ImportError:
+        return None
+    return fcntl
+
+
+def take_lock(fcntl: ModuleType, handle: int, wait: float) -> bool:
+    """`flock` on `handle`, asked again until `wait` seconds have passed. Whether it is held.
+
+    Only a lock another open file description holds is waited for. Any other refusal, as a file
+    system that has no `flock`, is final at once: it would be refused again.
+    """
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(LOCK_POLL)
+        except OSError:
+            return False
+        else:
+            return True
+
+
+def acquire(directory: Path, wait: float) -> tuple[int | None, bool]:
+    """The folder opened, None where it cannot be, and whether `flock` on it is held."""
+    fcntl = flock_module()
+    if fcntl is None:
+        return None, False
+    try:
+        handle = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    except OSError:
+        return None, False
+    try:
+        return handle, take_lock(fcntl, handle, wait)
+    except BaseException:
+        os.close(handle)
+        raise
+
+
+@contextlib.contextmanager
+def locked(directory: Path, wait: float = LOCK_WAIT) -> Iterator[bool]:
+    """Hold an exclusive lock on `directory`, the folder gcm.conf is in, for the block, and say
+    whether it is held (#612).
+
+    A save reads gcm.conf, merges what another GCM wrote into what this one has, and writes it,
+    and two of them doing that together would each merge into what the other was about to
+    replace. The lock is `flock` on the folder itself: no file is made, so none is left behind
+    by a GCM that is killed, and the lock goes with the process that holds it. It is asked for
+    until `wait` seconds have passed, so that a GCM that is stopped, with the lock, does not
+    freeze this one; and every refusal is False, with the block run as if no lock were there:
+    a platform with no `fcntl`, a folder that cannot be opened or a file system that has no
+    `flock`, and the time. A save goes on without the lock rather than not at all.
+
+    The lock is the open file description's: another `os.open` of the folder, in this process or
+    another, does not share it.
+    """
+    handle, held = acquire(directory, wait)
+    try:
+        yield held
+    finally:
+        if handle is not None:
+            os.close(handle)
 
 
 def unwritten(config: configparser.RawConfigParser) -> configparser.RawConfigParser:

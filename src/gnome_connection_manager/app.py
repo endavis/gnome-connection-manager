@@ -47,9 +47,10 @@ mutable module globals, so splitting them relocates the coupling without reducin
 What does come out is pure logic, into `utils/`, as the crypto primitives, `Host` and
 `HostUtils`, the naming of session logs and the shortcut helpers did (#137 to #140), and as
 the key file (`utils/keyfile.py`) and gcm.conf (`utils/store.py`) did (#629): the store reads
-the file into data and writes it from data, an export of the hosts too, and `loadConfig`,
-`writeConfig` and the handlers of import and export here keep the globals, the log lines and
-the dialogs.
+the file into data and writes it from data, an export of the hosts too, `utils/merge.py`
+merges a save with what another GCM saved since this one read the file (#612), and
+`loadConfig`, `writeConfig` and the handlers of import and export here keep the globals, the
+log lines and the dialogs.
 """
 
 import base64
@@ -164,6 +165,7 @@ from gnome_connection_manager.utils import (  # noqa: E402  # laid out below the
     keyfile,
     logpaths,
     menuplacement,
+    merge,
     osc52,
     placeholders,
     remotefiles,
@@ -907,13 +909,15 @@ def hosts_with_unread_pass() -> list[Host]:
     return [host for filed in groups.values() for host in filed if host.unread_pass]
 
 
-def carried_config():
-    """The gcm.conf a save starts from: the file as it is now, less what the save writes.
+def current_config() -> tuple[bytes | None, configfile.Reading | None]:
+    """gcm.conf as it is now: its bytes, and what they parse to, before a save strips anything.
 
-    Read when saving rather than kept from startup, so a [keys] line added by hand while
-    GCM runs survives the save (#163). A file that cannot be read in full is kept aside
-    rather than written over, as main() refuses to start on one (#161), and the save then
-    starts from nothing.
+    Read when saving rather than kept from startup, so a [keys] line added by hand while GCM runs
+    survives the save (#163), and so that what another GCM saved is merged (#612). The reading is
+    None where there is no file, where it holds nothing but blanks, which a save takes for no
+    file and never for every host deleted, and where it could not be read: a file that cannot be
+    read in full is kept aside rather than written over, as main() refuses to start on one (#161),
+    and the save then starts from nothing, with no bytes either.
 
     The copy set aside is for you alone (mode 0600), as gcm.conf is saved, whatever mode the
     file had, and it has that mode before it is renamed, so it is never wider under its new
@@ -923,7 +927,10 @@ def carried_config():
     """
     path = Path(CONFIG_FILE)
     try:
-        return configfile.unwritten(configfile.load(path).config)
+        raw = configfile.read_bytes(path)
+        if raw is None:
+            return None, None
+        reading = configfile.parse(raw, str(path))
     except configfile.UnreadableError as error:
         aside = configfile.aside_path(path, time.strftime("%Y%m%d-%H%M%S"))
         # Only a regular file: a gcm.conf that is a symbolic link, as a dotfiles manager makes
@@ -936,10 +943,36 @@ def carried_config():
                 logger.warning("Could not make %s for you alone: %s", path.name, chmod_error)
         path.replace(aside)
         logger.warning("Kept %s as %s rather than write over it. %s", path.name, aside, error)
-        return configparser.RawConfigParser()
+        return None, None
+    return raw, (reading if raw.strip() else None)
 
 
-def try_save(controller: "Wmain") -> str | None:
+def shortcut_commands() -> list[tuple[str, list[str], str]]:
+    """Each command GCM keeps a key for, with the list that names it and its default key, in the
+    order their keys are written: `SHORTCUT_DEFAULTS`, and the keys of the tabs, console_1 to
+    console_9. A load reads them, and a save keeps the options of `[shortcuts]` that none names."""
+    return [
+        *SHORTCUT_DEFAULTS,
+        # shortcuts para cambiar consola1-consola9
+        *((f"console_{x}", globals()[f"_CONSOLE_{x}"], f"ALT+{x}") for x in range(1, 10)),
+    ]
+
+
+def reading_passphrases(versioned: bool) -> tuple[str, str | None]:
+    """What a password in a gcm.conf is read with, for the key this GCM holds, and what is tried
+    where that does not read it (`keyfile.reading_keys`). `versioned` is whether the file being
+    read has a `version`: each file is read by its own, as `conf.VERSION` is the load's (#612)."""
+    return keyfile.reading_keys(get_username() or "", enc_passwd, bool(key_problem), versioned)
+
+
+# What `try_save` says, in place of a failure's text, where `at_start` found gcm.conf changed since
+# the load, so that nothing was written (#612).
+CHANGED_SINCE_LOAD = "gcm.conf has changed since GCM read it"
+# How many times GCM tries to save what its load made up before it goes on without (#612).
+START_SAVES = 3
+
+
+def try_save(controller: "Wmain", *, at_start: bool = False) -> str | None:
     """Save gcm.conf. None where it was saved, else what to say of it: the file and why (#600).
 
     The one caller of `writeConfig`, which raises an OSError where the disk or the folder
@@ -953,9 +986,20 @@ def try_save(controller: "Wmain") -> str | None:
 
     It shows nothing, for the one save GCM makes by itself, as its window closes. A save
     after something the user did is `save_changes`, and a quit's is `save_before_quit`.
+
+    `at_start` is the save a load makes of what it made up (#612), which writes the window as the
+    load read it and only into the file the load read: where gcm.conf has changed since, nothing
+    is written and the answer is `CHANGED_SINCE_LOAD`.
     """
     try:
-        controller.writeConfig()
+        if at_start:
+            written = controller.writeConfig(
+                window=store.loaded_window(option_values()), unchanged_only=True
+            )
+            if written is False:
+                return CHANGED_SINCE_LOAD
+        else:
+            controller.writeConfig()
     except (OSError, UnicodeError) as error:
         logger.error("Could not save %s: %s", CONFIG_FILE, error)
         return f"{CONFIG_FILE}\n{error}"
@@ -1029,6 +1073,11 @@ key_problem = ""
 # Each host's `pass` text as `loadConfig` read it, by the host's id. A save writes it back as it
 # is while there is no key to encrypt with (#599).
 stored_texts: dict[str, str] = {}
+# What this GCM knows of gcm.conf from its last read or write: its bytes, what a save would have
+# written then, and whether it has kept anything of another GCM's, so that a save can tell what
+# each GCM changed (#612). None until a load has made it, and where one could not be made, which
+# saves as it always did.
+seen: merge.Seen | None = None
 
 
 class GladeComponent:
@@ -5938,7 +5987,11 @@ class Wmain(GladeComponent):
         self.treeServers.connect("drag-data-received", self.on_treeServers_drag_data_received)
         self.wMain.connect("notify::is-active", self.on_window_active_changed)
         self.init_mounts_page()
-        self.loadConfig()
+        # Taken before the first load, so that a load again does not take the first file's values
+        # for the defaults of an option the file now lacks (#612).
+        defaults = option_values()
+        self.loadConfig(defaults)
+        self.save_what_the_load_made_up(defaults)
         self.updateTree()
         self.watch_mounts()
 
@@ -6186,12 +6239,50 @@ class Wmain(GladeComponent):
         dialog.destroy()
         return False
 
-    def loadConfig(self):
-        global groups, folders, unread_options, unread_hosts, renamed_hosts, stored_texts
+    def save_what_the_load_made_up(self, defaults):
+        """Save at the start what the load gave the file and the file does not hold (#612).
+
+        A host with no id, a repeated id, the folders of a file from before there were any, and
+        the snippets of the custom commands of `[shortcuts]` are given random ids, so two GCMs
+        started from one such file would make up different ones, and merging them would write
+        each host twice. So the load saves them at once: from then on every record has an id the
+        file has too, and nothing is matched by name. A file that needs nothing made up is not
+        written.
+
+        The window is written as the load read it, not as the widgets are, which the start has
+        yet to set up. A file that has changed since the load is read again and not merged, as
+        nothing here is anybody's change yet, and after `START_SAVES` tries GCM goes on without
+        the save. A save that fails is logged by `try_save` and ends it, with no new try.
+        """
+        for attempt in range(START_SAVES):
+            if seen is None or not seen.made_up:
+                return
+            failure = try_save(self, at_start=True)
+            if failure != CHANGED_SINCE_LOAD:
+                return
+            if attempt + 1 < START_SAVES:
+                self.loadConfig(defaults)
+        logger.warning(
+            "%s changed %d times while GCM started, so it went on without saving what it made up",
+            CONFIG_FILE,
+            START_SAVES,
+        )
+
+    def loadConfig(self, defaults=None):
+        """Read gcm.conf into the globals and `conf`, and note what it was (#612).
+
+        `defaults` is each option's value where the file has none, `option_values()` as it
+        stands when this is not given: a load again passes the first load's, or it would take
+        that file's values for them. The load ends by making `seen`, what a save compares
+        gcm.conf with: the bytes read, and what a save would write of what was loaded.
+        """
+        global groups, folders, unread_options, unread_hosts, renamed_hosts, stored_texts, seen
 
         # main() has already refused a file that cannot be read at all (#161). What is
         # left to handle is what a hand merge leaves behind, which reads without loss.
-        reading = configfile.load(Path(CONFIG_FILE))
+        path = Path(CONFIG_FILE)
+        raw = configfile.read_bytes(path)
+        reading = configfile.parse(b"" if raw is None else raw, str(path))
         cp = reading.config
         if reading.kept_apart or reading.dropped:
             logger.warning(
@@ -6203,7 +6294,9 @@ class Wmain(GladeComponent):
             )
 
         # Leer configuracion general
-        options_read = store.read_options(cp, option_values(), app_name)
+        options_read = store.read_options(
+            cp, option_values() if defaults is None else defaults, app_name
+        )
         for attr, value in options_read.values.items():
             setattr(conf, attr, value)
         for unread_option in options_read.unread:
@@ -6211,12 +6304,7 @@ class Wmain(GladeComponent):
         unread_options = options_read.settings
 
         # setup shortcuts
-        commands = [
-            *SHORTCUT_DEFAULTS,
-            # shortcuts para cambiar consola1-consola9
-            *((f"console_{x}", globals()[f"_CONSOLE_{x}"], f"ALT+{x}") for x in range(1, 10)),
-        ]
-        keys_read = store.read_shortcuts(cp, commands, RESERVED_ACCELERATORS)
+        keys_read = store.read_shortcuts(cp, shortcut_commands(), RESERVED_ACCELERATORS)
         global snippets, shortcuts, unbound_commands, custom_keys
         snippets = keys_read.snippets
         shortcuts = keys_read.bound
@@ -6269,6 +6357,33 @@ class Wmain(GladeComponent):
             logger.warning(
                 "Renamed %d host(s) that repeated a name in their folder", len(renamed_hosts)
             )
+
+        # Last, once nothing more of the load can change what it holds. What a save would write of
+        # it is `ours0`, the window as the load read it: the widgets are not drawn yet (#612).
+        seen = None
+        sync_folders()
+        values = option_values()
+        try:
+            ours0, _held = store.state_written(
+                values,
+                store.loaded_window(values),
+                title=app_name,
+                version=app_fileversion,
+                key_problem=bool(key_problem),
+                unread=unread_options,
+                groups=groups,
+                folders=folders,
+                shortcuts=shortcuts,
+                unbound=unbound_commands,
+                snippets=snippets,
+                stored=stored_texts if key_problem else None,
+            )
+        except configparser.DuplicateSectionError:
+            # Two snippets of one id, which a save cannot write either: the start must not fail
+            # on what only a save fails on, and with no `seen` that save is the plain one.
+            logger.warning("What gcm.conf holds cannot be saved as it is: a section repeats")
+        else:
+            seen = merge.loaded(raw, ours0, reading)
 
     def is_node_collapsed(self, model, path, iter, nodes):
         if self.treeModel.get_value(iter, 1) is None and not self.treeServers.row_expanded(path):
@@ -6462,8 +6577,27 @@ class Wmain(GladeComponent):
             self.update_row_color(i)
             i = self.treeModel.iter_next(i)
 
-    def writeConfig(self):
-        global groups, unread_options
+    def writeConfig(self, window=None, *, unchanged_only=False):
+        """Save gcm.conf: what this GCM holds, merged with what another GCM saved since this one
+        read it (#612). True where it wrote.
+
+        A save reads gcm.conf, merges, and writes, all under a lock on its folder, so that two
+        GCMs saving together do not each merge into what the other is about to replace. Where the
+        file is what this GCM last read or wrote, and it has kept nothing of another's, nothing
+        is merged, and what is written is what a save has always written: the options this GCM
+        does not know stay in the file (#668). See `utils/merge.py` for the rule. Where the lock
+        cannot be had in 2 s the save goes on without it, and says so.
+
+        `window` is what the window is, as `store.WindowState`, where the caller has it, and is
+        asked of the widgets where it has not: the save at the start writes the window as the
+        load read it (`store.loaded_window`), as the widgets are not set up yet. `unchanged_only`
+        writes nothing, and returns False, where gcm.conf is not the very bytes this GCM read
+        or wrote last: the start's save loads the file again then instead of merging.
+
+        Nothing of `seen` or the globals changes unless the write has worked: a save that fails
+        leaves this GCM's idea of the file as it was, and what it holds goes into the next one.
+        """
+        global seen, unread_options, unread_hosts
 
         # The start could not make the key file: made first here, so that no password is
         # encrypted under a key the key file does not hold. Where it raises, nothing of gcm.conf
@@ -6471,62 +6605,86 @@ class Wmain(GladeComponent):
         if key_missing:
             initialise_encyption_key()
 
-        # Start from the file being replaced, less what this save writes, so a section GCM
-        # never writes survives -- [keys] (#163).
-        cp = carried_config()
+        # main() has made it already; this is for every other way in. A write into a
+        # directory that is not there fails, and each of these failures ends at a modal
+        # dialog nobody may be there to click (#118). Before the lock, which is on it.
+        configpaths.ensure(CONFIG_DIRECTORY.path)
 
         # [options] and [window] are `utils/store.py`'s, with the settings that could not be
-        # read put back. What the window is now is asked of the widgets here.
-        window = store.WindowState(
-            rows=self.get_collapsed_nodes(),
-            folders=self.get_collapsed_folder_ids(),
-            panel_width=self.hpMain.get_position(),
-            maximized=self.wMain.is_maximized(),
-        )
-        unread_options = store.write_options(
-            cp,
+        # read put back. What the window is now is asked of the widgets here, unless the caller
+        # has it.
+        if window is None:
+            window = store.WindowState(
+                rows=self.get_collapsed_nodes(),
+                folders=self.get_collapsed_folder_ids(),
+                panel_width=self.hpMain.get_position(),
+                maximized=self.wMain.is_maximized(),
+            )
+        # So no host is written with a group that disagrees with its folder.
+        sync_folders()
+        ours, kept_unread = store.state_written(
             option_values(),
             window,
-            unread_options,
             title=app_name,
             version=app_fileversion,
             key_problem=bool(key_problem),
-        )
-
-        # So no host is written with a group that disagrees with its folder.
-        sync_folders()
-        records = store.records_written(
-            groups,
-            folders,
-            shortcuts,
-            unbound_commands,
-            snippets,
+            unread=unread_options,
+            groups=groups,
+            folders=folders,
+            shortcuts=shortcuts,
+            unbound=unbound_commands,
+            snippets=snippets,
             # While the key file gives no key a password is not encrypted: each host's `pass`
             # line is what the file had, or empty for a host with none, and a password typed
             # in this session is not saved (#599).
             stored=stored_texts if key_problem else None,
         )
-        # Hosts gcm.conf has that GCM could not read, kept as they are (#499), go after these.
-        store.write_records(
-            cp, records, unread_hosts, lambda plain: crypto.encrypt(get_password(), plain)
-        )
 
-        # main() has made it already; this is for every other way in. A write into a
-        # directory that is not there fails, and each of these failures ends at a modal
-        # dialog nobody may be there to click (#118).
-        configpaths.ensure(CONFIG_DIRECTORY.path)
-        trace.note(
-            trace.CONFIG,
-            lambda: trace.save_line(
-                len(records.hosts),
-                len(unread_hosts),
-                len(unread_options),
-                [name for name in cp.sections() if not name.startswith(configfile.RECORD_PREFIXES)],
-                trace_dropped_sections(cp),
-            ),
-        )
-        # For the user alone, as the key file is, whatever mode the gcm.conf before it had.
-        configfile.write(Path(CONFIG_FILE), cp, 0o600)
+        with configfile.locked(Path(CONFIG_FILE).parent) as held:
+            if not held:
+                logger.warning(
+                    "Saving %s without a lock on its folder: a GCM saving at the same moment may be missed",
+                    CONFIG_FILE,
+                )
+            # Start from the file being replaced, less what this save writes, so a section GCM
+            # never writes survives -- [keys] (#163) -- and what another GCM changed is merged.
+            raw, current = current_config()
+            if unchanged_only and (seen is None or raw != seen.raw):
+                return False
+            prepared = merge.prepare(
+                seen,
+                ours,
+                current,
+                raw,
+                passphrases=reading_passphrases,
+                # Hosts gcm.conf has that GCM could not read, kept as they are (#499), go after
+                # the hosts.
+                encrypt=lambda plain: crypto.encrypt(get_password(), plain),
+                unread_hosts=unread_hosts,
+                commands=[command for command, _name, _key in shortcut_commands()],
+                keyless=bool(key_problem),
+            )
+            trace.note(
+                trace.CONFIG,
+                lambda: trace.save_line(
+                    len(ours.records.hosts),
+                    len(prepared.unread_hosts),
+                    len(kept_unread),
+                    [
+                        name
+                        for name in prepared.config.sections()
+                        if not name.startswith(configfile.RECORD_PREFIXES)
+                    ],
+                    trace_dropped_sections(prepared.config),
+                ),
+            )
+            # For the user alone, as the key file is, whatever mode the gcm.conf before it had.
+            written = configfile.write(Path(CONFIG_FILE), prepared.config, 0o600)
+        # Only now, as the file is: a save that raised leaves what this GCM took the file to be.
+        seen = prepared.seen._replace(raw=written)
+        unread_options = kept_unread
+        unread_hosts = prepared.unread_hosts
+        return True
 
     def on_tab_scroll(self, notebook, event):
         # According to https://sourcecodequery.com/example-method/Gdk.Event.get_scroll_deltas

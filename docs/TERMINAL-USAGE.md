@@ -27,9 +27,10 @@ place: nothing is copied or moved, and moving the directory there yourself is al
 to switch.
 
 Where a section gives an `[options]` line of that file, it also names the control in
-Preferences that sets it. Edit `[options]` only with GCM closed: GCM writes that
-section from memory whenever it saves, and closing the window is a save, so an edit made
-while it runs is written over. Leave comments out too: a save drops them, and `;` after a
+Preferences that sets it. Edit `[options]` with GCM closed: GCM writes that section
+whenever it saves, and closing the window is a save, so a line you edit while it runs is kept
+only where GCM has not changed that setting itself since it read the file. Leave comments out
+too: a save drops them, and `;` after a
 value is read as part of the value rather than as a comment. A value GCM cannot read, such
 as that, is listed in a notice when GCM starts. The setting stays at its default, and the
 line is kept as written until you correct it or change the setting in Preferences.
@@ -244,8 +245,8 @@ opened after that; one already running is not recorded. In `gcm.conf` the settin
 raw-session-log = true
 ```
 
-Edit that with GCM closed. GCM writes `[options]` from memory whenever it saves, so an
-edit made while it runs is written over.
+Edit that with GCM closed. GCM writes `[options]` whenever it saves, so a line you edit while
+it runs is kept only where GCM has not changed that setting itself since it read the file.
 
 It records every session in a terminal tab, a saved host's and a local console's alike,
 and it does not follow the [logging settings](#session-logs). A host with
@@ -979,9 +980,9 @@ right:
 copy_all = CTRL+SHIFT+Y
 ```
 
-GCM writes `[shortcuts]` from what it holds in memory every time it saves, and closing the
-window is a save. So edit it with GCM closed, or use Preferences: an edit made while GCM
-runs is written over.
+GCM writes `[shortcuts]` every time it saves, and closing the window is a save. So edit it
+with GCM closed, or use Preferences: a key you edit while GCM runs is kept only where GCM has
+not changed that command's key itself since it read the file.
 
 If a shortcut appears to do nothing, check whether your desktop or OS claims that
 combination first — a global hotkey is consumed before GCM ever sees the key, and
@@ -1460,7 +1461,8 @@ something that is not a directory is in the way.
 | A line in a host's section that GCM does not know, such as one a newer GCM wrote | Kept with the host through a save, an edit in its dialog, **Duplicate Host**, an export and an import. The dialog does not show it |
 
 A save starts from the file as it is on disk rather than from memory, which is what lets
-a `[keys]` block you wrote by hand survive. If the file cannot be read at that moment, GCM
+a `[keys]` block you wrote by hand survive, and what another GCM saved
+([Two GCMs at once](HOSTS-AND-FOLDERS.md#two-gcms-at-once)). If the file cannot be read at that moment, GCM
 renames it `gcm.conf.unreadable-<YYYYMMDD-HHMMSS>` and writes a new one beside it, rather
 than writing over something it could not understand.
 

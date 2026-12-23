@@ -44,6 +44,7 @@ gnome-connection-manager/
 │           ├── keyfile.py        # The key file: read, made whole, and what a password is read with
 │           ├── logpaths.py       # Session log names and layout, and tab labels
 │           ├── menuplacement.py  # Where a pop-up menu goes so that it stays on the screen
+│           ├── merge.py          # A save's merge with what another GCM saved since this one read gcm.conf
 │           ├── osc52.py          # OSC 52 clipboard writes found in a byte stream
 │           ├── placeholders.py   # A host's values filled into a command
 │           ├── remotefiles.py    # A host's files: its sftp:// address, sshfs mounts

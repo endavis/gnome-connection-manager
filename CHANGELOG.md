@@ -91,6 +91,16 @@ the git log.
   started, or printed before then, laid its first output out for 80 columns. Each program is
   now started once its terminal has its size, in the main window and in a console window
   alike (#688).
+- **Two GCMs open at once no longer overwrite each other's hosts.** Each kept its own list and
+  wrote all of it, so the last to save removed what the other had added. A save now changes only
+  what this GCM changed, for hosts, folders, snippets and settings, and keeps the rest. Where both
+  changed the same field, the later save wins, and a host deleted in one and edited in the other
+  stays. A GCM shows what the other added after its next start. After this update, close the older
+  GCM first: it still writes its whole list. Every save writes one new line, `merged-saves`, in
+  `[options]`, and a `gcm.conf` whose hosts have no ids yet is saved once as GCM starts (#612).
+- **A save keeps the lines of `gcm.conf` that GCM does not know**, in `[options]`, `[window]`,
+  `[shortcuts]`, a folder or a snippet, as it does those of a host since #635. A line a newer GCM
+  wrote, or you, was gone after the next save (#668).
 - **A mount that stops at a jump host's password question now says so.** Mounting a host through
   a jump host (`ProxyJump`) that asks for a password failed with `Connection closed by UNKNOWN
   port 65535`. GCM now says that the jump host asked for a password, names it where ssh's

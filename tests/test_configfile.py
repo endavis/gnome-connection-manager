@@ -24,7 +24,7 @@ import sys
 import threading
 from pathlib import Path
 from textwrap import dedent
-from typing import TYPE_CHECKING, TextIO
+from typing import IO, TYPE_CHECKING, TextIO
 
 import pytest
 
@@ -338,6 +338,91 @@ def test_load_refuses_a_file_without_read_permission(tmp_path):
         path.chmod(0o600)
 
 
+# -- read_bytes and parse: what load is made of, which a save keeps apart (#612) ------------
+
+
+def test_read_bytes_gives_the_file_as_it_is_down_to_a_line_end_and_an_invalid_byte(
+    tmp_path: Path,
+) -> None:
+    """Nothing decoded and nothing translated: a save compares these bytes with the file later."""
+    path = tmp_path / "gcm.conf"
+    raw = b"[host 1]\r\nname = M\xfcnchen\r\n"
+    path.write_bytes(raw)
+
+    assert configfile.read_bytes(path) == raw
+
+
+def test_read_bytes_of_no_file_is_none_and_of_an_empty_file_is_no_bytes(tmp_path: Path) -> None:
+    """A file that is not there and one with nothing in it are two states: a save writes
+    everything where there is no file, and takes an empty one for as much."""
+    path = tmp_path / "gcm.conf"
+
+    assert configfile.read_bytes(path) is None
+
+    path.write_bytes(b"")
+
+    assert configfile.read_bytes(path) == b""
+
+
+def test_read_bytes_refuses_a_path_it_cannot_open_as_load_does(tmp_path: Path) -> None:
+    path = tmp_path / "gcm.conf"
+    path.mkdir()
+
+    with pytest.raises(configfile.UnreadableError) as refused:
+        configfile.read_bytes(path)
+
+    assert str(refused.value) == f"{path}: Is a directory"
+
+
+def test_parse_reads_what_load_reads_of_the_same_bytes(tmp_path: Path) -> None:
+    path = tmp_path / "gcm.conf"
+    raw = "[host 1]\nname = wéb\n\n[host 1]\nname = other\n".encode()
+    path.write_bytes(raw)
+
+    parsed, loaded = configfile.parse(raw), configfile.load(path)
+
+    assert (
+        sections(parsed)
+        == sections(loaded)
+        == {
+            "host 1": {"name": "wéb"},
+            "host 1 (repeat)": {"name": "other"},
+        }
+    )
+    assert (parsed.kept_apart, parsed.dropped) == (loaded.kept_apart, loaded.dropped) == (1, 0)
+
+
+def test_parse_of_no_bytes_is_an_empty_configuration() -> None:
+    assert configfile.parse(b"").config.sections() == []
+
+
+def test_parse_names_its_source_in_a_refusal_and_the_default_names_gcm_conf() -> None:
+    """The bytes have no file of their own: the caller says which it is, else it is gcm.conf."""
+    stray = b"[host 1]\nname = web\nstray\n"
+
+    with pytest.raises(configfile.UnreadableError) as named:
+        configfile.parse(stray, "somewhere.conf")
+    with pytest.raises(configfile.UnreadableError) as unnamed:
+        configfile.parse(stray)
+
+    assert "'somewhere.conf'" in str(named.value)
+    assert "'<gcm.conf>'" in str(unnamed.value)
+    assert "[line  3]" in str(named.value)
+
+
+def test_parse_names_the_line_it_cannot_decode(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(locale, "getencoding", lambda: "UTF-8")
+    raw = b"[host 1]\nname = web\n\n[host 2]\nname = M\xfcnchen\n"
+
+    with pytest.raises(configfile.UnreadableError) as named:
+        configfile.parse(raw, "somewhere.conf")
+    with pytest.raises(configfile.UnreadableError) as unnamed:
+        configfile.parse(raw)
+
+    assert str(named.value) == "somewhere.conf: line 5 is not valid utf-8"
+    assert str(unnamed.value) == "<gcm.conf>: line 5 is not valid utf-8"
+
+
 # -- the text is UTF-8, else the whole file is the locale's encoding (#662) ------------------
 
 # Line 2 of each file holds its text. An older GCM wrote the locale's encoding, so ISO-8859-1 and
@@ -539,16 +624,64 @@ def test_write_replaces_a_file_that_is_there_whole(tmp_path: Path) -> None:
     assert sorted(tmp_path.iterdir()) == [path]
 
 
+def test_write_returns_the_bytes_the_file_holds(tmp_path: Path) -> None:
+    """UTF-8, which a save keeps to know the file again by (#612). A name with an accent is the
+    case where the bytes and the text differ in length."""
+    path = tmp_path / "gcm.conf"
+
+    written = configfile.write(path, a_config(), 0o600)
+
+    assert isinstance(written, bytes)
+    assert written == path.read_bytes() == TEXT.encode("utf-8")
+    assert len(written) > len(TEXT)
+
+
+def test_write_renders_the_text_once_so_that_the_bytes_returned_are_the_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = a_config()
+    real_write = config.write
+    rendered: list[int] = []
+
+    def render(file: TextIO) -> None:
+        rendered.append(len(rendered))
+        real_write(file)
+
+    monkeypatch.setattr(config, "write", render)
+    path = tmp_path / "gcm.conf"
+
+    written = configfile.write(path, config, 0o600)
+
+    assert rendered == [0]
+    assert written == path.read_bytes()
+
+
+def test_a_write_that_raises_returns_nothing_and_leaves_the_bytes_it_was_given_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A caller that keeps the bytes of its last write sets them only after this returns."""
+    path = tmp_path / "gcm.conf"
+    path.write_text(EARLIER)
+    monkeypatch.setattr(os, "fsync", lambda handle: (_ for _ in ()).throw(OSError(errno.EIO, "x")))
+    kept = b"what the caller kept"
+
+    with pytest.raises(OSError):
+        kept = configfile.write(path, a_config(), 0o600)
+
+    assert kept == b"what the caller kept"
+    assert path.read_text() == EARLIER
+
+
 @MODE_BITS
 @pytest.mark.parametrize("mode", [0o600, 0o666], ids=["0600", "0666"])
 def test_write_makes_the_file_with_its_mode_less_the_umask_and_never_wider(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: int
 ) -> None:
     """Under all four umasks in one comparison, as under 077 alone a file made as `open` makes
-    it comes out 0600 as well. The file is looked at as `os.open` makes it and again as the text
-    goes in, so one made wider and changed after is seen."""
+    it comes out 0600 as well. The file is looked at as `os.open` makes it and again once the
+    text is in it, so one made wider and changed after is seen."""
     seen: list[int] = []
-    real_open = os.open
+    real_open, real_fsync = os.open, os.fsync
 
     def open_and_look(path: str | Path, flags: int, *args: int) -> int:
         handle = real_open(path, flags, *args)
@@ -556,15 +689,12 @@ def test_write_makes_the_file_with_its_mode_less_the_umask_and_never_wider(
             seen.append(os.fstat(handle).st_mode & 0o777)
         return handle
 
-    config = a_config()
-    real_write = config.write
-
-    def write_and_look(file: TextIO) -> None:
-        seen.append(os.fstat(file.fileno()).st_mode & 0o777)
-        real_write(file)
+    def sync_and_look(handle: int) -> None:
+        seen.append(os.fstat(handle).st_mode & 0o777)
+        real_fsync(handle)
 
     monkeypatch.setattr(os, "open", open_and_look)
-    monkeypatch.setattr(config, "write", write_and_look)
+    monkeypatch.setattr(os, "fsync", sync_and_look)
 
     results: dict[int, tuple[int, ...]] = {}
     for mask in UMASKS:
@@ -575,7 +705,7 @@ def test_write_makes_the_file_with_its_mode_less_the_umask_and_never_wider(
         path.chmod(0o660)  # not the mode that comes out, whatever the umask
         seen.clear()
         with umask(mask):
-            configfile.write(path, config, mode)
+            configfile.write(path, a_config(), mode)
         results[mask] = (*seen, mode_of(path))
 
     assert results == {mask: (mode & ~mask,) * 3 for mask in UMASKS}
@@ -648,8 +778,25 @@ FAULTS = [
 ]
 
 
+class CutShort:
+    """A binary file that takes half of what it is given and then fails, as a disk that fills."""
+
+    def __init__(self, file: IO[bytes], fault: BaseException) -> None:
+        self.file, self.fault = file, fault
+
+    def __enter__(self) -> CutShort:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.file.close()
+
+    def write(self, data: bytes) -> int:
+        self.file.write(data[: len(data) // 2])
+        raise self.fault
+
+
 @pytest.mark.parametrize("make_fault", FAULTS)
-@pytest.mark.parametrize("where", ["config.write", "os.fsync", "Path.replace"])
+@pytest.mark.parametrize("where", ["config.write", "the file's write", "os.fsync", "Path.replace"])
 def test_a_write_that_fails_leaves_the_earlier_file_and_no_other(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -662,6 +809,7 @@ def test_a_write_that_fails_leaves_the_earlier_file_and_no_other(
     before = files_in(tmp_path)
     fault = make_fault()
     config = a_config()
+    real_fdopen = os.fdopen
 
     def fail(*args: object, **kwargs: object) -> None:
         raise fault
@@ -670,8 +818,13 @@ def test_a_write_that_fails_leaves_the_earlier_file_and_no_other(
         file.write("[options]\nfont = Mono")  # the text cut short
         raise fault
 
+    def open_cut_short(handle: int, mode: str) -> CutShort:
+        return CutShort(real_fdopen(handle, mode), fault)
+
     if where == "config.write":
         monkeypatch.setattr(config, "write", write_half_and_fail)
+    elif where == "the file's write":
+        monkeypatch.setattr(os, "fdopen", open_cut_short)
     elif where == "os.fsync":
         monkeypatch.setattr(os, "fsync", fail)
     else:
@@ -718,6 +871,232 @@ def test_a_character_the_encoding_lacks_is_a_failed_write_too(tmp_path: Path) ->
         configfile.write(path, config, 0o600)
 
     assert files_in(tmp_path) == before
+
+
+# -- the lock a save reads, merges and writes under (#612) ---------------------------------
+
+FLOCK = pytest.mark.skipif(sys.platform == "win32", reason="flock is POSIX behaviour")
+
+
+def take_the_lock_elsewhere(folder: Path) -> int:
+    """Another open file description of the folder with the lock, as another GCM holds it. A
+    second `os.open` in this process is not the first's: `flock` belongs to the description."""
+    import fcntl
+
+    handle = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    return handle
+
+
+def lock_is_free(folder: Path) -> bool:
+    """Whether a new open file description could take the lock now, which it then lets go."""
+    import fcntl
+
+    handle = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    finally:
+        os.close(handle)
+    return True
+
+
+@contextlib.contextmanager
+def watching_the_folder(folder: Path) -> Iterator[tuple[list[int], list[int]]]:
+    """The handles `os.open` makes of `folder` and `os.close` ends within the block, so that a
+    test sees none left open. What the test opens itself stays outside it."""
+    opened: list[int] = []
+    closed: list[int] = []
+    real_open, real_close = os.open, os.close
+
+    def open_and_note(path: str | Path, *args: int, **kwargs: int) -> int:
+        handle = real_open(path, *args, **kwargs)
+        if Path(path) == folder:
+            opened.append(handle)
+        return handle
+
+    def close_and_note(handle: int) -> None:
+        if handle in opened:
+            closed.append(handle)
+        real_close(handle)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(os, "open", open_and_note)
+        patch.setattr(os, "close", close_and_note)
+        yield opened, closed
+
+
+def no_pause(seconds: float) -> None:
+    raise AssertionError(f"it waited {seconds} s where it must not")
+
+
+@FLOCK
+def test_locked_holds_the_lock_for_the_block_and_makes_no_file(tmp_path: Path) -> None:
+    with configfile.locked(tmp_path) as held:
+        assert held is True
+        assert list(tmp_path.iterdir()) == []
+        assert not lock_is_free(tmp_path)
+
+    assert list(tmp_path.iterdir()) == []
+    assert lock_is_free(tmp_path)
+
+
+@FLOCK
+def test_locked_lets_go_where_the_block_raises(tmp_path: Path) -> None:
+    class BoomError(Exception):
+        pass
+
+    with pytest.raises(BoomError), configfile.locked(tmp_path):
+        raise BoomError
+
+    assert lock_is_free(tmp_path)
+
+
+@FLOCK
+def test_locked_is_false_after_the_wait_where_another_description_holds_it(
+    tmp_path: Path,
+) -> None:
+    """The save then goes on without it, so the block runs, and the other's lock is its own."""
+    other = take_the_lock_elsewhere(tmp_path)
+    ran: list[bool] = []
+    try:
+        with (
+            watching_the_folder(tmp_path) as (opened, closed),
+            configfile.locked(tmp_path, wait=0.05) as held,
+        ):
+            ran.append(held)
+        assert not lock_is_free(tmp_path)  # still the other's
+    finally:
+        os.close(other)
+
+    assert ran == [False]
+    assert len(opened) == 1
+    assert closed == opened
+    assert lock_is_free(tmp_path)
+
+
+@FLOCK
+def test_locked_asks_again_until_the_other_lets_go(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The other's lock goes at the first pause, so no clock decides it."""
+    other = take_the_lock_elsewhere(tmp_path)
+    pauses: list[float] = []
+
+    def pause_and_let_go(seconds: float) -> None:
+        pauses.append(seconds)
+        os.close(other)
+
+    monkeypatch.setattr(configfile.time, "sleep", pause_and_let_go)
+
+    with configfile.locked(tmp_path, wait=60) as held:
+        assert held is True
+
+    assert pauses == [configfile.LOCK_POLL]
+
+
+@FLOCK
+def test_locked_with_no_wait_asks_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(configfile.time, "sleep", no_pause)
+    other = take_the_lock_elsewhere(tmp_path)
+    try:
+        with configfile.locked(tmp_path, wait=0) as busy:
+            assert busy is False
+    finally:
+        os.close(other)
+
+    with configfile.locked(tmp_path, wait=0) as free:
+        assert free is True
+
+
+@FLOCK
+def test_an_interrupt_while_it_waits_comes_out_and_the_folder_is_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    other = take_the_lock_elsewhere(tmp_path)
+
+    def interrupt(seconds: float) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(configfile.time, "sleep", interrupt)
+    try:
+        with (
+            watching_the_folder(tmp_path) as (opened, closed),
+            pytest.raises(KeyboardInterrupt),
+            configfile.locked(tmp_path, wait=60),
+        ):
+            raise AssertionError("the block ran where the wait was interrupted")
+    finally:
+        os.close(other)
+
+    assert len(opened) == 1
+    assert closed == opened
+
+
+@FLOCK
+def test_locked_is_false_at_once_where_the_file_system_refuses_flock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Asked again it would be refused again, so it does not wait: a long `wait` does not matter."""
+    import fcntl
+
+    def refuse(handle: int, operation: int) -> None:
+        raise OSError(errno.ENOLCK, os.strerror(errno.ENOLCK))
+
+    monkeypatch.setattr(fcntl, "flock", refuse)
+    monkeypatch.setattr(configfile.time, "sleep", no_pause)
+
+    with (
+        watching_the_folder(tmp_path) as (opened, closed),
+        configfile.locked(tmp_path, wait=60) as held,
+    ):
+        assert held is False
+
+    assert len(opened) == 1
+    assert closed == opened
+
+
+def test_locked_is_false_where_the_platform_has_no_fcntl(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Windows, and it never opens the folder: `os.O_DIRECTORY` is not there either."""
+    monkeypatch.setitem(sys.modules, "fcntl", None)
+
+    with watching_the_folder(tmp_path) as (opened, _closed), configfile.locked(tmp_path) as held:
+        assert held is False
+
+    assert opened == []
+
+
+@pytest.mark.parametrize("kind", ["missing", "a file"])
+def test_locked_is_false_for_a_folder_it_cannot_open(tmp_path: Path, kind: str) -> None:
+    """The save goes on, and its own write says what is wrong with the path."""
+    folder = tmp_path / "gcm"
+    if kind == "a file":
+        folder.write_text("not a folder")
+
+    with configfile.locked(folder) as held:
+        assert held is False
+
+
+@FLOCK
+def test_a_file_is_read_and_replaced_under_the_lock_with_nothing_left_beside_it(
+    tmp_path: Path,
+) -> None:
+    """The lock is on the folder gcm.conf is in, and a save reads and replaces the file inside it,
+    as `writeConfig` does. Nothing is left beside the file."""
+    path = tmp_path / "gcm.conf"
+    path.write_text(EARLIER)
+
+    with configfile.locked(tmp_path) as held:
+        raw = configfile.read_bytes(path)
+        assert raw == EARLIER.encode()
+        written = configfile.write(path, a_config(), 0o600)
+
+    assert held is True
+    assert written == path.read_bytes()
+    assert sorted(entry.name for entry in tmp_path.iterdir()) == ["gcm.conf"]
 
 
 # -- what a save carries across (#163) -------------------------------------------

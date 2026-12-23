@@ -36,6 +36,10 @@ if TYPE_CHECKING:
 
 SECTION_PREFIX = "snippet "
 ID_BYTES = 4
+# Every option of a snippet's section that this GCM reads and `records` writes. One of any other
+# name is an option it does not know, such as one a newer GCM wrote, and a save keeps it (#668).
+# A new option of a snippet's goes in here, and in `records`, and `Snippet` carries it.
+SNIPPET_OPTIONS = frozenset({"name", "text", "key", "folder", "description"})
 # A name made from a text's first line is cut here, for the menus.
 NAME_MAX = 40
 

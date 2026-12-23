@@ -944,3 +944,19 @@ def test_snippets_against_real_gtk(scenario):
     # that expected the key to change nothing. So each scenario shows the Snippets page
     # before it types there.
     assert glib_complaints(result.stderr) == [], result.stderr[-3000:]
+
+
+# -- the options a snippet knows (#668) --------------------------------------------------------
+
+
+def test_every_option_a_snippet_is_written_with_is_one_it_knows():
+    """`SNIPPET_OPTIONS` is what `load` takes and `records` writes: an option in `records` that
+    is not in it would be kept by a save as one nothing knows, beside the one the save wrote."""
+    everything = Snippet("s1", "List", "ls", key="F6", folder="tools", description="lists")
+    bare = Snippet("s2", "Bare", "x")
+
+    written = snippets.records([everything, bare])
+
+    assert set(written["s1"]) == set(snippets.SNIPPET_OPTIONS)
+    assert set(written["s2"]) <= snippets.SNIPPET_OPTIONS
+    assert set(snippets.SNIPPET_OPTIONS) == {"name", "text", "key", "folder", "description"}

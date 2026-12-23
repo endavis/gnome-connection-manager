@@ -47,10 +47,11 @@ Notes for future coding agents working on Gnome Connection Manager (GCM).
 - `src/gnome_connection_manager/utils/configpaths.py` – which directory holds `gcm.conf` and
   `.gcm.key` (#192). Nothing is migrated, and `resolve` creates nothing: a directory made
   before the choice would be the one chosen. Notes: its docstrings and `require_config_dir`'s.
-- `src/gnome_connection_manager/utils/keyfile.py`, `src/gnome_connection_manager/utils/store.py` –
-  the key file; gcm.conf options, folders, hosts, shortcuts and snippets, and an export,
-  read and written as data: a save's data is `Records`, a host's `host_record` (#629). Neither
-  has `gi` or `app.py` globals. Notes: their docstrings.
+- `src/gnome_connection_manager/utils/keyfile.py`, `src/gnome_connection_manager/utils/store.py`,
+  `src/gnome_connection_manager/utils/merge.py` – the key file; gcm.conf's options, folders,
+  hosts, shortcuts and snippets, and an export, read and written as data (#629); a save's
+  merge with what another GCM saved (#612). None has `gi` or an `app.py` global. Notes: their
+  docstrings, ADR-0004.
 - `src/gnome_connection_manager/utils/crypto.py` – password encryption for stored hosts, and
   the older formats it must still read. OFB, not CTR: a port in CTR reads a password
   shorter than 16 bytes and garbles any longer one (#206). Notes: its docstrings.
@@ -332,7 +333,7 @@ flakiness unless asked.
 ## Configuration & Data Flow
 - User data lives in `~/.config/gcm/`, or in `~/.gcm/` where that was already there
   (`configpaths.resolve`). `gcm.conf` (INI) holds options, window state, folders, hosts,
-  shortcuts and snippets. A save starts from it, read by `configfile.load`, not from nothing.
+  shortcuts and snippets. A save merges this GCM's changes into it (#612).
 - `.gcm.key` stores the per-user passphrase used by `pyaes`, mode 0600. `load_encryption_key` and
   `initialise_encyption_key` read and make it through `keyfile`.
 - Defaults live in the `conf` class in `app.py`. Every stored option is listed in the store's

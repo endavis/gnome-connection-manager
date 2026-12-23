@@ -151,7 +151,11 @@ def text_of(config: configparser.RawConfigParser) -> str:
 
 # -- no gi (#629) -------------------------------------------------------------------------
 
-MODULES = ("gnome_connection_manager.utils.keyfile", "gnome_connection_manager.utils.store")
+MODULES = (
+    "gnome_connection_manager.utils.keyfile",
+    "gnome_connection_manager.utils.store",
+    "gnome_connection_manager.utils.merge",
+)
 
 # `None` in sys.modules makes `import gi` raise. It runs in a process of its own: this one may
 # hold the stub of tests/conftest.py, or the module already, and a child shows what the module
@@ -503,3 +507,76 @@ def test_a_section_left_in_the_configuration_is_refused(left: str) -> None:
 
     with pytest.raises(configparser.DuplicateSectionError, match=left):
         store.write_options(config, VALUES, WINDOW, [], title=TITLE, version="1", key_problem=False)
+
+
+# -- the window as a load read it (#612) -------------------------------------------------------
+
+
+def test_a_window_with_no_known_folders_leaves_the_folder_ids_out_and_an_empty_one_writes_them() -> (
+    None
+):
+    """A file from before folder ids has only rows until the tree has been drawn once: written
+    as empty ids, the next start would open every folder."""
+    unknown = WINDOW._replace(folders=None)
+    none_collapsed = WINDOW._replace(folders=[])
+
+    assert "collapsed-folder-ids" not in written_by(window=unknown)["window"]
+    assert written_by(window=none_collapsed)["window"]["collapsed-folder-ids"] == ""
+    assert list(written_by(window=unknown)["window"]) == [
+        "collapsed-folders",
+        "left-panel-width",
+        "window-width",
+        "window-height",
+        "show-panel",
+        "show-toolbar",
+    ]
+
+
+def test_loaded_window_is_the_window_as_the_file_has_it() -> None:
+    values = {
+        **VALUES,
+        "COLLAPSED_FOLDERS": "0,2:1",
+        "COLLAPSED_FOLDER_IDS": "a1b2c3d4,e5f6a7b8",
+        "LEFT_PANEL_WIDTH": 240,
+        "WINDOW_WIDTH": -1,
+        "WINDOW_HEIGHT": -1,
+    }
+
+    window = store.loaded_window(values)
+
+    assert window == store.WindowState(
+        rows=["0", "2:1"], folders=["a1b2c3d4", "e5f6a7b8"], panel_width=240, maximized=False
+    )
+    # Written back, what a load read is what the file held: a size of -1 stays -1.
+    options = written_by(values, window)["window"]
+    assert options["collapsed-folders"] == "0,2:1"
+    assert options["collapsed-folder-ids"] == "a1b2c3d4,e5f6a7b8"
+    assert (options["window-width"], options["window-height"]) == ("-1", "-1")
+
+
+def test_loaded_window_of_a_file_from_before_folder_ids_has_no_folders() -> None:
+    values = {**VALUES, "COLLAPSED_FOLDERS": "1", "COLLAPSED_FOLDER_IDS": None}
+
+    window = store.loaded_window(values)
+
+    assert (window.rows, window.folders) == (["1"], None)
+
+
+@pytest.mark.parametrize("empty", ["", None])
+def test_loaded_window_of_nothing_collapsed_has_no_rows(empty: str | None) -> None:
+    values = {**VALUES, "COLLAPSED_FOLDERS": empty, "COLLAPSED_FOLDER_IDS": ""}
+
+    window = store.loaded_window(values)
+
+    assert list(window.rows) == []
+    assert window.folders is not None
+    assert list(window.folders) == []
+    assert written_by(values, window)["window"]["collapsed-folders"] == ""
+
+
+def test_loaded_window_keeps_the_size_a_file_has() -> None:
+    values = {**VALUES, "WINDOW_WIDTH": 1280, "WINDOW_HEIGHT": 720}
+
+    options = written_by(values, store.loaded_window(values))["window"]
+
+    assert (options["window-width"], options["window-height"]) == ("1280", "720")
