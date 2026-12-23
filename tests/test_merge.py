@@ -1354,7 +1354,7 @@ def test_no_file_or_an_empty_one_is_written_whole_and_never_taken_for_every_host
 
 def test_a_gcm_without_a_seen_saves_as_it_always_did() -> None:
     disk, a, _b = pair()
-    a.seen = None  # type: ignore[assignment]  # an ours0 that could not be made (#702)
+    a.seen = None  # type: ignore[assignment]  # a save with no load before it
     disk.raw = disk.text().replace("pw", "pw", 1).encode()
     a.host("alpha").description = "from a"
 
@@ -1510,6 +1510,9 @@ def test_a_load_that_made_nothing_up_is_not_made_up() -> None:
         "[folder f1]\nname = a\nparent =\n\n[folder f1]\nname = b\nparent =\n",
         # And a repeated snippet section.
         '[snippet s1]\nname = a\ntext = "a"\n\n[snippet s1]\nname = b\ntext = "b"\n',
+        # A snippet whose section differs by a space from another's has its id, so it is given
+        # another (#702).
+        "[snippet a]\nname = one\ntext = ls\n\n[snippet a ]\nname = two\ntext = who\n",
     ],
 )
 def test_a_load_that_gave_the_file_what_it_does_not_hold_is_made_up(text: str) -> None:
@@ -1764,20 +1767,56 @@ def test_the_pairs_of_custom_commands_are_not_options_and_a_snippet_with_a_key_i
     assert list(state.records.snippets) == ["s1"]
 
 
-def test_two_snippets_of_one_id_cannot_be_keyed() -> None:
-    """What `snippets.records` raises is what `read_state` raises, and `prepare` saves as it
-    always did then rather than fail (#702)."""
+def test_two_snippets_of_one_id_are_two_records_with_ids_of_their_own() -> None:
+    """What `snippets.load` gives, `read_state` keys: the first keeps the id and the second has
+    one of its own, so that a file with both can be read, merged and saved (#702)."""
     config = configfile.parse(
         b'[snippet a]\nname = x\ntext = "x"\n[snippet  a]\nname = y\ntext = "y"\n'
     ).config
 
-    with pytest.raises(configparser.DuplicateSectionError):
-        store.read_state(config, passphrase="x", also=None, legacy=False)
+    state, _refused = store.read_state(config, passphrase="x", also=None, legacy=False)
+
+    first, second = state.records.snippets
+    assert first == "a"
+    assert second != "a"
+    assert [record["name"] for record in state.records.snippets.values()] == ["x", "y"]
 
 
-def test_a_file_two_snippets_of_one_id_make_a_save_that_runs_as_it_always_did() -> None:
+def snippet_names(disk: Disk) -> dict[str, str]:
+    """The name of each snippet the file holds, by the name of its section."""
+    return {
+        section: options["name"]
+        for section, options in snapshot(disk.raw).items()
+        if section.startswith("snippet ")
+    }
+
+
+def test_a_second_snippet_of_one_id_added_while_gcm_runs_is_kept_with_an_id_of_its_own() -> None:
+    """Another GCM, or a hand edit, adds a section whose name differs from a snippet's by a
+    space. The merge reads it as a snippet of the file's that this GCM has not seen, and keeps
+    it, and the next save finds it where it was written: neither changes its id (#702)."""
     disk, a, _b = pair()
     disk.raw = disk.text().encode() + b'\n[snippet  S-Who]\nname = twin\ntext = "twin"\n'
+    a.host("alpha").description = "from a"
+
+    prepared = a.save()
+
+    assert prepared.merged is True
+    assert snapshot(disk.raw)["hosts"]["id-alpha"]["description"] == "from a"
+    names = snippet_names(disk)
+    assert sorted(names.values()) == ["List", "Who", "twin"]
+    assert names["snippet S-Who"] == "Who"
+    assert "snippet  S-Who" not in names
+    a.save()
+    assert snippet_names(disk) == names
+
+
+def test_a_save_whose_base_cannot_be_read_is_saved_as_it_was() -> None:
+    """The one error a merge still gives way on (`configfile.UnreadableError`): the bytes this
+    GCM read or wrote last cannot be read again, so nothing says what anybody changed. A GCM
+    never writes such bytes, so the test makes them."""
+    disk, a, _b = pair()
+    a.seen = a.seen._replace(raw=b"a line of no section\n")
     a.host("alpha").description = "from a"
 
     prepared = a.save()

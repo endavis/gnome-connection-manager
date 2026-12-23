@@ -110,6 +110,12 @@ wrote, stays with the host. A save, an edit in the host's dialog, **Duplicate Ho
 export and an import all keep it, whether its name has a dot, as `ssh.future-setting` has, or
 not. The dialog does not show it.
 
+A connection type that this GCM does not know, or a choice that it does not offer, such as
+RDP's **Display** set to `span`, stays with the host too. The host's dialog shows it as
+`gcm.conf` has it, as an entry of its own in that host's box, selected, and **OK** keeps it
+until you choose another. This GCM opens such a host as a Telnet host, and a choice with its
+default: see [What it does not refuse](TERMINAL-USAGE.md#what-it-does-not-refuse).
+
 No two hosts in one folder share a name. The host dialog refuses a name the folder already
 has, and so does a drop. **Duplicate Host** names the copy after its original, *name
 (copy)*, and adds another *(copy)* for as long as the folder already has that name.
@@ -139,6 +145,13 @@ as on a full disk, GCM says why, and an earlier file of that name stays as it wa
 
 An export imports into any GCM, one just installed included, whatever that GCM started
 from, and so does an export from an older GCM, 1.2.0 and 1.2.1 included.
+
+Export and Import ask for the password in a box that shows dots. It is taken as you typed
+it, spaces at either end included, and a line end is left out, such as one a pasted password
+brings with it and the dots hide. An older GCM kept that line end, so an export it made
+holds it in its password: where the password you give does not open the file, GCM tries it
+once more with a line end added, and reads the hosts' passwords with the one that opened it.
+It tries that and nothing else, so a wrong password stays wrong.
 
 An exported file carries the ids that were minted on the machine it came from. Importing
 it brings them along, and GCM repairs any that collide with each other, so a file merged
@@ -221,8 +234,11 @@ spaces alone is a password. Only a line end is left out, such as one a pasted li
 with it. The name, the address, the port and the user lose the spaces around them.
 
 What a hidden tab holds stays while you choose another type and back, but for
-keep-alive, which another type turns off. Saved, a host keeps its port forwards only as
-an SSH host.
+keep-alive, which another type turns off. Saved, a host keeps its port forwards, in the
+order the tab lists them, only as an SSH host, or as one of a type this GCM does not know,
+whose Port forwarding tab is hidden as a Telnet host's is. **OK** asks such a host for a
+group and a name and nothing else, no address and no port, since this GCM cannot tell what
+its type needs, so that it can still be renamed or moved to another folder.
 
 **OK** keeps what the dialog does not show, the lines of the host's section that GCM does
 not know, whatever type you choose. A change of type drops the settings of the type the host
@@ -508,7 +524,8 @@ fit the tab with its shape kept. The port is 5900 unless you change it. A server
 `:1` is usually port 5901.
 
 - **Password**: a stored password answers the server's request for one. Without one, GCM
-  asks when the server does.
+  asks when the server does, and takes what you type as the host dialog takes a password:
+  spaces kept, and a line end that a paste brings left out.
 - **User**: a server that asks for a user name as well, such as TigerVNC with its
   `TLSPlain` security type, is given the host's user, and GCM asks when the host has none.
 - **Extra arguments**: used only by a VNC viewer, below.

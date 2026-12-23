@@ -334,3 +334,181 @@ def test_the_host_dialog_against_real_gtk(scenario, vnc):
     if scenario == "tabs":
         expected["ssh again"] = expected["ssh"]
     assert shown == expected
+
+
+# A type and a choice this GCM does not know, such as a newer GCM may have written (#669): each is
+# an entry of its own in the box that holds the choices, for that host alone, selected as the file
+# has it, so that OK keeps it until another is chosen. It is the script above up to its scenarios,
+# whose `opened`, `tabs` and `pump` it uses, and a body of its own. It compares with
+# `connections.CONNECTION_TYPES` there: this file imports nothing of GCM, so the weekly mutation
+# run, which cannot draw a dialog, leaves it out.
+_UNKNOWN_BODY = r"""
+app.msgbox = lambda text, *args, **kwargs: (_ for _ in ()).throw(AssertionError(text))
+
+def wait_for(read, wanted, what, seconds=30):
+    # A state, never a time: GTK is pumped a little between two looks, and the wait ends
+    # when `read()` is `wanted`, or fails saying what it was.
+    end = time.monotonic() + seconds
+    value = read()
+    while value != wanted and time.monotonic() < end:
+        pump(0.05)
+        value = read()
+    assert value == wanted, (what, value, wanted)
+
+KNOWN_TYPES = [kind.id for kind in connections.CONNECTION_TYPES]
+KNOWN_DISPLAYS = [value for value, _label in connections.RDP.settings[0].choices]
+TWO_FORWARDS = ["8080:localhost:80", "8443:localhost:443"]
+THREE_FORWARDS = [*TWO_FORWARDS, "9000:localhost:9000"]
+
+def ids_of(box):
+    return [row[1] for row in box.get_model()]
+
+def display_box(dialog):
+    return dialog.type_pages["rdp"][1]["display"]
+
+def host_of(name, type_id, address, port, tunnel, **settings):
+    host = app.Host(
+        "Work", name, "", address, "alice" if address else "", "", "", port, tunnel, type_id,
+        "", "0", "", "", False, False, False, "", "", False, 0, 0, "", False, "id-" + name,
+    )
+    host.type_settings = settings
+    return host
+
+# A type of a newer GCM, with no address and no number for a port; a choice of RDP's that this
+# GCM does not offer, beside a Size; one it does; and an SSH host with three port forwards.
+for host in (
+    host_of("serial", "serial", "", "", ",".join(TWO_FORWARDS), **{"serial.speed": "9600"}),
+    host_of("span", "rdp", "desk.example", "3389", "", **{"rdp.display": "span", "rdp.size": "1920x1080"}),
+    host_of("plain", "rdp", "desk.example", "3389", "", **{"rdp.display": "tab"}),
+    host_of("forwards", "ssh", "box.example", "22", ",".join(THREE_FORWARDS)),
+):
+    app.groups.setdefault("Work", []).append(host)
+w.writeConfig()
+app.groups.clear()
+w.loadConfig()
+
+def sections():
+    saved = configparser.RawConfigParser()
+    saved.read(app.CONFIG_FILE)
+    # By id, and not the password, which is encrypted afresh with each save.
+    return {
+        saved.get(name, "id"): {key: value for key, value in saved.items(name) if key != "pass"}
+        for name in saved.sections()
+        if name.startswith(HOST_PREFIX)
+    }
+
+def current(name):
+    [host] = [host for filed in app.groups.values() for host in filed if host.id == "id-" + name]
+    return host
+
+def edit(name, change=lambda dialog: None):
+    host = current(name)
+    dialog = opened(host.group, host)
+    change(dialog)
+    dialog.on_okbutton1_clicked(None)
+
+def differing(before, after, name):
+    id = "id-" + name
+    return {key for key in before[id].keys() | after[id].keys() if before[id].get(key) != after[id].get(key)}
+
+before = sections()
+assert sorted(before) == ["id-forwards", "id-plain", "id-serial", "id-span"], sorted(before)
+assert before["id-serial"]["type"] == "serial" and before["id-serial"]["port"] == "", before["id-serial"]
+assert before["id-span"]["rdp.display"] == "span", before["id-span"]
+
+# A new host's boxes offer exactly what this GCM knows.
+dialog = opened("Work")
+assert ids_of(dialog.cmbType) == KNOWN_TYPES, ids_of(dialog.cmbType)
+assert ids_of(display_box(dialog)) == KNOWN_DISPLAYS, ids_of(display_box(dialog))
+dialog.get_widget("wHost").destroy()
+
+# An edit shows the type or the choice the file has, selected, in the one host's boxes.
+boxes = {
+    "serial": (KNOWN_TYPES + ["serial"], "serial", KNOWN_DISPLAYS, "window"),
+    "span": (KNOWN_TYPES, "rdp", KNOWN_DISPLAYS + ["span"], "span"),
+    "plain": (KNOWN_TYPES, "rdp", KNOWN_DISPLAYS, "tab"),
+    "forwards": (KNOWN_TYPES, "ssh", KNOWN_DISPLAYS, "window"),
+}
+for name, (types, chosen_type, displays, chosen_display) in boxes.items():
+    dialog = opened("Work", current(name))
+    assert (ids_of(dialog.cmbType), dialog.cmbType.get_active_id()) == (types, chosen_type), name
+    assert (ids_of(display_box(dialog)), display_box(dialog).get_active_id()) == (displays, chosen_display), name
+    assert dialog.cmbType.get_active_text() == chosen_type, name
+    if name == "serial":
+        # What a type opened as Telnet is shown, and the values it was saved with.
+        wait_for(lambda: tabs(dialog), ["Properties", "Commands", "Terminal"], "the tabs of serial")
+        assert (dialog.txtHost.get_text(), dialog.txtPort.get_text()) == ("", ""), name
+        assert [row[3] for row in dialog.treeModel] == TWO_FORWARDS, name
+    dialog.get_widget("wHost").destroy()
+
+# A blank type or a blank choice is no unknown one: it gets no entry of its own, and the boxes show
+# what they showed. Kept in memory, and never saved.
+blank = host_of("blank", "", "box.example", "22", "", **{"rdp.display": ""})
+dialog = opened("Work", blank)
+assert (ids_of(dialog.cmbType), dialog.cmbType.get_active_id()) == (KNOWN_TYPES, "ssh")
+assert (ids_of(display_box(dialog)), display_box(dialog).get_active_id()) == (KNOWN_DISPLAYS, "window")
+dialog.get_widget("wHost").destroy()
+
+# OK with nothing changed keeps every section as it was: the type, the choice, the blank port
+# and the forwards, which each OK once turned over, as one that only renames a host does.
+for name in ("serial", "span", "plain", "forwards"):
+    edit(name)
+for again in range(2):
+    edit("forwards")
+assert sections() == before, [(id, before[id], sections().get(id)) for id in before if sections().get(id) != before[id]]
+app.groups.clear()
+w.loadConfig()
+assert sections() == before
+
+# Only what was changed differs: a new name and folder.
+for name in ("serial", "span"):
+    def moved(dialog, name=name):
+        dialog.txtName.set_text(name + "-moved")
+        dialog.cmbGroup.get_children()[0].set_text("Other")
+    edit(name, moved)
+after = sections()
+for name in ("serial", "span"):
+    assert differing(before, after, name) == {"name", "group", "folder"}, (name, before["id-" + name], after["id-" + name])
+    assert after["id-" + name]["group"] == "Other", after["id-" + name]
+assert after["id-plain"] == before["id-plain"] and after["id-forwards"] == before["id-forwards"]
+
+# Another is picked: it is saved, and what a newer GCM wrote of the type stays (#635).
+edit("serial", lambda dialog: (dialog.cmbType.set_active_id("ssh"), dialog.txtHost.set_text("box.example")))
+edit("span", lambda dialog: display_box(dialog).set_active_id("full-screen"))
+app.groups.clear()
+w.loadConfig()
+picked = sections()
+serial = picked["id-serial"]
+assert (serial["type"], serial["host"], serial["port"]) == ("ssh", "box.example", "22"), serial
+assert (serial["serial.speed"], serial["tunnel"]) == ("9600", after["id-serial"]["tunnel"]), serial
+span = picked["id-span"]
+assert (span["type"], span["rdp.display"], span["rdp.size"]) == ("rdp", "full-screen", "1920x1080"), span
+
+# And now the boxes offer what this GCM knows, for the hosts and for a new one.
+for name in ("serial", "span"):
+    dialog = opened("Other", current(name))
+    assert ids_of(dialog.cmbType) == KNOWN_TYPES and ids_of(display_box(dialog)) == KNOWN_DISPLAYS, name
+    dialog.get_widget("wHost").destroy()
+dialog = opened("Work")
+assert ids_of(dialog.cmbType) == KNOWN_TYPES and ids_of(display_box(dialog)) == KNOWN_DISPLAYS
+dialog.get_widget("wHost").destroy()
+print("OK")
+"""
+
+
+@pytest.mark.skipif(not os.environ.get("DISPLAY"), reason="needs a display for a real dialog")
+def test_a_type_and_a_choice_gcm_does_not_know_against_real_gtk():
+    pytest.importorskip("gi", reason="PyGObject not available")
+    script = _SCRIPT[: _SCRIPT.index("shown = {}\n")] + _UNKNOWN_BODY
+    result = subprocess.run(
+        [sys.executable, "-c", script, "unknown", "viewer"],
+        capture_output=True,
+        text=True,
+        cwd=REPO,
+        timeout=120,
+    )
+
+    assert result.returncode == 0, result.stderr[-3000:]
+    assert "Traceback" not in result.stderr, result.stderr[-3000:]
+    assert glib_complaints(result.stderr) == []
+    assert result.stdout.splitlines()[-1] == "OK", result.stdout[-1000:]

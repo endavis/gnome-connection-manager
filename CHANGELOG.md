@@ -85,6 +85,17 @@ the git log.
   `couldn't execute "/usr/bin/ssh"` where a password is stored, as the README now says (#626).
 
 ### Fixed
+- **Editing a host no longer replaces a connection type or a choice this GCM does not know.** A
+  newer GCM may write either, and OK saved the host as SSH, or the choice as the default. The dialog
+  now shows the value as `gcm.conf` has it, and OK keeps it until you choose another (#669).
+- **The password prompts of Export, Import and a VNC desktop leave out the line end a pasted
+  password brings.** The field shows dots only, so nobody saw it. Spaces are kept, and an export
+  made with a line end opens with the password alone (#670).
+- **Two snippets in `gcm.conf` whose section names differ only by a space no longer stop every
+  save.** Both got one id, and a save failed with no message, so changes were lost when GCM closed.
+  GCM now keeps both and gives the second an id of its own (#702).
+- **OK in the host dialog keeps the order of a host's port forwards**, which each OK reversed. A
+  port typed as `²` now gets "Invalid port", where it raised an error (#708).
 - **Programs of hosts opened together, such as a whole folder, now start at the size of
   their tab.** Many of them started in a terminal of 80 columns by 24 rows, whatever the size
   of the tab, and got the tab's size a moment later. A program that read the size as it

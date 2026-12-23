@@ -570,9 +570,10 @@ def prepare(
                 base = empty_state()
             else:
                 base, _refused = read_file(configfile.parse(where.raw).config, passphrases, keyless)
-        except (configparser.DuplicateSectionError, configfile.UnreadableError):
-            # Two snippets of one id (#702), which no merge can key, or a file this GCM
-            # wrote and cannot read: neither is anybody's change, so it is saved as it was.
+        except configfile.UnreadableError:
+            # A file this GCM wrote and cannot read back is nobody's change, so it is saved as
+            # it was. Two snippets of one id once ended up here, too, and no longer can: `load`
+            # gives the second an id of its own (#702).
             pass
         else:
             return merged_save(

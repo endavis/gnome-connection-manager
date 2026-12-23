@@ -356,6 +356,28 @@ def test_an_old_export_made_with_no_password_opens_and_names_the_passwords_it_ca
     assert (host.name, host.password, host.unread_pass) == ("web", "", stored)
 
 
+def test_an_export_made_with_a_pasted_line_end_in_its_password_imports_with_the_password_alone(
+    session: Session, app_module: types.ModuleType, tmp_path: Path
+) -> None:
+    """An older GCM's prompt kept the line end a pasted password brought, which dots hide, and
+    the export holds it. The prompt leaves it out now (#670), so the password alone is what is
+    typed, and the host's password is read with the one that opened the file: with the one typed
+    it would be kept unread and named."""
+    path = tmp_path / "hosts.ini"
+    made_with = "s3cret\n"
+    path.write_text(
+        export_with(
+            crypto.encrypt(made_with, made_with[::-1]), crypto.encrypt(made_with, "hunter2")
+        )
+    )
+
+    session.import_(path, "s3cret")
+
+    assert session.told == []
+    assert session.asked == [session.say("Server list will be overwritten, continue?")]
+    assert held(app_module) == {"web": ("ops", "", "web.example.com", "root", "22", "hunter2", "")}
+
+
 # -- the import is saved, once it is complete (#654) ------------------------------------
 
 

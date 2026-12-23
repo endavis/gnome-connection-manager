@@ -76,6 +76,21 @@ not know was written by a newer GCM, and one of a third type by a hand edit, and
 shows neither. A change of type drops the old type's settings, as their page is hidden.
 `Whost.fill` records the type and the settings for OK to start from.
 
+The type and the choices of a host are kept through an edit too (#669). A type or a choice GCM
+does not know was written by a newer GCM, and a box that lacked it showed SSH, or the default,
+which OK then saved. `named` gives Telnet for such a type, which is right for opening the host
+and says nothing of what the host is, so `is_known` asks whether `named` found the type itself.
+`Whost.fill` then appends the host's own type to the box, selected, for that host alone, and
+`fill_type_pages` does the same for a choice, read from `host.type_settings` as it was stored:
+`Setting.value` gives the default for it, which opening the host needs and the dialog must not
+save. A blank type or a blank choice gets no entry and shows as it did. A host of an unknown
+type shows the pages every type has and none of a type's own, as a Telnet host does.
+`host_from_dialog` asks it for a group and a name and for nothing that belongs to a type GCM
+knows, so that it can still be renamed or moved: not an address, which a newer type may not
+need, and not a port, which may not be a number. It keeps its port forwards, whose page is
+hidden, which a type without port forwarding loses. Choosing another type and back is any change
+of type: the port is the type's default, and keep-alive is off.
+
 An option of a host's section with no dot in its name that GCM does not know is the host's
 too, and `Host.unknown_options` keeps it as the file has it, through the same clone, save,
 export and import, and the same edit. `HOST_OPTIONS` names the options a host has of its

@@ -1570,8 +1570,8 @@ def test_every_connection_type_is_in_the_table_of_what_ok_does_with_it() -> None
 
 def test_a_new_host_holds_what_the_dialog_held() -> None:
     """Each text is stripped but the ones OK never stripped, the password and the terminal's
-    own, the port forwards are in the reverse of their rows' order, and the prefix keys are
-    written as gcm.conf holds them."""
+    own, the port forwards are in the order of their rows, and the prefix keys are written as
+    gcm.conf holds them."""
     host = made(TYPED)
 
     assert attributes(host) == {
@@ -1583,7 +1583,7 @@ def test_a_new_host_holds_what_the_dialog_held() -> None:
         "password": " topsecret ",
         "private_key": "/home/netops/.ssh/id_rsa",
         "port": "2200",
-        "tunnel": ["L8443:localhost:443", "L8080:localhost:80"],
+        "tunnel": ["L8080:localhost:80", "L8443:localhost:443"],
         "type": "ssh",
         "commands": "echo start\nrun-checks",
         "keep_alive": "30",
@@ -1657,6 +1657,23 @@ def test_what_a_host_of_each_type_cannot_do_without(ctype: str) -> None:
         assert without_an_address.host == ""
 
 
+@pytest.mark.parametrize("port", ["", "COM3", "\u00b2", "0", "22"])
+def test_a_host_of_a_type_gcm_does_not_know_is_asked_for_a_group_and_a_name_only(port: str) -> None:
+    """Its type is a newer GCM's, which opens here as Telnet, and what it needs is not known:
+    neither an address nor a port that is a number is asked for, and the host keeps its type,
+    its port, its forwards and what it stored, as an edit of its name alone must (#669)."""
+    unknown = typed("serial", host=" ", port=port)
+    stored = edited(type="serial")
+
+    host = made(unknown, stored)
+
+    assert (host.type, host.host, host.port) == ("serial", "", port)
+    assert host.tunnel == ["L8080:localhost:80", "L8443:localhost:443"]
+    assert host.type_settings == {"ssh.future": "1", "serial.speed": "9600"}
+    for blank in ("group", "name"):
+        assert told(dataclasses.replace(unknown, **{blank: "  "}), stored) == MESSAGE_FOR_A_BLANK
+
+
 def test_only_the_first_problem_is_told() -> None:
     """In the order they are told: a blank name, a type's own setting, then the port."""
     page = RDP_PAGE | {"size": "wide"}
@@ -1677,8 +1694,9 @@ def test_a_port_is_a_whole_number_from_1_to_65535(port: str, saved: str) -> None
     assert made(typed(port=port)).port == saved
 
 
-@pytest.mark.parametrize("port", ["", "  ", "0", "65536", "+22", "-22", "22a", "2.5"])
+@pytest.mark.parametrize("port", ["", "  ", "0", "65536", "+22", "-22", "22a", "2.5", "\u00b2"])
 def test_a_port_that_is_not_one_is_refused(port: str) -> None:
+    """A superscript two is a digit to `isdigit`, which let `int` raise a ValueError (#708)."""
     assert told(typed(port=port)) == "Invalid port"
 
 
@@ -1727,7 +1745,7 @@ def test_what_a_type_does_not_use_is_left_out(ctype: str) -> None:
 
     host = made(typed(ctype))
 
-    assert host.tunnel == (["L8443:localhost:443", "L8080:localhost:80"] if forwards else [""])
+    assert host.tunnel == (["L8080:localhost:80", "L8443:localhost:443"] if forwards else [""])
     assert (host.after_command, host.tab_name, host.tab_color) == (
         (AFTER, TAB_NAME, TAB_COLOR) if tab else ("", "", "")
     )
@@ -1736,6 +1754,20 @@ def test_what_a_type_does_not_use_is_left_out(ctype: str) -> None:
         " xterm-256color ",
         "CTRL+A,CTRL+SHIFT+B",
     )
+
+
+def test_the_port_forwards_keep_their_order_through_every_ok() -> None:
+    """The dialog shows a host's forwards in the order it holds them and OK writes the rows as
+    they are. Each OK once wrote them in reverse, so a host edited again turned its list over
+    every time, and a rename alone changed its `tunnel` line (#708)."""
+    rows = ("R9000:localhost:9000", "L8443:localhost:443", "L8080:localhost:80")
+    host = made(typed(tunnels=rows))
+
+    for _ok in range(3):
+        assert host.tunnel == list(rows)
+        host = made(typed(tunnels=tuple(host.tunnel)), edited())
+
+    assert host.tunnel == list(rows)
 
 
 def test_an_edit_carries_over_what_the_dialog_does_not_show() -> None:

@@ -1459,6 +1459,7 @@ something that is not a directory is in the way.
 | A stored password that cannot be read, as when the key or login name it was stored under is no longer there, or its text is damaged | The host is in the server tree and connects without a stored password. Its `pass` line stays as written, and a notice names the hosts once the window is up. See [below](#a-stored-password-gcm-cannot-read) |
 | `[keys]`, or any section GCM does not know | Carried across every save untouched |
 | A line in a host's section that GCM does not know, such as one a newer GCM wrote | Kept with the host through a save, an edit in its dialog, **Duplicate Host**, an export and an import. The dialog does not show it |
+| A connection type that GCM does not know, such as `type = serial`, or a choice it does not offer, such as `rdp.display = span` | The host opens as a Telnet host does, or as a local shell where it has no address, and a choice opens with its default. The value is kept: the host's dialog shows it as an entry of its own, selected, and **OK** saves it until you choose another |
 
 A save starts from the file as it is on disk rather than from memory, which is what lets
 a `[keys]` block you wrote by hand survive, and what another GCM saved
