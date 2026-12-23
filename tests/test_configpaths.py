@@ -20,6 +20,7 @@ from pathlib import Path
 import pytest
 
 from gnome_connection_manager.utils import configpaths
+from tests.test_configfile import MODE_BITS, UMASKS, mode_of, umask
 
 
 @pytest.fixture
@@ -142,6 +143,51 @@ def test_ensure_is_content_with_a_directory_already_there(home: Path) -> None:
     configpaths.ensure(chosen.path)
 
     assert chosen.path.is_dir()
+
+
+@MODE_BITS
+def test_ensure_makes_a_new_directory_for_the_user_alone(tmp_path: Path) -> None:
+    """Under all four umasks in one comparison, as under 077 alone `mkdir` with no mode of its
+    own gives 0700 as well. A parent that is missing is made as any new folder is (#616)."""
+    made: dict[int, tuple[int, int]] = {}
+    for mask in UMASKS:
+        directory = tmp_path / f"{mask:03o}" / "parent" / "gcm"
+        with umask(mask):
+            configpaths.ensure(directory)
+        made[mask] = (mode_of(directory), mode_of(directory.parent))
+
+    assert made == {mask: (0o700, 0o777 & ~mask) for mask in UMASKS}
+
+
+@MODE_BITS
+def test_ensure_keeps_the_mode_of_a_directory_that_is_there(tmp_path: Path) -> None:
+    kept: dict[int, tuple[int, int]] = {}
+    for mask in UMASKS:
+        parent = tmp_path / f"{mask:03o}"
+        directory = parent / "gcm"
+        directory.mkdir(parents=True)
+        parent.chmod(0o755)
+        directory.chmod(0o755)
+        with umask(mask):
+            configpaths.ensure(directory)
+        kept[mask] = (mode_of(directory), mode_of(parent))
+
+    assert kept == dict.fromkeys(UMASKS, (0o755, 0o755))
+
+
+@MODE_BITS
+def test_ensure_keeps_the_mode_of_the_directory_above_a_new_one(tmp_path: Path) -> None:
+    made: dict[int, tuple[int, int]] = {}
+    for mask in UMASKS:
+        parent = tmp_path / f"{mask:03o}"
+        parent.mkdir()
+        parent.chmod(0o750)
+        directory = parent / "gcm"
+        with umask(mask):
+            configpaths.ensure(directory)
+        made[mask] = (mode_of(directory), mode_of(parent))
+
+    assert made == dict.fromkeys(UMASKS, (0o700, 0o750))
 
 
 # -- how app.py is wired to it -----------------------------------------------------

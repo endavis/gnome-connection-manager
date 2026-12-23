@@ -1441,7 +1441,8 @@ file beside `gcm.conf`. It makes that file when it starts and finds none, whatev
 holds or lacks, and never writes to one that is there. So moving `gcm.conf` aside and putting
 it back leaves the key as it was, and its passwords are read again. A new key is written in
 one piece, so a full disk leaves no half of one, and where two GCMs start together the second
-takes the first's key.
+takes the first's key. GCM saves both files, `gcm.conf` and the key file, for you alone
+(mode 0600).
 
 A password stored while there was no key file is read all the same, and the next save stores
 it under the key.

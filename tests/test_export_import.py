@@ -19,6 +19,10 @@ The tests go through the real `on_importar_servidores1_activate`, and through th
 `on_exportar_servidores1_activate` where one needs the export of a GCM in use, with the
 dialogs they draw recorded and the real `writeConfig` as GCM saves.
 
+An export is written whole or not at all (#616). It reads no `<name>.tmp` beside the file chosen:
+a leftover there stopped an export with nothing said, or was carried into it. A failure shows one
+message with the reason and leaves the folder as it was, an earlier export of that name included.
+
 `test_an_export_comes_back_in_a_new_gcm_against_real_gtk` draws the real GTK too: three GCMs,
 each a real application in a process of its own, one in use that exports, one just installed
 that imports, and a third that starts on what the second saved. A person's part, the file
@@ -42,12 +46,21 @@ import pytest
 from gnome_connection_manager.utils import crypto
 from gnome_connection_manager.utils.hosts import HostUtils
 from tests.test_config import RefusalDialog, _wmain_that_saves, make_host, saved_sections, started
+from tests.test_configfile import MODE_BITS, UMASKS, mode_of, umask
 from tests.test_connections import glib_complaints
-from tests.test_failed_save import FAILED, Message, allow_the_folder, refuse_the_folder
+from tests.test_failed_save import (
+    CAUSES,
+    FAILED,
+    Message,
+    allow_the_folder,
+    listing,
+    refuse_the_folder,
+)
 from tests.test_hosts import attributes, make_host_unlike_the_defaults
 
 if TYPE_CHECKING:
     import types
+    from collections.abc import Callable
 
 FIXTURES = Path(__file__).parent / "fixtures" / "exports"
 PASSWORD = "export-pw"
@@ -604,6 +617,198 @@ def test_an_export_comes_back_in_a_new_gcm(
     assert imported == sent
     third = started(app_module)
     assert {name: attributes(host) for name, host in third.items()} == sent
+
+
+# -- an export, written whole or not at all (#616) --------------------------------------
+
+
+@pytest.fixture
+def export_folder(tmp_path: Path) -> Path:
+    """A folder of the test's own to export into: `tmp_path` holds the HOME GCM saves under."""
+    folder = tmp_path / "exports"
+    folder.mkdir()
+    return folder
+
+
+@pytest.fixture
+def three(
+    session: Session, app_module: types.ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> list[Any]:
+    """The three hosts GCM holds, which an export of it lists."""
+    made = three_hosts()
+    monkeypatch.setattr(app_module, "groups", {"infra/core": made})
+    return made
+
+
+def exported_names(path: Path) -> list[str]:
+    """The name of each host an export holds, in its order."""
+    written = saved_sections(path)
+    return [written.get(each, "name") for each in written.sections() if each.startswith("host ")]
+
+
+def exported_once(session: Session, folder: Path) -> tuple[Path, dict[str, bytes]]:
+    """An export in `folder`, and what `folder` holds with it there: what an export of the same
+    name that fails must leave as it is."""
+    target = folder / "hosts.ini"
+    session.export(target, PASSWORD)
+    assert session.told == []
+    kept = listing(folder)
+    assert list(kept) == ["hosts.ini"]
+    return target, kept
+
+
+def said_invalid(session: Session, message: str) -> bool:
+    """Whether `message` is the one an export that fails shows: "Invalid file", and the reason."""
+    return message.startswith(f"{session.say('Invalid file')}: ")
+
+
+# What lies beside the export's name as `<name>.tmp` when it is made: another export, which has
+# a `[gcm]` section of its own, and a file of the user's own, which has a host in it.
+LEFTOVERS = {
+    "another export": (FIXTURES / "v2.ini").read_bytes(),
+    "a file of the user's own": b"[notes]\nabout = mine\n\n[host 9]\nname = stranger\n",
+}
+
+
+@pytest.mark.parametrize("leftover", list(LEFTOVERS))
+def test_a_file_named_for_the_export_with_tmp_after_it_is_neither_read_nor_touched(
+    session: Session, three: list[Any], export_folder: Path, leftover: str
+) -> None:
+    """An export starts from nothing. It read that file first: another export there repeated
+    the `[gcm]` section, which stopped the export with nothing said, and a file of the user's own
+    had its hosts carried into the export. Now nothing is said, the export holds only the hosts
+    GCM holds, and that file is as it was."""
+    target = export_folder / "hosts.ini"
+    left = export_folder / "hosts.ini.tmp"
+    left.write_bytes(LEFTOVERS[leftover])
+
+    session.export(target, PASSWORD)
+
+    assert (session.told, session.asked) == ([], [])
+    assert exported_names(target) == [host.name for host in three]
+    assert left.read_bytes() == LEFTOVERS[leftover]
+    assert sorted(listing(export_folder)) == ["hosts.ini", "hosts.ini.tmp"]
+
+
+@pytest.mark.parametrize(("cause", "put_right"), CAUSES)
+def test_an_export_that_cannot_be_written_says_why_and_leaves_the_folder_as_it_was(
+    session: Session,
+    three: list[Any],
+    export_folder: Path,
+    cause: Callable[[Path], int],
+    put_right: Callable[[Path], None],
+) -> None:
+    """One message with the reason, an earlier export of that name as it was, and no file of
+    the failed one beside it. A folder GCM may not write in refuses the file at once. A disk
+    that takes no byte refuses it once it is made, which is where a cut-short file was left."""
+    target, kept = exported_once(session, export_folder)
+
+    code = cause(export_folder)
+    try:
+        session.export(target, PASSWORD)
+    finally:
+        put_right(export_folder)
+
+    [message] = session.told
+    assert said_invalid(session, message)
+    assert os.strerror(code) in message
+    assert listing(export_folder) == kept
+
+
+def test_a_character_the_encoding_lacks_is_a_failed_export_too(
+    session: Session, three: list[Any], export_folder: Path
+) -> None:
+    """A lone surrogate is how Python keeps a byte of a name that is not text, and no encoding
+    has it. Its error is a UnicodeError, which is no OSError: the export raised it, and showed
+    no message."""
+    target, kept = exported_once(session, export_folder)
+    three[0].description = "name\udce9"
+
+    session.export(target, PASSWORD)
+
+    [message] = session.told
+    assert said_invalid(session, message)
+    assert "can't encode" in message
+    assert listing(export_folder) == kept
+
+
+def test_an_export_that_cannot_take_the_name_of_a_folder_leaves_it_as_it_was(
+    session: Session, three: list[Any], export_folder: Path
+) -> None:
+    """The file is whole before it is given the name, and a folder has that name: the rename
+    is refused, with the file made for the export already written, and it is not left."""
+    target = export_folder / "hosts.ini"
+    target.mkdir()
+    kept = listing(export_folder)
+    assert kept == {"hosts.ini/": b""}
+
+    session.export(target, PASSWORD)
+
+    [message] = session.told
+    assert said_invalid(session, message)
+    assert listing(export_folder) == kept
+
+
+def test_a_fault_of_gcms_own_in_an_export_is_shown_by_its_class_alone_and_raised(
+    session: Session,
+    app_module: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    three: list[Any],
+    export_folder: Path,
+) -> None:
+    """Its text could quote a stored value, so only its class is said (#522), and the fault is
+    raised on for its traceback. An earlier export is as it was."""
+
+    def broken(*_args: object, **_kwargs: object) -> None:
+        raise KeyError("topsecret")
+
+    target, kept = exported_once(session, export_folder)
+    monkeypatch.setattr(app_module.HostUtils, "save_host_to_ini", staticmethod(broken))
+
+    with pytest.raises(KeyError):
+        session.export(target, PASSWORD)
+
+    [message] = session.told
+    assert message == f"{session.say('Invalid file')}: KeyError"
+    assert "topsecret" not in message
+    assert listing(export_folder) == kept
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="`os.pathconf` and its limit on a name are POSIX behaviour"
+)
+def test_an_export_may_have_the_longest_name_the_folder_allows(
+    session: Session, three: list[Any], export_folder: Path
+) -> None:
+    """The file made for an export has a name of its own, so the export's name is not lengthened
+    by `.tmp`: one at the folder's limit is exported, where that name and `.tmp` was too long."""
+    longest = os.pathconf(export_folder, "PC_NAME_MAX")
+    target = export_folder / ("h" * (longest - len(".ini")) + ".ini")
+    assert len(target.name) == longest
+
+    session.export(target, PASSWORD)
+
+    assert session.told == []
+    assert list(listing(export_folder)) == [target.name]
+    assert exported_names(target) == [host.name for host in three]
+
+
+@MODE_BITS
+def test_an_export_has_the_mode_a_file_the_user_saves_has(
+    session: Session, three: list[Any], export_folder: Path
+) -> None:
+    """The umask decides, as for a file saved from any program, since the user chooses where
+    it goes. Each umask exports over the export the one before made, whose mode decides
+    nothing, and the result is the mode of a new file: 0o666 less the umask."""
+    target = export_folder / "hosts.ini"
+    modes = {}
+    for mask in UMASKS:
+        with umask(mask):
+            session.export(target, PASSWORD)
+        modes[oct(mask)] = oct(mode_of(target))
+
+    assert session.told == []
+    assert modes == {oct(mask): oct(0o666 & ~mask) for mask in UMASKS}
 
 
 # -- the same three GCMs, as real GTK in processes of their own -------------------------

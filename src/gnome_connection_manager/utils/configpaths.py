@@ -86,11 +86,13 @@ def resolve(home: Path, environ: Mapping[str, str]) -> ConfigDir:
 
 
 def ensure(directory: Path) -> Path:
-    """Create the chosen directory, parents and all. Returns it, for chaining.
+    """Create the chosen directory for the user alone (mode 0700). Returns it, for chaining.
+
+    One that is there keeps its mode, and a missing parent is made as any new folder is.
 
     Separate from `resolve` on purpose: see the module docstring. `is_dir` rather than
     `exists` throughout, so a stray *file* named ``.gcm`` is not mistaken for the
     directory -- `mkdir` then reports it as what it is.
     """
-    directory.mkdir(parents=True, exist_ok=True)
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     return directory

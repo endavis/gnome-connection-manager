@@ -32,6 +32,10 @@ the git log.
   the recorded commit, writes the ids the test compares with, and lists what to correct (#633).
 
 ### Changed
+- **`gcm.conf` is now saved for you alone (mode 0600), as the key file is, and a configuration
+  folder GCM makes has mode 0700.** A `gcm.conf` that is there takes the mode at its next save,
+  a copy GCM sets aside because it cannot read the file has the mode too, and a folder that is
+  there keeps the mode it has (#616).
 - **Every doit task is renamed `<target>_<action>`**, with no aliases, as pyproject-template's
   ADR-9033 does for its own (#589). For developers only: GCM's command line and its files
   are unchanged. The template's tasks follow its migration table: `check` is `code_check`,
@@ -323,6 +327,12 @@ the git log.
   the hosts that repeat a name are renamed, before the messages it may show about those and
   about passwords it could not read, which wait to be answered. Where the save fails, GCM says
   so first, as it does for any other change (#654).
+- **An export is written whole or not at all.** **Export Hosts** first read a file named
+  `<name>.tmp` beside the one you chose. Where an export cut short had left that file, nothing
+  was exported and nothing was said. GCM now reads no such file, and writes the export under a
+  name of its own, never one that is taken, which becomes the name you chose once the file is
+  whole. An export that fails says why, and leaves an earlier file as it was and no other file
+  behind (#616).
 - **A password keeps the spaces at its ends.** The host dialog's **OK** took the spaces off
   both ends of a password, so one that begins or ends with a space was saved without it, and
   GCM gave the login a different password from the one you set. One of spaces alone was saved

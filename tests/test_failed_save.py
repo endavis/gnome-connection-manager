@@ -10,9 +10,10 @@ there to answer a message, and GCM ends whatever it raised.
 
 Three kinds of test:
 
-- the real `writeConfig`, against a configuration folder it cannot write (mode 0500) and
-  against a full disk (`gcm.conf.tmp` a link to /dev/full), and against a character the
-  locale's encoding lacks, through the functions that tell the person;
+- the real `writeConfig`, against a configuration folder it cannot write (mode 0500), against
+  a disk that takes no byte (a limit of 0 on the size of a file this process may write), and
+  against a character the locale's encoding lacks, through the functions that tell the person,
+  with what the folder holds as it was after each (#616);
 - the order each caller saves in, with `writeConfig` and the dialog it follows made to say
   which came first;
 - the real GTK, in a process of its own on the suite's display: the host dialog, Preferences
@@ -26,6 +27,7 @@ import errno
 import json
 import logging
 import os
+import resource
 import subprocess
 import sys
 import types
@@ -127,7 +129,7 @@ def real_wmain(app_module, monkeypatch):
 
 
 def refuse_the_folder(folder: Path) -> int:
-    """A configuration folder GCM may not write in: gcm.conf.tmp cannot be made."""
+    """A configuration folder GCM may not write in: no file can be made in it."""
     folder.chmod(0o500)
     return errno.EACCES
 
@@ -136,18 +138,41 @@ def allow_the_folder(folder: Path) -> None:
     folder.chmod(0o700)
 
 
+# The limit on a file's size this process started with, which `make_room` puts back.
+FILE_SIZE = resource.getrlimit(resource.RLIMIT_FSIZE)
+
+
 def fill_the_disk(folder: Path) -> int:
-    """A full disk, as /dev/full is: gcm.conf.tmp opens, and writing it fails."""
-    (folder / "gcm.conf.tmp").symlink_to("/dev/full")
-    return errno.ENOSPC
+    """A disk that takes no more: a file can be made in the folder, and no byte of it written.
+
+    The limit is this process's own, on the size of a file, so whichever file GCM makes in the
+    folder is the one that fails, whatever it is called. It is 0 and no other number, as a write
+    that fits in part returns the bytes that did, with no error. CPython ignores SIGXFSZ, so the
+    write raises an `OSError` and the process goes on.
+    """
+    resource.setrlimit(resource.RLIMIT_FSIZE, (0, FILE_SIZE[1]))
+    return errno.EFBIG
 
 
 def make_room(folder: Path) -> None:
-    (folder / "gcm.conf.tmp").unlink(missing_ok=True)
+    resource.setrlimit(resource.RLIMIT_FSIZE, FILE_SIZE)
+
+
+def listing(folder: Path) -> dict[str, bytes]:
+    """What `folder` holds: each file's name and bytes, and a folder's name with a `/` and no
+    bytes. A save or an export that fails leaves it as it was, so a file it left behind is a
+    name more."""
+    found: dict[str, bytes] = {}
+    for entry in sorted(folder.iterdir()):
+        if entry.is_dir():
+            found[f"{entry.name}/"] = b""
+        else:
+            found[entry.name] = entry.read_bytes()
+    return found
 
 
 # Run as a user other than root, which a folder's mode does not bind, and not on Windows,
-# which has neither mode bits nor /dev/full. CI runs as neither.
+# which has neither mode bits nor a limit on a file's size. CI runs as neither.
 CAUSES = [
     pytest.param(
         refuse_the_folder,
@@ -163,7 +188,8 @@ CAUSES = [
         make_room,
         id="a full disk",
         marks=pytest.mark.skipif(
-            sys.platform == "win32", reason="/dev/full is a POSIX device, Windows has none"
+            sys.platform == "win32",
+            reason="a limit on a file's size is POSIX behaviour, and Windows has none",
         ),
     ),
 ]
@@ -186,6 +212,7 @@ def test_a_change_that_cannot_be_saved_is_told_and_goes_with_the_next_save(
     config = Path(app_module.CONFIG_FILE)
     wmain.writeConfig()
     before = config.read_bytes()
+    kept = listing(folder)
 
     code = cause(folder)
     try:
@@ -204,6 +231,8 @@ def test_a_change_that_cannot_be_saved_is_told_and_goes_with_the_next_save(
     assert (file, blank, advice) == (app_module.CONFIG_FILE, "", app_module._(KEPT))
     assert os.strerror(code) in reason
     assert config.read_bytes() == before
+    # Names and bytes: a save that fails leaves the folder as it was, and no file of its own in it.
+    assert listing(folder) == kept
     [record] = [each for each in caplog.records if "Could not save" in each.getMessage()]
     assert record.levelno == logging.ERROR
     assert record.getMessage().startswith(f"Could not save {app_module.CONFIG_FILE}: ")
@@ -227,6 +256,11 @@ def test_a_character_the_encoding_lacks_is_a_failed_save_too(
     that lacks. A lone surrogate, which is how Python keeps a byte of a name that is not
     text, is one in every encoding. Its error is a UnicodeError, which is no OSError."""
     wmain = real_wmain(app_module, monkeypatch)
+    folder = Path(app_module.CONFIG_DIR)
+    config = Path(app_module.CONFIG_FILE)
+    wmain.writeConfig()
+    before = config.read_bytes()
+    kept = listing(folder)
     host = make_host(app_module)
     host.description = "name\udce9"
     monkeypatch.setattr(app_module, "groups", {host.group: [host]})
@@ -240,6 +274,9 @@ def test_a_character_the_encoding_lacks_is_a_failed_save_too(
     assert (file, blank, advice) == (app_module.CONFIG_FILE, "", app_module._(KEPT))
     assert "can't encode" in reason
     assert len([each for each in caplog.records if "Could not save" in each.getMessage()]) == 1
+    # The earlier gcm.conf is as it was, and no cut-short file of the failed save is beside it.
+    assert config.read_bytes() == before
+    assert listing(folder) == kept
 
 
 def test_a_fault_of_gcms_own_is_not_told_as_a_failed_save(app_module, shown) -> None:
