@@ -130,6 +130,12 @@ def bindtextdomain(app_name, locale_dir=None):
 
         locale.setlocale(locale.LC_ALL, "")
         locale.bindtextdomain(app_name, locale_dir)
+        # glibc, which translates the glade file's texts for GtkBuilder, gives each back in
+        # the locale's own encoding unless told otherwise, and GTK takes only UTF-8. Under
+        # de_DE.ISO-8859-1 a label with an umlaut was invalid text, and the host dialog
+        # raised UnicodeDecodeError (#618). One domain: GTK binds its own to UTF-8 itself,
+        # and Python's gettext returns str, so neither reads the encoding.
+        locale.bind_textdomain_codeset(app_name, "UTF-8")
         gettext.bindtextdomain(app_name, locale_dir)
         gettext.textdomain(app_name)
         if is_c_locale(locale.setlocale(locale.LC_MESSAGES)):
@@ -221,6 +227,12 @@ def expect_is_installed() -> bool:
         return False
 
 
+# The command `require_expect` advises. It stays a constant of the module, not text in the
+# call that prints it: a command is typed as it is, which no catalog translates, and
+# `tests/test_i18n.py` reads a literal in that call as English text nobody translated (#639).
+EXPECT_INSTALL_COMMAND = "sudo apt install expect"
+
+
 def require_expect() -> None:
     """Refuse to start without `expect`, reporting it in a way someone can receive.
 
@@ -237,7 +249,7 @@ def require_expect() -> None:
     """
     if expect_is_installed():
         return
-    message = "You must install expect"
+    message = _("You must install expect")
     if os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
         error = Gtk.MessageDialog(
             modal=True,
@@ -248,7 +260,8 @@ def require_expect() -> None:
         error.run()
         error.destroy()
     else:
-        print(f"{message}. Install it with: sudo apt install expect", file=sys.stderr)
+        advice = _("Install it with: {}").format(EXPECT_INSTALL_COMMAND)
+        print(f"{message}. {advice}", file=sys.stderr)
     sys.exit(1)
 
 
@@ -2812,17 +2825,31 @@ def show_font_dialog(parent, title, button):
     parent.dlgFont.hide()
 
 
+def add_file_dialog_buttons(dialog: Gtk.FileChooserDialog, action: Gtk.FileChooserAction) -> None:
+    """Give a file dialog its Cancel button and the one that accepts, Save or Open (#619).
+
+    The labels are GCM's, from its catalog, in the words its other texts use. GTK translates
+    a label given to `add_button` only where it is a stock id, so a plain `_Cancel` drew
+    `Cancel` under German with GTK's German catalog bound, and `document-save`, an icon
+    name, drew as it stands. The stock ids, `gtk-cancel`, `gtk-open` and `gtk-save`, would
+    draw the desktop's language, but they are deprecated since GTK 3.10, they draw an icon
+    beside the text where `gtk-button-images` is on, as `Wmain.__init__` sets it, and no
+    test can read their language on a machine whose GTK has no catalog but English. Notes:
+    `docs/design/translations.md`.
+    """
+    dialog.add_button(_("_Cancel"), Gtk.ResponseType.CANCEL)
+    dialog.add_button(
+        _("_Save") if action == Gtk.FileChooserAction.SAVE else _("_Open"),
+        Gtk.ResponseType.OK,
+    )
+
+
 def show_open_dialog(parent, title, action):
     # `parent` is also what remembers the last folder, so the window it opens over is
     # asked for apart: the modal window on top when there is one, as with the host
     # dialog's Browse (#403).
     dlg = Gtk.FileChooserDialog(title=title, parent=dialog_parent(parent), action=action)
-    dlg.add_button("_Cancel", Gtk.ResponseType.CANCEL)
-
-    dlg.add_button(
-        "document-save" if action == Gtk.FileChooserAction.SAVE else "document-open",
-        Gtk.ResponseType.OK,
-    )
+    add_file_dialog_buttons(dlg, action)
     dlg.set_do_overwrite_confirmation(True)
     if not hasattr(parent, "lastPath"):
         parent.lastPath = USERHOME_DIR
@@ -2944,7 +2971,7 @@ def load_encryption_key() -> None:
         else:
             enc_passwd = ""
     except (OSError, PermissionError) as e:
-        msgbox(f"Error trying to open key_file: {e}")
+        msgbox(f"{_('Error trying to open key_file')}: {e}")
         enc_passwd = ""
 
 
@@ -2963,7 +2990,7 @@ def initialise_encyption_key() -> None:
         with os.fdopen(os.open(KEY_FILE, os.O_WRONLY | os.O_CREAT, 0o600), "w") as f:
             f.write(enc_passwd)
     except (OSError, PermissionError) as e:
-        msgbox(f"Error initialising key_file: {e}")
+        msgbox(f"{_('Error initialising key_file')}: {e}")
 
 
 def encrypt(passw: str, string: str) -> str:
@@ -3498,7 +3525,7 @@ class Wmain(GladeComponent):
                 window.hide()
                 window.show()
         else:
-            sys.stderr.write("System doesn't support transparency\n")
+            sys.stderr.write(_("System doesn't support transparency") + "\n")
             window.transparency = False
             window.set_visual(screen.get_system_visual())
 
@@ -7782,8 +7809,7 @@ class Wmain(GladeComponent):
             parent=dialog_parent(parent),
             action=Gtk.FileChooserAction.SAVE,
         )
-        dlg.add_button("_Cancel", Gtk.ResponseType.CANCEL)
-        dlg.add_button("document-save", Gtk.ResponseType.OK)
+        add_file_dialog_buttons(dlg, Gtk.FileChooserAction.SAVE)
         dlg.set_do_overwrite_confirmation(True)
         dlg.set_current_name(
             name or Path("gcm-buffer-{}.txt".format(time.strftime("%Y%m%d%H%M%S"))).name

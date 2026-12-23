@@ -5,6 +5,16 @@ The msgids are English (ADR-0003, #390), so a locale GCM has no catalog for -- `
 glade file's texts alike. That holds only while no msgid is Spanish, which is what
 `test_no_message_is_spanish` keeps. A message with no entry in a catalog shows in English
 there, and is untranslated: that is what the other tests here keep out.
+
+The last sections hold three more things to the sources and to real GTK: the scenario that
+starts GCM under a locale that is not UTF-8 draws what the UTF-8 locale draws (#618); no
+button's text in `app.py` is an icon name, and the file dialogs' buttons are GCM's own
+translated labels (#619); and no message shown before the window opens, or written to
+stderr, is English text nobody translated (#639). The two source rules are functions of a
+source, held to the sources they must and must not flag as `tests/test_dialog_parents.py`
+holds its rule. Nothing here imports the package or takes `app_module`, so
+`tests/test_mutmut_config.py` does not ask for this file in the mutmut selection: the
+rules read `app.py` as text.
 """
 
 from __future__ import annotations
@@ -23,15 +33,17 @@ from xml.etree import ElementTree
 import pytest
 
 from tests.test_connections import glib_complaints
+from tests.test_dialog_parents import Calls, Finding, gtk_attribute
 
 REPO = Path(__file__).resolve().parents[1]
-APP = REPO / "src" / "gnome_connection_manager" / "app.py"
+PACKAGE = REPO / "src" / "gnome_connection_manager"
+APP = PACKAGE / "app.py"
 # The modules that hold user-visible strings. A connection type marks its messages with
 # N_ where it is defined, and app.py translates them where it shows them (#228).
 SOURCES = (
     APP,
-    REPO / "src" / "gnome_connection_manager" / "utils" / "connections.py",
-    REPO / "src" / "gnome_connection_manager" / "utils" / "wslg.py",
+    PACKAGE / "utils" / "connections.py",
+    PACKAGE / "utils" / "wslg.py",
 )
 PO_DIR = REPO / "lang"
 
@@ -256,6 +268,28 @@ def catalog_entries(po):
     return entries
 
 
+DE_PO = PO_DIR / "de_DE.po"
+
+
+def german_catalog() -> gettext.NullTranslations:
+    """GCM's German catalog as `bindtextdomain` installs it, read from the compiled `.mo`.
+
+    A test of the code that runs under the `gi` stub hands its `gettext` to `app_module._`,
+    to see the German text GCM says: that code reads the locale of the machine otherwise,
+    and a developer's may be anything. The tests of #639 use it.
+    """
+    return gettext.translation("gcm-lang", str(PO_DIR), languages=["de"])
+
+
+def german_text(msgid: str) -> str:
+    """The German source's text for `msgid`, which has to differ from the msgid: a test that
+    expects German would pass on English, if the catalog gave the msgid back."""
+    text: str = catalog_entries(DE_PO)[msgid]
+    assert text
+    assert text != msgid
+    return text
+
+
 # -- the glade file carries half the UI text (#80) ---------------------------
 
 GLADE = REPO / "data" / "ui" / "gnome-connection-manager.glade"
@@ -439,8 +473,14 @@ MENUS = {
     "menu bar": ("_File", "_Edit", "_View", "_Terminal", "_Servers", "H_osts", "_Help"),
     "application menu": ("_Preferences", "_About", "_Quit"),
 }
+# The two buttons of each file dialog `add_file_dialog_buttons` fills (#619): Cancel, and the
+# one that accepts. Their labels carry access keys as the menus' do, from GCM's catalog.
+DIALOG_BUTTONS = {
+    "file dialog that opens": ("_Cancel", "_Open"),
+    "file dialog that saves": ("_Cancel", "_Save"),
+}
 # Names that hold an underscore and are no access key, kept as written in every catalog.
-_UNDERSCORED_NAMES = ("GCM_PASSWORD",)
+_UNDERSCORED_NAMES = ("GCM_PASSWORD", "key_file")
 
 
 def access_key(label):
@@ -448,8 +488,8 @@ def access_key(label):
 
 
 def test_every_label_with_an_access_key_is_in_a_listed_menu():
-    """So a label added to a menu is checked against the others there."""
-    listed = {label for labels in MENUS.values() for label in labels}
+    """So a label added to a menu or a dialog is checked against the others there."""
+    listed = {label for labels in (*MENUS.values(), *DIALOG_BUTTONS.values()) for label in labels}
     keyed = {
         s
         for s in translatable_strings() | glade_strings()
@@ -480,6 +520,20 @@ def test_each_menu_gives_its_labels_keys_of_their_own(po):
         keys = {label: access_key(entries.get(label) or label) for label in labels}
 
         assert len(set(keys.values())) == len(keys), f"{language_name(po)}, the {menu}: {keys}"
+
+
+@pytest.mark.parametrize("po", LANGUAGES, ids=lambda po: "msgids" if po is None else po.stem)
+def test_each_file_dialog_gives_its_buttons_keys_of_their_own(po):
+    """Cancel and the button beside it share no key, in the msgids and in each catalog (#619).
+
+    The labels are GCM's own since #619: GTK translated only a stock id, and these were
+    plain text. A language words them as it words its other texts, and gives each its key.
+    """
+    entries = {} if po is None else catalog_entries(po)
+    for dialog, labels in DIALOG_BUTTONS.items():
+        keys = {label: access_key(entries.get(label) or label) for label in labels}
+
+        assert len(set(keys.values())) == len(keys), f"{language_name(po)}, the {dialog}: {keys}"
 
 
 @pytest.mark.parametrize("po", CATALOGS, ids=lambda po: po.stem)
@@ -639,11 +693,17 @@ def test_no_catalog_keeps_an_entry_nothing_uses(po: Path) -> None:
 # GCM started as it starts itself, `register` and then `activate`, with Preferences and the
 # dialog Add Host opens brought up through their actions. It prints, as JSON on its last
 # line, every text the windows draw: labels, buttons, menu items, tooltips, tab names and
-# titles. It runs in a clean interpreter, as conftest stubs gi for the whole session.
+# titles. Then it opens the three file dialogs as the code does, Import and Export, which
+# are `show_open_dialog`, and Save Buffer, and reads each one's two buttons: the label given
+# and the text drawn (#619). The JSON is ASCII, so that a locale whose encoding is not UTF-8
+# cannot break it (#618). It runs in a clean interpreter, as conftest stubs gi for the whole
+# session.
 _ENGLISH_SCRIPT = r'''
 """Start GCM as it starts itself, open Preferences and the Add Host dialog through their
-actions, and print every text the windows draw as JSON (the last line of stdout)."""
-import json, locale, os, sys, tempfile, time
+actions, read the buttons of the three file dialogs, and print every text the windows draw
+and each dialog's buttons as JSON (the last line of stdout)."""
+import faulthandler, json, locale, os, sys, tempfile, time, traceback
+faulthandler.dump_traceback_later(75, exit=True)
 os.environ["HOME"] = tempfile.mkdtemp(); os.environ.pop("XDG_CONFIG_HOME", None)
 os.environ["SHELL"] = "/bin/sh"; sys.argv = ["gcm"]
 try:
@@ -653,7 +713,7 @@ except locale.Error:
     locale_ok = False
 import gi
 gi.require_version("Gtk", "3.0"); gi.require_version("Vte", "2.91")
-from gi.repository import Gio, Gtk
+from gi.repository import Gio, GLib, Gtk
 from gnome_connection_manager import app
 
 app.conf.CHECK_UPDATES = False
@@ -722,13 +782,100 @@ for window in Gtk.Window.list_toplevels():
     if window.get_visible():
         windows[window.get_title() or window.get_name()] = sorted(texts(window, set()))
 menus = model_labels(application.get_menubar(), [])
-print(json.dumps({"locale_ok": locale_ok, "windows": windows, "menus": sorted(set(menus))}, ensure_ascii=False))
+
+def first_label(widget):
+    """The text of the first Gtk.Label inside `widget`, as it is drawn: a button's label
+    has no access key's underscore there."""
+    if isinstance(widget, Gtk.Label):
+        return widget.get_text()
+    if isinstance(widget, Gtk.Container):
+        for child in widget.get_children():
+            found = first_label(child)
+            if found is not None:
+                return found
+    return None
+
+def read_file_dialog(open_it):
+    """`open_it` opens a file dialog and waits in it. A moment on, the dialog's two buttons
+    are read, each as [the label it was given, the text it draws], and the dialog is answered
+    with Cancel, whatever goes wrong; what was read is judged once the call has returned. A
+    callback that raises is printed and the script goes on, and a dialog nobody answers holds
+    run() until the watchdog above ends the process."""
+    seen = {}
+
+    def look():
+        seen["looked"] = True
+        found = []
+        try:
+            found = [each for each in Gtk.Window.list_toplevels()
+                     if isinstance(each, Gtk.FileChooserDialog) and each.get_visible()]
+            seen["read"] = [
+                {name: [button.get_label(), first_label(button)]
+                 for name, response in (("cancel", Gtk.ResponseType.CANCEL),
+                                        ("accept", Gtk.ResponseType.OK))
+                 for button in [each.get_widget_for_response(response)]}
+                for each in found
+            ]
+        except BaseException:
+            seen["error"] = traceback.format_exc()
+        finally:
+            others = [each for each in Gtk.Window.list_toplevels()
+                      if isinstance(each, Gtk.Dialog) and each.get_visible()]
+            for each in found or others:
+                each.response(Gtk.ResponseType.CANCEL)
+        return False
+
+    source = GLib.timeout_add(200, look)
+    try:
+        open_it()
+    finally:
+        if "looked" not in seen:
+            GLib.source_remove(source)
+    if "error" in seen:
+        raise AssertionError(seen["error"])
+    count = len(seen.get("read", ()))
+    if count != 1:
+        raise AssertionError("%d file dialogs were up" % count)
+    return seen["read"][0]
+
+controller = application._controller
+file_dialogs = {
+    "open": read_file_dialog(
+        lambda: app.show_open_dialog(controller.wMain, "Open", Gtk.FileChooserAction.OPEN)),
+    "save": read_file_dialog(
+        lambda: app.show_open_dialog(controller.wMain, "Save as", Gtk.FileChooserAction.SAVE)),
+    "buffer": read_file_dialog(
+        lambda: controller.save_text_to_file("text", name="gcm.txt", folder=os.environ["HOME"])),
+}
+print(json.dumps({"locale_ok": locale_ok, "windows": windows, "menus": sorted(set(menus)),
+                  "file_dialogs": file_dialogs}))
 sys.stdout.flush()
 os._exit(0)
 '''
 
 
 _SCRUBBED = {"LANG", "LANGUAGE", "GCM_DATA_DIR", "GCM_GLADE_DIR", "GCM_SCRIPTS_DIR"}
+
+
+def expected_file_dialogs(entries: dict[str, str] | None) -> dict[str, dict[str, list[str]]]:
+    """The buttons of the three file dialogs as GCM draws them, for the scenario to match (#619).
+
+    Each is `[the label given, the text drawn]`. `entries` is a catalog's msgid -> msgstr,
+    or None for English, which has no catalog and draws the msgids. The label is the
+    catalog's text where it has one, else the msgid, and the text drawn is the label
+    without its underscore, which GTK takes for the access key: Korean's `취소(_C)` draws as
+    `취소(C)`. Import is the dialog that opens, Export and Save Buffer the ones that save.
+    """
+
+    def button(msgid: str) -> list[str]:
+        label = (entries or {}).get(msgid) or msgid
+        return [label, label.replace("_", "", 1)]
+
+    return {
+        "open": {"cancel": button("_Cancel"), "accept": button("_Open")},
+        "save": {"cancel": button("_Cancel"), "accept": button("_Save")},
+        "buffer": {"cancel": button("_Cancel"), "accept": button("_Save")},
+    }
 
 
 @pytest.mark.skipif(
@@ -801,6 +948,9 @@ def test_gcm_shows_english_where_it_reads_no_catalog(lang, language):
     assert {"Add", "Edit", "Remove", "Add new host"} <= set(windows["Gnome Connection Manager"])
     assert {"Word separator", "Buffer size", "Logs path"} <= set(windows["Preferences"])
     assert {"Name", "Port", "Private key"} <= set(windows["Edit Host"])
+    # The file dialogs' buttons are the msgids: Cancel, Open and Save, where they read
+    # `_Cancel`, `document-open` and `document-save` (#619).
+    assert shown["file_dialogs"] == expected_file_dialogs(None), where
 
 
 @pytest.mark.skipif(
@@ -858,6 +1008,9 @@ def test_gcm_draws_no_german_under_c_utf8_with_language_de():
     assert {"Add", "Edit", "Remove", "Add new host"} <= set(windows["Gnome Connection Manager"])
     assert {"Word separator", "Buffer size", "Logs path"} <= set(windows["Preferences"])
     assert {"Name", "Port", "Private key"} <= set(windows["Edit Host"])
+    # The file dialogs' buttons come from GCM's catalog as the rest of GCM's texts do, so
+    # under `C` they are English too, and not GTK's, which read LANGUAGE (#619).
+    assert shown["file_dialogs"] == expected_file_dialogs(None)
 
 
 # -- the Spanish catalog (#391) --
@@ -1066,3 +1219,719 @@ def test_gcm_shows_spanish_where_it_reads_the_catalog(lang, language, tmp_path):
     assert {entries[m] for m in ("Word separator", "Buffer size", "Logs path")} <= set(
         windows[entries["Preferences"]]
     )
+    # The file dialogs' buttons are the catalog's too: Cancelar, Abrir and Guardar (#619).
+    assert shown["file_dialogs"] == expected_file_dialogs(entries)
+
+
+# -- GCM draws in a locale that is not UTF-8 what it draws in UTF-8 (#618) --
+
+
+def run_scenario(lang: str, locales: Path) -> subprocess.CompletedProcess[str]:
+    """`_ENGLISH_SCRIPT` as GCM runs under the locale `lang`, built in `locales`.
+
+    The output is read as UTF-8, with what is not valid replaced: the child of a locale
+    that is not UTF-8 writes its stderr in the locale's own encoding, which the test's
+    decoding would raise on. The script is ASCII for the same reason, as the child decodes
+    its `-c` argument in the locale's encoding.
+    """
+    assert _ENGLISH_SCRIPT.isascii()
+    environment = {
+        key: value
+        for key, value in os.environ.items()
+        if key not in _SCRUBBED | {"LOCPATH"} and not key.startswith("LC_")
+    }
+    environment["LOCPATH"] = str(locales)
+    environment["LANG"] = lang
+    return subprocess.run(
+        [sys.executable, "-c", _ENGLISH_SCRIPT],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        cwd=REPO,
+        env=environment,
+        timeout=90,
+    )
+
+
+@pytest.mark.skipif(
+    not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"),
+    reason="needs a display for real windows",
+)
+@pytest.mark.parametrize(
+    ("utf8", "legacy", "po"),
+    [
+        pytest.param("de_DE.UTF-8", "de_DE.ISO-8859-1", "de_DE.po", id="de_DE.ISO-8859-1"),
+        pytest.param("ru_RU.UTF-8", "ru_RU.KOI8-R", "ru_RU.po", id="ru_RU.KOI8-R"),
+        pytest.param("ko_KR.UTF-8", "ko_KR.EUC-KR", "ko_KO.po", id="ko_KR.EUC-KR"),
+    ],
+)
+def test_gcm_draws_in_a_locale_that_is_not_utf8_what_it_draws_in_utf8(
+    utf8: str, legacy: str, po: str, tmp_path: Path
+) -> None:
+    """Under a locale whose encoding is not UTF-8, GCM drew invalid text, and Add Host raised (#618).
+
+    glibc, which translates the glade file's texts for GtkBuilder, gave each back in the
+    locale's own encoding, and GTK takes only UTF-8. Measured on 718aa8c with locales built
+    by `localedef`, under a scenario that starts GCM and opens the main window, Preferences
+    and Add Host: `de_DE.ISO-8859-1`, `ru_RU.KOI8-R` and `ko_KR.EUC-KR` exited 1 with
+    `UnicodeDecodeError`, from `split_hint_column` in `Whost.new`, and GTK warned `Invalid
+    UTF-8` 7, 26 and 27 times; the UTF-8 locale of each language exited 0 with none. With
+    `bind_textdomain_codeset` all three draw, byte for byte, what their UTF-8 sibling draws.
+    """
+    pytest.importorskip("gi", reason="PyGObject not available")
+    # Both locales are built in the test's folder, as the Spanish scenario builds its own.
+    for lang in (utf8, legacy):
+        if not build_private_locale(lang, tmp_path):
+            pytest.skip(f"localedef cannot build {lang} here")
+
+    sibling = run_scenario(utf8, tmp_path)
+    result = run_scenario(legacy, tmp_path)
+
+    assert sibling.returncode == 0, sibling.stderr[-2000:]
+    assert result.returncode == 0, result.stderr[-2000:]
+    assert "Traceback" not in result.stderr, result.stderr[-2000:]
+    # glib_complaints leaves out Pango-WARNING and Gtk-WARNING, which is how GTK reports it.
+    assert "Invalid UTF-8" not in result.stderr, result.stderr[-2000:]
+    assert glib_complaints(result.stderr) == [], result.stderr[-2000:]
+    expected = json.loads(sibling.stdout.strip().splitlines()[-1])
+    shown = json.loads(result.stdout.strip().splitlines()[-1])
+    # A locale that could not be set would draw two equal English windows, and pass below.
+    assert expected["locale_ok"], f"{utf8} could not be set"
+    assert shown["locale_ok"], f"{legacy} could not be set"
+    # A text a codeset would break: the translation of a glade text, not ASCII in any of the
+    # three languages, and read from the catalog, as a typed copy could drift from it.
+    entries = catalog_entries(PO_DIR / po)
+    add = entries["Add"]
+    assert not add.isascii(), f"{po} translates Add as {add!r}, which breaks nothing"
+    for lang, run in ((utf8, expected), (legacy, shown)):
+        drawn = {text for texts in run["windows"].values() for text in texts}
+        assert add in drawn, f"{lang} did not draw {add!r}"
+    for what in ("windows", "menus", "file_dialogs"):
+        assert shown[what] == expected[what], f"{legacy} draws {what} as {utf8} does not"
+    # And the file dialogs' buttons are the catalog's, as the Spanish scenario holds them.
+    assert expected["file_dialogs"] == expected_file_dialogs(entries)
+
+
+# -- a source rule reads the text a call can show: the shared part (#619, #639) --
+
+# What `Calls.where()` names the level of a module: the names assigned there are the module's.
+MODULE = "<module>"
+
+
+class Assignments(Calls):
+    """`Calls`, and each name's assignments too, by where the assignment stands.
+
+    A text reaches a button or a message through a name as often as it is written in the
+    call, `message = "..."` and then `msgbox(message)`, so a rule that read only the call
+    would pass the second form.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.assigned: dict[str, dict[str, list[ast.expr]]] = {}
+
+    def _keep(self, target: ast.expr, value: ast.expr | None) -> None:
+        if isinstance(target, ast.Name) and value is not None:
+            self.assigned.setdefault(self.where(), {}).setdefault(target.id, []).append(value)
+
+    def visit_Assign(self, node: ast.Assign) -> None:
+        for target in node.targets:
+            self._keep(target, node.value)
+        self.generic_visit(node)
+
+    def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
+        self._keep(node.target, node.value)
+        self.generic_visit(node)
+
+    def visit_AugAssign(self, node: ast.AugAssign) -> None:
+        self._keep(node.target, node.value)
+        self.generic_visit(node)
+
+    def names(self, where: str) -> dict[str, list[ast.expr]]:
+        """What each name can be where `where` stands: the function's own assignments, and
+        the module's for a name the function does not assign. A name assigned nowhere in the
+        source is missing, and no literal."""
+        return {**self.assigned.get(MODULE, {}), **self.assigned.get(where, {})}
+
+
+def parse_source(source: str) -> Assignments:
+    walker = Assignments()
+    walker.visit(ast.parse(source))
+    return walker
+
+
+def callee(call: ast.Call) -> str | None:
+    """The name a call is made by: `add_button` for `dialog.add_button(...)`."""
+    function = call.func
+    if isinstance(function, ast.Attribute):
+        return function.attr
+    return function.id if isinstance(function, ast.Name) else None
+
+
+def literals(
+    node: ast.expr,
+    names: dict[str, list[ast.expr]],
+    skip: frozenset[str] = frozenset(),
+    seen: frozenset[str] = frozenset(),
+) -> list[str]:
+    """Each string literal an expression can be made of, bar those inside a call of `_`.
+
+    Its own; either arm of a conditional, but not its test; the parts of an f-string, but
+    not a field's format spec, where `{n:d}` holds no text; a call's arguments and its
+    receiver, as `"{}".format(x)` and `_("..").format(x)` build their text from both; and
+    what a name was assigned, from `names`. Not what a subscript is indexed with, `row["name"]`
+    being a key, and not a field read, `CONFIG_DIRECTORY.path`, which is a value of the
+    object and not text from the arguments that built it: following that one reached
+    `os.getenv("HOME")`, a variable's name. Nor a name in `skip`, a constant that is no
+    text, or one already followed on the way here, so that `a = b` and `b = a` end. Only
+    `_` translates: `N_` marks a message and gives it back in English.
+    """
+    if isinstance(node, ast.Constant):
+        return [node.value] if isinstance(node.value, str) else []
+    if isinstance(node, ast.Name):
+        if node.id in skip or node.id in seen:
+            return []
+        return [
+            text
+            for value in names.get(node.id, [])
+            for text in literals(value, names, skip, seen | {node.id})
+        ]
+    if isinstance(node, ast.Call):
+        if isinstance(node.func, ast.Name) and node.func.id == "_":
+            return []
+        receiver = [node.func.value] if isinstance(node.func, ast.Attribute) else []
+        parts = [*receiver, *node.args, *(each.value for each in node.keywords)]
+        return [text for part in parts for text in literals(part, names, skip, seen)]
+    if isinstance(node, ast.IfExp):
+        return [*literals(node.body, names, skip, seen), *literals(node.orelse, names, skip, seen)]
+    if isinstance(node, ast.FormattedValue | ast.Subscript):
+        return literals(node.value, names, skip, seen)
+    if isinstance(node, ast.Attribute):
+        return []
+    return [
+        text
+        for child in ast.iter_child_nodes(node)
+        if isinstance(child, ast.expr)
+        for text in literals(child, names, skip, seen)
+    ]
+
+
+# -- no button's text is an icon name (#619) --
+
+# What GTK names an icon: lowercase words joined by hyphens, `document-save` and
+# `edit-copy-symbolic`. A button draws one as the text it is, hyphen and all. A `gtk-` name is
+# a stock id, which GTK translates, and is left alone.
+ICON_NAME = re.compile(r"^[a-z][a-z0-9]*(-[a-z0-9]+)+$")
+# The calls whose first argument is a button's text, and the classes that take it as `label=`.
+BUTTON_TEXT_FIRST = frozenset({"add_button", "new_with_label", "new_with_mnemonic"})
+BUTTON_LABEL_CLASSES = frozenset(
+    {"Button", "ToggleButton", "CheckButton", "RadioButton", "LinkButton"}
+)
+
+
+def button_texts(parsed: Assignments) -> list[tuple[str, int, ast.expr]]:
+    """Each text a source hands to a button, as (where, line, the expression that is the text).
+
+    `add_button`, `new_with_label` and `new_with_mnemonic` take it as their first argument;
+    `add_buttons` as every argument at an even place, each other one being a response; and
+    `Gtk.Button` and its four kinds as `label=`.
+    """
+    found: list[tuple[str, int, ast.expr]] = []
+    for where, call in parsed.calls:
+        name = callee(call)
+        if name in BUTTON_TEXT_FIRST and call.args:
+            found.append((where, call.lineno, call.args[0]))
+        elif name == "add_buttons":
+            found.extend((where, call.lineno, each) for each in call.args[::2])
+        elif gtk_attribute(call.func) in BUTTON_LABEL_CLASSES:
+            found.extend(
+                (where, call.lineno, each.value) for each in call.keywords if each.arg == "label"
+            )
+    return found
+
+
+def icon_named_texts(source: str) -> list[Finding]:
+    """The texts `source` hands to a button that read as an icon name, each text a finding."""
+    parsed = parse_source(source)
+    found = {
+        Finding(where, line, text)
+        for where, line, expression in button_texts(parsed)
+        for text in literals(expression, parsed.names(where))
+        if ICON_NAME.match(text) and not text.startswith("gtk-")
+    }
+    return sorted(found, key=lambda each: (each.line, each.what))
+
+
+def test_no_button_text_in_app_is_an_icon_name() -> None:
+    """`show_open_dialog` and Save Buffer gave `document-open` and `document-save` as their
+    buttons' text, which drew as it stands: an icon name is no stock id (#619)."""
+    found = icon_named_texts(APP.read_text(encoding="utf-8"))
+
+    assert not found, (
+        "these buttons are given an icon name as their text, which they draw as written; "
+        "give a translated label, as add_file_dialog_buttons does (#619):\n  "
+        + "\n  ".join(map(str, found))
+    )
+
+
+def test_app_hands_the_rule_some_button_texts() -> None:
+    """Guards the guard: a rule that found no button would pass with every one in the file."""
+    texts = button_texts(parse_source(APP.read_text(encoding="utf-8")))
+
+    assert len(texts) >= 4, [(where, line) for where, line, _ in texts]
+
+
+ICON_NAMED = {
+    "a literal": ('d.add_button("document-save", 1)', ["document-save"]),
+    "the label of a Gtk.Button": ('Gtk.Button(label="edit-copy-symbolic")', ["edit-copy-symbolic"]),
+    "every text add_buttons is given": (
+        'd.add_buttons("window-close", 1, "document-open", 2)',
+        ["document-open", "window-close"],
+    ),
+    "either arm of a conditional": (
+        'd.add_button("document-save" if a else "document-open", 1)',
+        ["document-open", "document-save"],
+    ),
+    "a name assigned in the function": (
+        'def f(d):\n    name = "document-open"\n    d.add_button(name, 1)\n',
+        ["document-open"],
+    ),
+    "a module constant": (
+        'NAME = "document-open"\ndef f(d):\n    d.add_button(NAME, 1)\n',
+        ["document-open"],
+    ),
+    "a label given to the constructor": (
+        'Gtk.Button.new_with_label("document-save")',
+        ["document-save"],
+    ),
+    "a label with a mnemonic": ('Gtk.Button.new_with_mnemonic("go-next")', ["go-next"]),
+    "a check button's label": ('Gtk.CheckButton(label="view-refresh")', ["view-refresh"]),
+}
+
+NOT_ICON_NAMED = {
+    "a stock id, which GTK translates": 'd.add_button("gtk-save", 1)',
+    "a translated label": 'd.add_button(_("_Save"), 1)',
+    "a translated label in either arm": 'd.add_button(_("_Save") if a else _("_Open"), 1)',
+    "a plain label": 'd.add_button("_Cancel", 1)',
+    "a button made from an icon": 'Gtk.Button.new_from_icon_name("edit-copy", 1)',
+    "an image of an icon": 'Gtk.Image.new_from_icon_name("document-save", 1)',
+    "a name the function translates over the module's": (
+        'NAME = "document-open"\ndef f(d):\n    NAME = _("_Open")\n    d.add_button(NAME, 1)\n'
+    ),
+    "a name that is assigned from another": (
+        "def f(d):\n    a = b\n    b = a\n    d.add_button(a, 1)\n"
+    ),
+    "a label that is a word": 'Gtk.Button(label="Cancel")',
+    "a label of another widget": 'Gtk.Label(label="document-save")',
+}
+
+
+@pytest.mark.parametrize(("source", "texts"), list(ICON_NAMED.values()), ids=list(ICON_NAMED))
+def test_the_icon_name_rule_flags_an_icon_name_however_it_is_given(
+    source: str, texts: list[str]
+) -> None:
+    assert [each.what for each in icon_named_texts(source)] == texts
+
+
+@pytest.mark.parametrize("source", list(NOT_ICON_NAMED.values()), ids=list(NOT_ICON_NAMED))
+def test_the_icon_name_rule_leaves_a_label_alone(source: str) -> None:
+    assert icon_named_texts(source) == []
+
+
+def test_the_icon_name_rule_names_the_line_and_the_function() -> None:
+    source = "x = 1\n\n\ndef f(d):\n    y = 2\n    d.add_button('document-save', 1)\n"
+
+    assert icon_named_texts(source) == [Finding("f", 6, "document-save")]
+
+
+# -- what GCM says before its window opens is translated (#639) --
+
+# The functions of `app.py` that say something before the window is there, named as
+# `Calls.where()` names a function, a method with its class: the three checks `main()` runs
+# first, `main()` itself, which prints WSLg's notice, the two key-file functions that
+# `Wmain.__init__` calls, which report through a message box, and the line `update_visual`
+# writes where there is no compositor. The catalog is bound by then: `bindtextdomain` runs
+# when `app.py` is imported, and everything here runs after it.
+STARTUP_FUNCTIONS = (
+    "require_expect",
+    "require_config_dir",
+    "require_readable_config",
+    "main",
+    "load_encryption_key",
+    "initialise_encyption_key",
+    "Wmain.update_visual",
+)
+# What the rule reads, and in which functions: the start-up ones of `app.py`, and any of the
+# other three files. `main.py`, `__main__.py` and `utils/wslg.py` print nothing themselves,
+# so a call that shows text appearing in one is a new message, whatever function it is in.
+CHECKED = {
+    APP: STARTUP_FUNCTIONS,
+    PACKAGE / "main.py": None,
+    PACKAGE / "__main__.py": None,
+    PACKAGE / "utils" / "wslg.py": None,
+}
+# Names the rule does not follow to what they were assigned, each with why it is no text.
+NOT_TEXT = {"EXPECT_INSTALL_COMMAND": "a command to type as it is, which no catalog translates"}
+# The writes to stderr outside STARTUP_FUNCTIONS, each with why it is not read as a message.
+STDERR_FOR_A_LOG = {
+    "Wmain.on_tab_scroll": "a debug line, marked [D]: for a log, not shown before the window"
+}
+# The calls that put text before a person, bar what is written to stderr: the helpers show
+# their first argument and a `detail=` under it, and a secondary text is its argument.
+MESSAGE_HELPERS = frozenset({"msgbox", "msginfo", "msgconfirm"})
+SECONDARY_TEXTS = frozenset({"format_secondary_text", "format_secondary_markup"})
+# A `{field}` of a format string, which holds a name or a number and no text to translate.
+FORMAT_FIELD = re.compile(r"\{[^{}]*\}")
+
+
+def is_stderr_write(call: ast.Call) -> bool:
+    """Whether a call writes to stderr: `print(..., file=sys.stderr)` or `sys.stderr.write(...)`."""
+    name = callee(call)
+    if name == "print":
+        return any(
+            each.arg == "file" and ast.unparse(each.value) == "sys.stderr" for each in call.keywords
+        )
+    return (
+        name == "write"
+        and isinstance(call.func, ast.Attribute)
+        and ast.unparse(call.func.value) == "sys.stderr"
+    )
+
+
+def shown_text(call: ast.Call) -> list[ast.expr]:
+    """The expressions of a call that are text for a person to read, or none.
+
+    A message dialog's `text=`, a secondary text's argument, a message helper's first
+    argument and its `detail=`, and what `print` or `sys.stderr.write` is given for stderr.
+    """
+    name = callee(call)
+    if name in MESSAGE_HELPERS:
+        return [
+            *call.args[:1],
+            *(each.value for each in call.keywords if each.arg == "detail"),
+        ]
+    if name == "MessageDialog":
+        return [each.value for each in call.keywords if each.arg == "text"]
+    if name in SECONDARY_TEXTS:
+        return call.args[:1]
+    if is_stderr_write(call):
+        return call.args if name == "print" else call.args[:1]
+    return []
+
+
+def holds_text(literal: str) -> bool:
+    """Whether a literal has a letter outside its `{fields}`: `{path}: {error}` has none."""
+    return any(character.isalpha() for character in FORMAT_FIELD.sub("", literal))
+
+
+def untranslated_texts(source: str, functions: tuple[str, ...] | None) -> list[Finding]:
+    """The text literals that reach a message box or stderr without a call of `_`.
+
+    From the calls in `functions`, as `Calls.where()` names them, or from every call of the
+    source where `functions` is None. A literal counts where it has a letter outside its
+    `{fields}`, and is read wherever the text can come from: written in the call, either
+    arm of a conditional, or assigned to a name the call is given.
+    """
+    parsed = parse_source(source)
+    found = {
+        Finding(where, call.lineno, text)
+        for where, call in parsed.calls
+        if functions is None or where in functions
+        for expression in shown_text(call)
+        for text in literals(expression, parsed.names(where), frozenset(NOT_TEXT))
+        if holds_text(text)
+    }
+    return sorted(found, key=lambda each: (each.line, each.what))
+
+
+def unchecked_stderr_writes(source: str, functions: tuple[str, ...] | None) -> list[Finding]:
+    """Each write to stderr that stands in no function the rule above reads.
+
+    A function the rule reads is in `functions`, and a write that is for a log is in
+    `STDERR_FOR_A_LOG`. The text of any other is read by nobody. Where `functions` is None the
+    rule reads every call of the file, so none is left unread.
+    """
+    found = [
+        Finding(where, call.lineno, ast.unparse(call))
+        for where, call in parse_source(source).calls
+        if is_stderr_write(call)
+        and functions is not None
+        and where not in functions
+        and where not in STDERR_FOR_A_LOG
+    ]
+    return sorted(found, key=lambda each: each.line)
+
+
+def functions_defined(source: str) -> set[str]:
+    """The functions of a source, named as `Calls.where()` names them: `main`, `Wmain.on_tab_scroll`."""
+    found: set[str] = set()
+    for node in ast.parse(source).body:
+        if isinstance(node, ast.FunctionDef):
+            found.add(node.name)
+        elif isinstance(node, ast.ClassDef):
+            found.update(
+                f"{node.name}.{each.name}"
+                for each in node.body
+                if isinstance(each, ast.FunctionDef)
+            )
+    return found
+
+
+def test_no_start_up_message_is_untranslated() -> None:
+    """GCM said `You must install expect`, its advice, the two key-file errors and
+    `System doesn't support transparency` in English under every locale (#639)."""
+    found = {
+        path.relative_to(REPO).as_posix(): [str(each) for each in findings]
+        for path, functions in CHECKED.items()
+        if (findings := untranslated_texts(path.read_text(encoding="utf-8"), functions))
+    }
+
+    assert not found, (
+        "these literals reach a message box or stderr with no call of _(), so every locale "
+        "reads them in English; translate them and add them to every catalog (#639):\n  "
+        + "\n  ".join(f"{name}: {each}" for name, each in found.items())
+    )
+
+
+def test_every_start_up_function_is_a_function_of_app() -> None:
+    """Guards the guard: a name that matches no function reads nothing."""
+    missing = sorted(set(STARTUP_FUNCTIONS) - functions_defined(APP.read_text(encoding="utf-8")))
+
+    assert not missing, f"STARTUP_FUNCTIONS names functions app.py does not define: {missing}"
+
+
+def test_the_start_up_functions_show_the_rule_some_text() -> None:
+    """Guards the guard: a rule that finds no call that shows text passes with any text."""
+    parsed = parse_source(APP.read_text(encoding="utf-8"))
+    shown = [
+        where for where, call in parsed.calls if where in STARTUP_FUNCTIONS and shown_text(call)
+    ]
+
+    assert len(shown) >= 10, shown
+
+
+def test_every_write_to_stderr_is_in_a_checked_function() -> None:
+    """A write to stderr elsewhere in `app.py` is a message nobody has read for a translation.
+
+    Each stands in a function the rule above reads, or in `STDERR_FOR_A_LOG` with the reason
+    it is not a message: a person reads a new one and translates it, or lists it so.
+    """
+    unchecked = {
+        path.relative_to(REPO).as_posix(): [str(each) for each in findings]
+        for path, functions in CHECKED.items()
+        if (findings := unchecked_stderr_writes(path.read_text(encoding="utf-8"), functions))
+    }
+
+    assert not unchecked, (
+        "these write to stderr outside the functions test_no_start_up_message_is_untranslated "
+        "reads: add the function to STARTUP_FUNCTIONS and translate the text, or list it in "
+        f"STDERR_FOR_A_LOG with the reason it is for a log: {unchecked}"
+    )
+
+
+def test_each_write_for_a_log_is_still_a_write_to_stderr() -> None:
+    """A removed write must come off the list, or the list outlives its reasons and excuses
+    the next write that is made in its place, as `EXEMPT` does in test_dialog_parents."""
+    written = {
+        where
+        for path in CHECKED
+        for where, call in parse_source(path.read_text(encoding="utf-8")).calls
+        if is_stderr_write(call)
+    }
+
+    stale = sorted(set(STDERR_FOR_A_LOG) - written)
+    assert not stale, f"these functions write nothing to stderr now: {stale}"
+
+
+def test_the_constant_the_rule_does_not_follow_is_one_app_assigns() -> None:
+    """A name in `NOT_TEXT` that nothing assigns any more would excuse the next one of its name."""
+    assigned = parse_source(APP.read_text(encoding="utf-8")).assigned.get(MODULE, {})
+
+    assert sorted(set(NOT_TEXT) - set(assigned)) == []
+
+
+# Each source with the texts the rule must find in it, and the sources it must leave alone.
+UNTRANSLATED = {
+    "text in an f-string beside a translated one": (
+        'def require_expect():\n    print(f"{m}. Install it with: sudo", file=sys.stderr)\n',
+        [". Install it with: sudo"],
+    ),
+    "a name assigned a text, given to a message dialog": (
+        'def require_expect():\n    m = "You must install expect"\n    Gtk.MessageDialog(text=m)\n',
+        ["You must install expect"],
+    ),
+    "a message box's f-string": (
+        'def load_encryption_key():\n    msgbox(f"Error trying to open key_file: {e}")\n',
+        ["Error trying to open key_file: "],
+    ),
+    "a write to stderr": (
+        'def main():\n    sys.stderr.write("System doesn\'t support transparency\\n")\n',
+        ["System doesn't support transparency\n"],
+    ),
+    "a command given to a translated sentence": (
+        "def require_expect():\n"
+        '    print(_("Install it with: {}").format("sudo apt install expect"), file=sys.stderr)\n',
+        ["sudo apt install expect"],
+    ),
+    "a module constant": (
+        'MESSAGE = "You must install expect"\n'
+        "def require_expect():\n"
+        "    print(MESSAGE, file=sys.stderr)\n",
+        ["You must install expect"],
+    ),
+    "a message marked and not translated": (
+        'def require_expect():\n    print(N_("You must install expect"), file=sys.stderr)\n',
+        ["You must install expect"],
+    ),
+    "either arm of a conditional": (
+        'def main():\n    print("Install expect" if a else _("x"), file=sys.stderr)\n',
+        ["Install expect"],
+    ),
+    "the detail of a message box": (
+        'def main():\n    msgbox(_("x"), detail="Something went wrong")\n',
+        ["Something went wrong"],
+    ),
+    "a secondary text": (
+        'def main():\n    dialog.format_secondary_text("Something went wrong")\n',
+        ["Something went wrong"],
+    ),
+    "a secondary text in markup": (
+        'def main():\n    dialog.format_secondary_markup("<b>Something</b>")\n',
+        ["<b>Something</b>"],
+    ),
+    "a confirmation": ('def main():\n    msgconfirm("Quit anyway?")\n', ["Quit anyway?"]),
+    "a notice": ('def main():\n    msginfo("It worked")\n', ["It worked"]),
+    "the second text print is given": (
+        'def main():\n    print(_("x"), "Something went wrong", file=sys.stderr)\n',
+        ["Something went wrong"],
+    ),
+    "a keyword given to a translated sentence": (
+        'def main():\n    msgbox(_("{}").format(what="the key file"))\n',
+        ["the key file"],
+    ),
+    "a text added to a name": (
+        'def main():\n    m = _("x")\n    m += "Something went wrong"\n    msgbox(m)\n',
+        ["Something went wrong"],
+    ),
+    "a name annotated with a text": (
+        'def main():\n    m: str = "Something went wrong"\n    msgbox(m)\n',
+        ["Something went wrong"],
+    ),
+}
+
+TRANSLATED = {
+    "a translated text beside an error": (
+        "def load_encryption_key():\n    msgbox(f\"{_('Invalid file')}: {e}\")\n"
+    ),
+    "a text that is translated as it is given": (
+        "def main():\n    print(_(notice), file=sys.stderr)\n"
+    ),
+    "a name assigned a translated text": (
+        'def require_expect():\n    m = _("x")\n    print(f"{m}\\n{d}", file=sys.stderr)\n'
+    ),
+    "a translated text and a line end": ('def main():\n    sys.stderr.write(_("x") + "\\n")\n'),
+    "a command that no catalog translates": (
+        'EXPECT_INSTALL_COMMAND = "sudo apt install expect"\n'
+        "def require_expect():\n"
+        '    print(_("Install it with: {}").format(EXPECT_INSTALL_COMMAND), file=sys.stderr)\n'
+    ),
+    "a format string of fields alone": (
+        'def main():\n    msgbox("{path}: {error}".format(path=p, error=e))\n'
+    ),
+    "a field with a format spec": "def main():\n    msgbox(f\"{_('x')} {n:d}\")\n",
+    "a log line": 'def main():\n    logger.debug("a log line, not shown")\n',
+    "a call in a function that is not listed": 'def helper():\n    msgbox("x")\n',
+    "a key that indexes": 'def main():\n    msgbox(_("x") + rows["name"])\n',
+    "a name assigned from another": (
+        "def main():\n    a = b\n    b = a\n    print(a, file=sys.stderr)\n"
+    ),
+    "a name the function translates over the module's": (
+        'M = "Something went wrong"\ndef main():\n    M = _("x")\n    msgbox(M)\n'
+    ),
+    "a name assigned nowhere": "def main():\n    msgbox(message)\n",
+    "text written to stdout": ('def main():\n    print("Something went wrong", file=sys.stdout)\n'),
+    "a field of a constant built from a variable's name": (
+        'CONFIG = resolve(os.getenv("HOME"))\ndef main():\n    msgbox(f"{CONFIG.path}: {e}")\n'
+    ),
+    "a conditional's test": ('def main():\n    msgbox(_("x") if a == "Something" else _("y"))\n'),
+    "a message dialog's translated text": (
+        "def require_expect():\n"
+        '    Gtk.MessageDialog(modal=True, text=_("You must install expect"))\n'
+    ),
+}
+
+
+@pytest.mark.parametrize(("source", "texts"), list(UNTRANSLATED.values()), ids=list(UNTRANSLATED))
+def test_the_start_up_rule_flags_a_text_with_no_translation_however_it_is_given(
+    source: str, texts: list[str]
+) -> None:
+    assert [each.what for each in untranslated_texts(source, STARTUP_FUNCTIONS)] == texts
+
+
+@pytest.mark.parametrize("source", list(TRANSLATED.values()), ids=list(TRANSLATED))
+def test_the_start_up_rule_leaves_a_translated_text_alone(source: str) -> None:
+    assert untranslated_texts(source, STARTUP_FUNCTIONS) == []
+
+
+def test_the_start_up_rule_reads_every_function_where_it_is_given_none() -> None:
+    """As it reads `main.py`, `__main__.py` and `utils/wslg.py`, whose functions are all
+    checked, bar `STARTUP_FUNCTIONS`, which names those of `app.py`."""
+    source = 'def helper():\n    msgbox("x")\n'
+
+    assert [each.what for each in untranslated_texts(source, None)] == ["x"]
+    assert untranslated_texts(source.replace('"x"', '_("x")'), None) == []
+
+
+def test_the_start_up_rule_names_the_line_and_the_function() -> None:
+    source = (
+        'x = 1\n\n\nclass Wmain:\n    def update_visual(self):\n        sys.stderr.write("hi")\n'
+    )
+
+    assert untranslated_texts(source, STARTUP_FUNCTIONS) == [
+        Finding("Wmain.update_visual", 6, "hi")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("source", "where"),
+    [
+        pytest.param(
+            'def helper():\n    print("x", file=sys.stderr)\n', ["helper"], id="a function"
+        ),
+        pytest.param(
+            'def helper():\n    def inner():\n        sys.stderr.write("x")\n',
+            ["helper"],
+            id="a function nested in one",
+        ),
+        pytest.param(
+            'class C:\n    def m(self):\n        sys.stderr.write("x")\n', ["C.m"], id="a method"
+        ),
+        pytest.param('sys.stderr.write("x")\n', ["<module>"], id="the module"),
+        pytest.param('def main():\n    sys.stderr.write("x")\n', [], id="a start-up function"),
+        pytest.param(
+            'class Wmain:\n    def update_visual(self):\n        print("x", file=sys.stderr)\n',
+            [],
+            id="a start-up method",
+        ),
+        pytest.param(
+            "class Wmain:\n    def on_tab_scroll(self):\n"
+            '        sys.stderr.write("[D] on_tab_scroll")\n',
+            [],
+            id="a write for a log",
+        ),
+        pytest.param('def helper():\n    print("x")\n', [], id="stdout"),
+        pytest.param('def helper():\n    logger.error("x")\n', [], id="a log"),
+    ],
+)
+def test_the_sweep_finds_a_write_to_stderr_outside_the_functions_it_reads(
+    source: str, where: list[str]
+) -> None:
+    found = unchecked_stderr_writes(source, STARTUP_FUNCTIONS)
+
+    assert [each.where for each in found] == where
+
+
+def test_the_sweep_leaves_a_file_whose_functions_are_all_read_alone() -> None:
+    """Where `functions` is None the start-up rule reads every call, so no write is unread."""
+    assert unchecked_stderr_writes('def helper():\n    print("x", file=sys.stderr)\n', None) == []

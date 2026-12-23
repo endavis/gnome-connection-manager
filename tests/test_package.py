@@ -13,7 +13,9 @@ import pytest
 
 import gnome_connection_manager
 from gnome_connection_manager import __main__ as gcm_entrypoint
+from tests.test_config import RefusalDialog
 from tests.test_connections import glib_complaints
+from tests.test_i18n import german_catalog, german_text
 
 
 def test_package_exports_run_from_main_module() -> None:
@@ -208,6 +210,49 @@ def test_require_expect_reports_on_stderr_when_there_is_no_display(monkeypatch, 
 
     assert exit_info.value.code == 1
     assert "install expect" in capsys.readouterr().err
+
+
+def test_require_expect_says_it_in_the_users_language_on_stderr(
+    app_module: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The message and its advice were English under every locale (#639). Both are the
+    catalog's now, and the command in the advice stays as it is typed: no catalog
+    translates it.
+
+    German is `app_module._`, so that the machine's own locale decides nothing.
+    """
+    monkeypatch.setattr(app_module, "_", german_catalog().gettext)
+    monkeypatch.setattr(app_module, "expect_is_installed", lambda: False)
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+
+    with pytest.raises(SystemExit) as exit_info:
+        app_module.require_expect()
+
+    message = german_text("You must install expect")
+    advice = german_text("Install it with: {}").format("sudo apt install expect")
+    assert exit_info.value.code == 1
+    assert capsys.readouterr().err == f"{message}. {advice}\n"
+
+
+def test_require_expect_says_it_in_the_users_language_in_a_dialog(
+    app_module: types.ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With a display the message is a dialog's text, in the catalog's language (#639)."""
+    monkeypatch.setattr(app_module, "_", german_catalog().gettext)
+    monkeypatch.setattr(app_module, "expect_is_installed", lambda: False)
+    monkeypatch.setenv("DISPLAY", ":99")
+    monkeypatch.setattr(RefusalDialog, "shown", [])
+    monkeypatch.setattr(app_module.Gtk, "MessageDialog", RefusalDialog)
+
+    with pytest.raises(SystemExit) as exit_info:
+        app_module.require_expect()
+
+    assert exit_info.value.code == 1
+    [dialog] = RefusalDialog.shown
+    assert dialog.text == german_text("You must install expect")
 
 
 # -- the shell a local console runs where SHELL is unset (#544) --------------

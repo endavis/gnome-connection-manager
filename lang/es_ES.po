@@ -56,6 +56,15 @@ msgstr "Entrada no válida en el archivo de configuración"
 msgid "Save as"
 msgstr "Guardar como"
 
+msgid "_Cancel"
+msgstr "_Cancelar"
+
+msgid "_Open"
+msgstr "_Abrir"
+
+msgid "_Save"
+msgstr "_Guardar"
+
 msgid "Can't open file for writing"
 msgstr "No se puede abrir el archivo para escritura"
 
@@ -742,6 +751,21 @@ msgstr "GCM no pudo leer su archivo de configuración, así que no se inició."
 
 msgid "Nothing has been changed. Correct the file, or move it aside to start with an empty configuration."
 msgstr "No se cambió nada. Corrija el archivo o muévalo a otro lugar para empezar con una configuración vacía."
+
+msgid "You must install expect"
+msgstr "Debe instalar expect"
+
+msgid "Install it with: {}"
+msgstr "Instálelo con: {}"
+
+msgid "Error trying to open key_file"
+msgstr "Error al intentar abrir key_file"
+
+msgid "Error initialising key_file"
+msgstr "Error al inicializar key_file"
+
+msgid "System doesn't support transparency"
+msgstr "El sistema no admite transparencia"
 
 msgid "Some settings in gcm.conf could not be read, so each is at its default."
 msgstr "No se pudieron leer algunos ajustes de gcm.conf, así que cada uno tiene su valor por defecto."

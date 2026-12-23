@@ -22,6 +22,7 @@ import pytest
 from gnome_connection_manager.utils import crypto, logpaths, shortcuts
 from gnome_connection_manager.utils.folders import FolderTree
 from tests.test_config import RefusalDialog
+from tests.test_i18n import german_catalog, german_text
 
 
 class FakeIter:
@@ -3483,6 +3484,46 @@ def test_transparency_needs_a_screen_that_can_show_it(app_module, preferences, m
     preferences.apply_preferences_to_terminal(terminal)
 
     assert terminal.set("background") == []
+
+
+def test_the_transparency_notice_is_in_the_users_language(app_module, monkeypatch, capsys):
+    """With no compositor `update_visual` says why Preferences' Transparency does nothing,
+    on stderr as GCM starts, and the line was English under every locale (#639).
+
+    German is `app_module._`, so that the machine's own locale decides nothing. The fakes
+    offer what the method calls of a window and its screen, and the next test holds them to
+    GTK's own.
+    """
+    monkeypatch.setattr(app_module, "_", german_catalog().gettext)
+    visuals: list[str] = []
+    screen = types.SimpleNamespace(
+        get_rgba_visual=lambda: None,
+        is_composited=lambda: False,
+        get_system_visual=lambda: "the system's visual",
+    )
+    window = types.SimpleNamespace(
+        get_screen=lambda: screen, set_visual=visuals.append, transparency=None
+    )
+    wmain = types.SimpleNamespace(get_widget=lambda name: window)
+
+    app_module.Wmain.update_visual(wmain)
+
+    assert capsys.readouterr().err == german_text("System doesn't support transparency") + "\n"
+    assert window.transparency is False
+    assert visuals == ["the system's visual"]
+
+
+def test_the_window_and_screen_fakes_match_real_gtk():
+    """conftest stubs all of gi, so a fake could offer methods GTK does not have (#30, #41)."""
+    gi = pytest.importorskip("gi", reason="PyGObject not available")
+    gi.require_version("Gdk", "3.0")
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import Gdk, Gtk
+
+    for name in ("get_rgba_visual", "is_composited", "get_system_visual"):
+        assert hasattr(Gdk.Screen, name), f"Gdk.Screen has no {name}"
+    for name in ("get_screen", "set_visual"):
+        assert hasattr(Gtk.Window, name), f"Gtk.Window has no {name}"
 
 
 def test_the_default_font_is_monospace_and_stays_unwritten(app_module, preferences, monkeypatch):

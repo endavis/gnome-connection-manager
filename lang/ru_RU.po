@@ -138,6 +138,15 @@ msgstr "Некорректный параметр в файле конфигур
 msgid "Save as"
 msgstr "Сохранить как"
 
+msgid "_Cancel"
+msgstr "О_тмена"
+
+msgid "_Open"
+msgstr "_Открыть"
+
+msgid "_Save"
+msgstr "_Сохранить"
+
 #: ../gnome_connection_manager.py:788 ../gnome_connection_manager.py:799
 #: ../gnome_connection_manager.py:919 ../gnome_connection_manager.py:1047
 #: ../gnome_connection_manager.py:1135 ../gnome_connection_manager.py:1340
@@ -1470,6 +1479,21 @@ msgstr "GCM не смог прочитать свой файл конфигур�
 
 msgid "Nothing has been changed. Correct the file, or move it aside to start with an empty configuration."
 msgstr "Ничего не изменено. Исправьте файл или переместите его, чтобы начать с пустой конфигурацией."
+
+msgid "You must install expect"
+msgstr "Необходимо установить expect"
+
+msgid "Install it with: {}"
+msgstr "Установите его командой: {}"
+
+msgid "Error trying to open key_file"
+msgstr "Ошибка при открытии key_file"
+
+msgid "Error initialising key_file"
+msgstr "Ошибка при инициализации key_file"
+
+msgid "System doesn't support transparency"
+msgstr "Система не поддерживает прозрачность"
 
 msgid "Some settings in gcm.conf could not be read, so each is at its default."
 msgstr "Некоторые настройки в gcm.conf не удалось прочитать, поэтому для каждой используется значение по умолчанию."
