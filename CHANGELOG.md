@@ -85,6 +85,12 @@ the git log.
   `couldn't execute "/usr/bin/ssh"` where a password is stored, as the README now says (#626).
 
 ### Fixed
+- **Programs of hosts opened together, such as a whole folder, now start at the size of
+  their tab.** Many of them started in a terminal of 80 columns by 24 rows, whatever the size
+  of the tab, and got the tab's size a moment later. A program that read the size as it
+  started, or printed before then, laid its first output out for 80 columns. Each program is
+  now started once its terminal has its size, in the main window and in a console window
+  alike (#688).
 - **A mount that stops at a jump host's password question now says so.** Mounting a host through
   a jump host (`ProxyJump`) that asks for a password failed with `Connection closed by UNKNOWN
   port 65535`. GCM now says that the jump host asked for a password, names it where ssh's

@@ -14,9 +14,16 @@ measured differed without it.
   program that reads `stty size` as it starts reads a terminal's size before its first layout,
   24 rows by 80 columns, unless the loop has let the layout happen. The program is a script that
   does that, run as a local tab's shell and as the ssh of a remote host with no password, in the
-  first tab, a later tab, a split pane and a console window, one tab at a time. Not a burst of
-  ten tabs: with the loop, tabs opened at once are still spawned at 80x24, which no test here
-  holds (#632).
+  first tab, a later tab, a split pane and a console window, one tab at a time.
+- The fourth runs real GTK, and is the burst the third leaves out: ten hosts opened at once, as
+  a folder's Connect opens them. The loop ends when nothing is ready, before GTK's layout pass is
+  due, so a terminal can still have no size when its program is spawned, and VTE gives that
+  program a pty of 80x24 (#688). `addTab` then has the terminal's own window lay itself out at
+  once. The test reads the terminal as `vte_run` is called, which is the pty the program is
+  given, and not what the program reads later, which is usually right by then. It runs in the
+  main window's pane, there with a command before connecting too, which `run_before_command`
+  spawns and `start_session` does not, and in a console window, where the window to lay out is
+  not the main one.
 
 Each scenario runs in a process of its own, on the suite's display, which has no window manager.
 """
@@ -111,7 +118,8 @@ def test_only_three_functions_of_app_run_the_main_loop_by_hand() -> None:
 _SCRIPT = r'''
 import os, sys, time
 scenario, root = sys.argv[1], sys.argv[2]
-first = sys.argv[3] if len(sys.argv) > 3 else ""
+arguments = sys.argv[3:]
+first = arguments[0] if arguments else ""
 os.environ["HOME"] = root; sys.argv = ["gcm"]
 SIZES = os.path.join(root, "sizes")
 PROGRAM = os.path.join(root, "program")
@@ -225,6 +233,72 @@ elif scenario == "a-tabs-program-starts-at-its-size":
     open_tab(window.notebook, "console-window", other)
     assert problems == [], problems
 
+elif scenario == "a-burst-starts-each-program-at-its-size":
+    # Ten command hosts opened in one go, as a folder's Connect opens them: the main loop turns
+    # only inside addTab. `where` is the main window's pane or a console window, and `variant`
+    # says whether each host has a command before connecting. That one keeps running, so the
+    # burst is all of its spawns, which `run_before_command` makes and `start_session` does not.
+    # One that ended at once had its exit run by the loops of later tabs, which sometimes gave
+    # the layout its turn, and the case then missed the fault.
+    where, variant = arguments
+    notebook = w.nbConsole
+    if where == "window":
+        # A console window is made by moving a tab out of the main window, as above.
+        os.environ["TEST_TAB"] = "moved-tab"
+        w.addTab(w.nbConsole, "local")
+        until(lambda: any(line[0] == "moved-tab" for line in started()))
+        window = w.move_to_new_window(w.nbConsole.get_nth_page(0))
+        notebook = window.notebook
+        moved = last_terminal(notebook)
+        until(lambda: window.get_mapped() and moved.get_allocated_width() > 1)
+
+    spawns = []
+    real_vte_run = app.vte_run
+
+    def spy(terminal, command, arg=None, environment=None):
+        """What each spawn finds: its tab, the grid of its terminal, and its allocated width."""
+        spawns.append(
+            (
+                terminal.host.name,
+                terminal.get_row_count(),
+                terminal.get_column_count(),
+                terminal.get_allocated_width(),
+            )
+        )
+        return real_vte_run(terminal, command, arg, environment)
+
+    app.vte_run = spy
+
+    def command_host(number):
+        host = app.Host("grp", "cmd-%d" % number, "", "", "ops", "")
+        host.type, host.port = "command", "22"
+        host.type_settings = {"command.line": "exec sleep 30"}
+        if variant == "before":
+            host.before_command = "exec sleep 30"
+        return host
+
+    for number in range(10):
+        w.addTab(notebook, command_host(number))
+
+    terminals = {}
+    for index in range(notebook.get_n_pages()):
+        terminal = app.page_terminal(notebook.get_nth_page(index))
+        if terminal.host.name.startswith("cmd-"):
+            terminals[terminal.host.name] = terminal
+    assert len(terminals) == 10, sorted(terminals)
+    until(lambda: len(spawns) == 10)
+    until(lambda: all(t.get_allocated_width() > 1 for t in terminals.values()))
+    sizes = {name: (t.get_row_count(), t.get_column_count()) for name, t in terminals.items()}
+    assert len(set(sizes.values())) == 1, "the ten terminals differ in size: %r" % sizes
+    size = next(iter(sizes.values()))
+    # A terminal of 24 rows by 80 columns tells nothing: the program would get it anyway.
+    assert size != (24, 80), "the terminals themselves are %r" % (size,)
+    early = [spawn for spawn in spawns if spawn[3] <= 1 or spawn[1:3] != sizes[spawn[0]]]
+    assert early == [], (
+        "%d of %d programs were started before their terminal had its size %r, as (tab, rows, "
+        "columns, allocated width): %r" % (len(early), len(spawns), size, early)
+    )
+
 else:
     raise SystemExit("no scenario " + scenario)
 print("OK")
@@ -283,3 +357,32 @@ def test_addtab_gives_a_tabs_program_the_size_of_its_tab_against_real_gtk(
     pytest.importorskip("gi", reason="PyGObject not available")
 
     run_scenario("a-tabs-program-starts-at-its-size", tmp_path, first)
+
+
+@pytest.mark.skipif(
+    not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"),
+    reason="needs a display for a real terminal",
+)
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="a command host's line runs through sh, a POSIX shell"
+)
+@pytest.mark.parametrize(
+    ("where", "variant"),
+    [
+        pytest.param("main", "plain", id="main-pane"),
+        pytest.param("main", "before", id="main-pane-with-a-command-before-connecting"),
+        pytest.param("window", "plain", id="console-window"),
+    ],
+)
+def test_addtab_starts_each_program_of_a_burst_at_the_size_of_its_tab_against_real_gtk(
+    where: str, variant: str, tmp_path: Path
+) -> None:
+    """Ten command hosts opened in one go, as a folder's Connect opens them: each spawn finds its
+    terminal laid out, at the size the terminal keeps. Without the window laying itself out after
+    `addTab`'s loop, many spawns found a terminal with no size yet, at 24 rows by 80 columns and
+    an allocated width of 1, in all three cases (GTK 3.24.52 with VTE 0.84). In a console window
+    the window to lay out is the terminal's own: laying out the main window there left them as
+    they were."""
+    pytest.importorskip("gi", reason="PyGObject not available")
+
+    run_scenario("a-burst-starts-each-program-at-its-size", tmp_path, where, variant)
