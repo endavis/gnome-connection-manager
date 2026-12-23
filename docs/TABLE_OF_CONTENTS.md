@@ -31,6 +31,7 @@ Complete index of all documentation, organized by audience and as a full alphabe
 - [Probing GCM Outside the Test Suite](PROBING.md) - Recipes for measuring GCM against real GTK, VTE, Wayland and packages without installing anything, from an Xvfb of a probe's own to a fresh Ubuntu, sshd, TigerVNC, headless sway and WSLg, with the traps each one hides
 - [Session Logs, Recording and Transcripts](design/recording.md) - What GCM writes of a session and reads back, and why: the relay a session runs under, the names of a session's files, and the transcript rebuilt from a raw recording
 - [Tab Names and Colours](design/tabs.md) - What a host's tab is called and the colour it is marked with, in the tab, the server tree and the Hosts menu, and why
+- [Template Files and Syncs](design/template-sync.md) - Where each file of pyproject-template stands in GCM, the record and the ids that hold it to the tree, the order of a sync, and what was measured and rejected
 - [Translations and the Spanish Catalog](design/translations.md) - Why the msgids are English, what glibc, Python's gettext and GtkBuilder were measured to do, how tests/test_i18n.py reads the catalogs, and the Spanish catalog's style rules
 <!-- END:tag=gcm-dev -->
 
@@ -124,6 +125,7 @@ this project's tooling is vendored from. "Users" here means users of the templat
 - [Session Logs, Recording and Transcripts](design/recording.md) - What GCM writes of a session and reads back, and why: the relay a session runs under, the names of a session's files, and the transcript rebuilt from a raw recording
 - [Slash Commands and Workflows](development/ai/slash-commands.md) - Reference for the slash commands and dual-agent workflow this project ships with
 - [Tab Names and Colours](design/tabs.md) - What a host's tab is called and the colour it is marked with, in the tab, the server tree and the Hosts menu, and why
+- [Template Files and Syncs](design/template-sync.md) - Where each file of pyproject-template stands in GCM, the record and the ids that hold it to the tree, the order of a sync, and what was measured and rejected
 - [Template Tools Reference](template/tools-reference.md) - Complete reference for all template tools in tools/pyproject_template/
 - [Tooling Roles and Architectural Boundaries](development/tooling-roles.md) - What each tool is for, who uses it, and where runtime code ends and dev tooling begins
 - [Translations and the Spanish Catalog](design/translations.md) - Why the msgids are English, what glibc, Python's gettext and GtkBuilder were measured to do, how tests/test_i18n.py reads the catalogs, and the Spanish catalog's style rules
@@ -231,6 +233,7 @@ this project's tooling is vendored from. "Users" here means users of the templat
 - [Session Logs, Recording and Transcripts](design/recording.md) - What GCM writes of a session and reads back, and why: the relay a session runs under, the names of a session's files, and the transcript rebuilt from a raw recording
 - [Slash Commands and Workflows](development/ai/slash-commands.md) - Reference for the slash commands and dual-agent workflow this project ships with
 - [Tab Names and Colours](design/tabs.md) - What a host's tab is called and the colour it is marked with, in the tab, the server tree and the Hosts menu, and why
+- [Template Files and Syncs](design/template-sync.md) - Where each file of pyproject-template stands in GCM, the record and the ids that hold it to the tree, the order of a sync, and what was measured and rejected
 - [Template Management](template/manage.md) - Unified interface for creating projects, checking updates, and syncing
 - [Template Tools Reference](template/tools-reference.md) - Complete reference for all template tools in tools/pyproject_template/
 - [Tooling Roles and Architectural Boundaries](development/tooling-roles.md) - What each tool is for, who uses it, and where runtime code ends and dev tooling begins

@@ -315,6 +315,34 @@ def task_docs_screenshot() -> dict[str, Any]:
     }
 
 
+def _record_template() -> bool:
+    """Write the ids of the template's files and print what the record lacks (#633)."""
+    from tools import template_record
+
+    return template_record.run(REPO)
+
+
+def task_template_record() -> dict[str, Any]:
+    """Write the ids of the template's files, and say what GCM's record of them lacks (#633).
+
+    `.config/pyproject_template/differences.toml` names each file of pyproject-template that GCM
+    changed on purpose or has not taken, and why. This downloads the template at the commit
+    settings.toml records, configures a copy with GCM's values as `manage.py check` does, and
+    writes the git blob id of each file to template-blobs.toml, by which
+    tests/test_template_record.py holds the record to the tree without the network. Then it
+    prints what the record lacks and what no longer holds in it, and fails if there is anything.
+
+    In a sync, run it once the sync is marked, and before `doit code_check`, which fails until
+    the ids are the new commit's: docs/design/template-sync.md has the order. It writes only the
+    ids, the same bytes each time, and the download is outside the tree and removed at the end.
+    """
+    return {
+        "actions": [_record_template],
+        "title": title_with_actions,
+        "verbosity": 2,
+    }
+
+
 def task_install_venv() -> dict[str, Any]:
     """Create the development environment, as CI builds it, and check what was built.
 

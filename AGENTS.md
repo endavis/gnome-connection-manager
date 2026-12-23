@@ -122,7 +122,12 @@ Notes for future coding agents working on Gnome Connection Manager (GCM).
   version's files, which a running GCM still reads. Notes: `docs/design/packaging.md`.
 - `.claude/`, `.agents/`, `.codex/`, `.copilot/`, `.github/instructions/`, `.github/skills/`,
   `.github/hooks/` – agent configuration, vendored from pyproject-template and replaced on a
-  sync: a fix goes upstream, by `report-template-bug`. Notes: `docs/development/ai/`.
+  sync, bar what the next entry's record names: a fix goes upstream, by `report-template-bug`.
+  Notes: `docs/development/ai/`.
+- `.config/pyproject_template/differences.toml` – the template's files GCM changed on purpose or
+  has not taken, and why (#633): read it before a sync. `tests/test_template_record.py` fails on a
+  vendored file changed with no entry. In a sync, mark it, then run `doit template_record`
+  (`tools/template_record.py`), and only then `doit code_check`. Notes: `docs/design/template-sync.md`.
 - `docs/development/` – how the vendored tooling works: the doit tasks, CI, repository settings
   and `docs/development/ai/`. Written for the template: it describes machinery GCM has but does
   not always use, as the banner on `docs/development/release-and-automation.md` says.
@@ -141,8 +146,7 @@ Notes for future coding agents working on Gnome Connection Manager (GCM).
   renaming and deleting folders, what a drop does where, the order a folder keeps, host
   ids, and export/import; then the host dialog, commands on this computer, each
   connection type besides SSH and Telnet, and a host's files over SFTP and SSHFS, with the
-  Mounted tab. Written because the only account of folders was `docs/SPEC.md`, which
-  specifies a Qt port that is not being built (#193).
+  Mounted tab.
 - Every setting Preferences draws a control for must be named in one of those two, by its
   `gcm.conf` key or by its label, in bold. `tests/test_docs.py` enforces both directions:
   guide to code, and code to guide against `UNDOCUMENTED_SETTINGS`, whose entries each
@@ -153,16 +157,13 @@ Notes for future coding agents working on Gnome Connection Manager (GCM).
   `.bashrc`'s interactive check, `dbus-update-activation-environment` so that GVfs's
   `ssh` has the agent, Nautilus with `gvfs-backends`, sshfs, the scale set by hand since
   WSLg reports every monitor at scale 1, and WSLg's own faults. It was measured on WSL
-  2.7.13 with Ubuntu 24.04. A step that would change the machine was run with a scratch
-  home, a settings store of its own, or a Windows temp folder, and the guide says which
-  steps were not run: switching systemd on, and `wsl --install`. A step added to it is
+  2.7.13 with Ubuntu 24.04, and says which steps were not run. A step added to it is
   measured too, or says it was not.
 - `docs/HEADLESS-DEVELOPMENT.md` – contributor-facing, developing on an Ubuntu 26.04 machine
   with no screen (#428), a VM or an LXC container, each step marked with which it applies to.
   The LXC path was measured on an unprivileged Proxmox container: it needs `fuse=1`, and the
   `ssh-keyscan` and `fusermount3` AppArmor profiles in complain mode. The VM path was not
-  tried. The suite passes on 26.04 there: the 11 tests that failed with GCM working, #427,
-  accept both versions since PR #431.
+  tried.
 - `docs/DEVELOPING.md`, `docs/PROJECT_STRUCTURE.md` – development setup and layout.
 - `docs/design/` – design notes for an area that spans files, moved out of this file (#430):
   why each choice was made, what was measured, and what was rejected. An entry in this file
@@ -178,8 +179,7 @@ Notes for future coding agents working on Gnome Connection Manager (GCM).
   `gcm-guide` and `gcm-dev` tags rather than an audience.
 - `docs/SPEC.md` – feature specification. §14 holds a measured analysis of a possible
   Qt/PySide6 port (conclusion: don't, for terminal ergonomics). Every figure in its Effort
-  section is re-measured by `tests/test_docs.py`, so one cannot be restated without
-  measuring it -- the share rewritten stood at 85% against a true 77% for want of that.
+  section is re-measured by `tests/test_docs.py`, so none can be restated without measuring it.
 
 ## Dependencies & Environment
 - Runtime: Python 3, PyGObject (`python3-gi`), GTK 3, `gir1.2-vte-2.91`, and `expect`.
