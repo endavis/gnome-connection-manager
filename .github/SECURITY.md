@@ -2,27 +2,21 @@
 
 ## Supported Versions
 
-We release patches for security vulnerabilities for the following versions:
-
-| Version | Supported          |
-| ------- | ------------------ |
-| 0.1.x   | :white_check_mark: |
+Only the latest release of GCM gets security fixes. A fix comes in a new release, and older
+releases get none, so update to the newest one. A release is a `vX.Y.Z` tag: see the
+[tags page](https://github.com/endavis/gnome-connection-manager/tags) for the latest.
 
 ## Reporting a Vulnerability
 
 **Please do not report security vulnerabilities through public GitHub issues.**
 
-Instead, please report them via one of the following methods:
+Instead, please report them privately.
 
-### Preferred Method: Private Security Advisory
+### Private Security Advisory
 
 1. Go to the [Security tab](https://github.com/endavis/gnome-connection-manager/security)
 2. Click "Report a vulnerability"
 3. Fill out the form with details
-
-### Alternative: Email
-
-Send an email to: security@example.com
 
 Include as much information as possible:
 - Type of vulnerability
@@ -30,6 +24,14 @@ Include as much information as possible:
 - Steps to reproduce
 - Potential impact
 - Suggested fix (if any)
+
+### If the button is missing
+
+GitHub shows "Report a vulnerability" only while private vulnerability reporting is on for the
+repository, and it needs a GitHub account, which is free. If you cannot use it,
+[open an issue](https://github.com/endavis/gnome-connection-manager/issues/new/choose) that asks
+for a private way to talk, and say nothing about the problem in it: no details, no affected
+version, no steps.
 
 ### What to Expect
 
@@ -135,8 +137,8 @@ We recognize security researchers who help us keep this project secure:
 
 ## Questions?
 
-If you have questions about this security policy, please open a GitHub issue with the "security" label or contact us at security@example.com.
+If you have questions about this security policy, please open a GitHub issue with the "security" label.
 
 ---
 
-Last updated: 2025-12-05
+Last updated: 2026-12-23

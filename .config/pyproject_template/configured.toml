@@ -1,0 +1,12 @@
+# One value of the configured copy of the template, written by hand (#627). The template's
+# configure step did not write this file: GCM did not run it (64a8af3), and it would have
+# recorded every value.
+#
+# `manage.py check` and `doit template_record` configure a copy of the template with GCM's
+# values, each taken from this file, else from GCM's own files. They took `maintainer_email` from
+# `.github/SECURITY.md`, which had the template's `security@example.com`. GCM has no such address
+# and the page has none now, so without this line the value falls to the first maintainer in
+# pyproject.toml, a noreply address: the configured copies of `.github/SECURITY.md` and
+# `.github/CODE_OF_CONDUCT.md` would carry it, and the ids of both in template-blobs.toml would
+# change. Every other value is still read from GCM's files. Notes: docs/design/template-sync.md.
+maintainer_email = "security@example.com"

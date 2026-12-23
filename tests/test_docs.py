@@ -1397,3 +1397,221 @@ def test_documented_doit_tasks_all_exist():
             unknown[relative] = missing
 
     assert not unknown, f"docs name doit tasks that do not exist: {unknown}"
+
+
+# -- the security policy holds no placeholder (#627) ------------------------
+
+# `.github/SECURITY.md` came in with the template's text (64a8af3), and from then on it told a
+# reader to write to `security@example.com`, a placeholder, and listed `0.1.x` as the supported
+# version, a series GCM has no release of. Nothing read the page, so nothing failed. The checks
+# take the page's text, so that they can be tried on that old text.
+SECURITY_POLICY = REPO / ".github" / "SECURITY.md"
+CHANGELOG = REPO / "CHANGELOG.md"
+
+# An address at a domain RFC 2606 keeps for documentation, or at a subdomain of one. A name that
+# only starts with "example", as `exampleco.com`, is some other domain.
+_EXAMPLE_ADDRESS = re.compile(
+    r"[\w.+-]+@(?:[\w-]+\.)*example\.(?:com|org|net)(?![\w-])", re.IGNORECASE
+)
+
+# A version in prose or in a table: two or more numbers joined by dots, the last one perhaps an
+# `x` for a series, as in `2.3.0`, `2.3` and `0.1.x`. A number on its own is none, and nor is
+# the `vX.Y.Z` that says what a tag looks like.
+_VERSION = re.compile(r"(?<![\w.])v?(\d+(?:\.(?:\d+|x))+)(?!\w)", re.IGNORECASE)
+
+
+def _example_addresses(page: str) -> list[str]:
+    """Each address in `page` at example.com, example.org or example.net, or at a subdomain."""
+    return [found.group(0) for found in _EXAMPLE_ADDRESS.finditer(page)]
+
+
+def _released_versions(changelog: str, current: str) -> list[str]:
+    """The versions the changelog has a release heading for, and `current`, the project's own."""
+    headings = re.findall(r"^## \[(\d+\.\d+\.\d+)\]", changelog, re.MULTILINE)
+    return sorted({*headings, current})
+
+
+def _supported_versions(page: str) -> str | None:
+    """What `page` says under its "Supported Versions" heading, up to the next `## ` heading."""
+    found = re.search(r"^## Supported Versions\n(.*?)(?=^## |\Z)", page, re.MULTILINE | re.DOTALL)
+    return found.group(1) if found else None
+
+
+def _versions_gcm_lacks(section: str, released: list[str]) -> list[str]:
+    """Each version `section` names that is not in `released`, nor a series one of them is in."""
+    have = [tuple(version.split(".")) for version in released]
+    lacking = []
+    for named in _VERSION.findall(section):
+        parts = tuple(named.lower().split("."))
+        if parts[-1] == "x":
+            parts = parts[:-1]
+        if not any(version[: len(parts)] == parts for version in have):
+            lacking.append(named)
+    return lacking
+
+
+def _project_version() -> str:
+    project = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    version: str = project["version"]
+    return version
+
+
+# The releases GCM had when #627 was written, a list that only grows. The cases below run against
+# it and not against the changelog, so that a release made later cannot turn a version they call
+# unreleased into a released one: `3.0.x` is flagged now, and would not be once there is a 3.0.0.
+RELEASES = ["2.0.0", "2.1.0", "2.1.1", "2.2.0", "2.2.1", "2.3.0"]
+
+
+def test_the_security_policy_holds_no_placeholder_address() -> None:
+    """The template's page sent a vulnerability to `security@example.com` in two places, and
+    GCM shipped it so from 64a8af3 until #627, with no private way left to reach the maintainer."""
+    page = SECURITY_POLICY.read_text(encoding="utf-8")
+
+    assert page.strip(), "the security policy is empty, so there is nothing to check"
+    found = _example_addresses(page)
+    assert not found, f".github/SECURITY.md names a placeholder address: {found}"
+
+
+def test_the_security_policy_names_no_version_gcm_lacks() -> None:
+    """The template's page listed `0.1.x` as the supported version, which GCM never released, and
+    GCM shipped it so from 64a8af3 until #627."""
+    section = _supported_versions(SECURITY_POLICY.read_text(encoding="utf-8"))
+    assert section is not None, "the security policy has no Supported Versions section to check"
+    released = _released_versions(CHANGELOG.read_text(encoding="utf-8"), _project_version())
+
+    lacking = _versions_gcm_lacks(section, released)
+
+    assert not lacking, (
+        f"the Supported Versions of .github/SECURITY.md name {lacking}, "
+        f"which GCM has not released: its releases are {released}"
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "found"),
+    [
+        pytest.param(
+            "Send an email to: security@example.com",
+            ["security@example.com"],
+            id="the-templates-own-line-is-flagged",
+        ),
+        pytest.param(
+            "Send an email to: security@example.org",
+            ["security@example.org"],
+            id="example-org-is-kept-for-documentation-as-well",
+        ),
+        pytest.param(
+            "Send an email to: security@example.net",
+            ["security@example.net"],
+            id="example-net-is-kept-for-documentation-as-well",
+        ),
+        pytest.param(
+            "Send an email to: security@mail.example.com",
+            ["security@mail.example.com"],
+            id="a-subdomain-of-a-reserved-domain-is-as-much-a-placeholder",
+        ),
+        pytest.param(
+            "Send an email to: SECURITY@EXAMPLE.COM",
+            ["SECURITY@EXAMPLE.COM"],
+            id="upper-case-is-the-same-address",
+        ),
+        pytest.param(
+            "Write to security@example.com or to reports@example.org.",
+            ["security@example.com", "reports@example.org"],
+            id="every-placeholder-in-the-text-is-found-not-the-first-alone",
+        ),
+        pytest.param(
+            "Send an email to: security@exampleco.com",
+            [],
+            id="a-name-that-only-starts-with-example-is-another-domain",
+        ),
+        pytest.param(
+            "Send an email to: someone@users.noreply.github.com",
+            [],
+            id="a-real-looking-address-is-not-flagged",
+        ),
+    ],
+)
+def test_the_address_check_flags_the_templates_placeholder_and_no_other(
+    text: str, found: list[str]
+) -> None:
+    assert _example_addresses(text) == found
+
+
+@pytest.mark.parametrize(
+    ("text", "lacking"),
+    [
+        pytest.param(
+            "| 0.1.x   | :white_check_mark: |",
+            ["0.1.x"],
+            id="the-templates-own-row-names-a-series-gcm-never-had",
+        ),
+        pytest.param(
+            "| 3.0.x   | :white_check_mark: |",
+            ["3.0.x"],
+            id="a-series-gcm-has-not-released-is-flagged",
+        ),
+        pytest.param(
+            "| 2.3.1   | :white_check_mark: |",
+            ["2.3.1"],
+            id="a-patch-release-gcm-has-not-made-is-flagged",
+        ),
+        pytest.param(
+            "| 2.3.x   | :white_check_mark: |",
+            [],
+            id="the-series-of-the-latest-release-is-not-flagged",
+        ),
+        pytest.param(
+            "| 2.3.0   | :white_check_mark: |",
+            [],
+            id="a-release-gcm-made-is-not-flagged",
+        ),
+        pytest.param(
+            "| 2.0.x   | :x:                |",
+            [],
+            id="an-older-series-gcm-did-release-is-not-flagged",
+        ),
+        pytest.param(
+            "Update to `v2.3.0`, as 0.1.x gets nothing.",
+            ["0.1.x"],
+            id="a-sentence-is-read-and-a-tags-v-is-not-part-of-the-version",
+        ),
+        pytest.param(
+            "A release is a `vX.Y.Z` tag. Only the latest gets fixes.",
+            [],
+            id="the-shape-of-a-tag-names-no-version",
+        ),
+    ],
+)
+def test_the_version_check_flags_what_gcm_never_released_and_nothing_it_did(
+    text: str, lacking: list[str]
+) -> None:
+    assert _versions_gcm_lacks(text, RELEASES) == lacking
+
+
+def test_the_supported_versions_section_ends_at_the_next_heading() -> None:
+    page = (
+        "# Security Policy\n\n## Supported Versions\n\nOnly 2.3.x.\n\n### A note\n\nSee 2.2.x.\n\n"
+        "## Reporting a Vulnerability\n\nThe 0.1.x series is not named here.\n"
+    )
+
+    assert _supported_versions(page) == "\nOnly 2.3.x.\n\n### A note\n\nSee 2.2.x.\n\n"
+    assert _supported_versions("# Security Policy\n\n## Reporting a Vulnerability\n") is None
+
+
+def test_the_released_versions_are_the_changelogs_headings_and_the_projects_own() -> None:
+    changelog = (
+        "## [Unreleased]\n\n### Fixed\n- 9.9.9 is in a bullet, not a heading\n\n"
+        "## [2.1.0] - 2026-10-20\n\n## [2.0.0] - 2026-10-19\n"
+    )
+
+    assert _released_versions(changelog, "2.2.0") == ["2.0.0", "2.1.0", "2.2.0"]
+
+
+def test_the_releases_the_cases_run_against_are_gcms_own() -> None:
+    """The list the cases use is kept apart from the changelog, so it has to stay inside it."""
+    released = _released_versions(CHANGELOG.read_text(encoding="utf-8"), _project_version())
+
+    assert set(RELEASES) <= set(released), (
+        f"the changelog lacks releases the cases rely on: {sorted(set(RELEASES) - set(released))}"
+    )

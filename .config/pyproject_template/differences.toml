@@ -195,13 +195,13 @@ why = "The template's file belongs to its placeholder package, which GCM does no
 
 [[own]]
 files = [".github/CONTRIBUTING.md"]
-differs = "The name and clone URLs are GCM's, the setup sends a reader to docs/DEVELOPING.md, mypy and `deps_audit` are described as GCM has them, the changelog is written by hand, and Release Process is GCM's own, a release being a tag. Smaller: an issue of the template's is written with the template's name, the API Reference link goes to the template on GitHub, and one bullet says that `Addresses #N` closes nothing."
-why = "The setup follows docs/DEVELOPING.md, as GCM's environment is built from the system's Python (#625); the changelog is written by hand (#311) and a release is a tag with nothing on PyPI, as a wheel cannot supply GTK (#291, 64a8af3). #324 kept 'its release section, and the project's own rules', and pointed the API Reference link at the template, as the page is one GCM excludes (5a56ce2); the bullet on closing keywords is #297's."
+differs = "The name and clone URLs are GCM's, the setup sends a reader to docs/DEVELOPING.md, mypy and `deps_audit` are described as GCM has them, the changelog is written by hand, and Release Process is GCM's own, a release being a tag. Merge Gate and the first item of PR Review Process name the two required checks, `ci-complete` and `require-label`, with no OS or Python matrix, and the paragraph on a PR stacked on another says what that PR waits for. Smaller: an issue of the template's is written with the template's name, the API Reference link goes to the template on GitHub, and one bullet says that `Addresses #N` closes nothing."
+why = "The setup follows docs/DEVELOPING.md, as GCM's environment is built from the system's Python (#625); the changelog is written by hand (#311) and a release is a tag with nothing on PyPI, as a wheel cannot supply GTK (#291, 64a8af3). GCM's ci.yml is one Ubuntu job each of test, lint, package and docs, with no matrix to wait for, and #623 made `ci-complete` a required check beside `require-label`, so those sections say which two checks the ruleset requires. #324 kept 'its release section, and the project's own rules', and pointed the API Reference link at the template, as the page is one GCM excludes (5a56ce2); the bullet on closing keywords is #297's."
 
 [[own]]
 files = [".github/SECURITY.md"]
-differs = "One `gh api -X PATCH` command keeps `{owner}/{repo}`, where the configured template has GCM's repository, and an issue of the template's is written `endavis/pyproject-template#1033`."
-why = "A bare #1033 would mean an issue of GCM's, which does not exist (#385). No reason found for the placeholder in the command: the sync took the template's text as it is, which is a cause, not a reason."
+differs = "Only the latest release is supported, said in a sentence with no table of versions. The one way to report is the Security tab's \"Report a vulnerability\", with an issue that asks for a private way to talk where the button is missing; the email alternative and the address in Questions are gone, and the date of the last update is later. One `gh api -X PATCH` command keeps `{owner}/{repo}`, where the configured template has GCM's repository, and an issue of the template's is written `endavis/pyproject-template#1033`."
+why = "The template's page had `security@example.com`, its placeholder, and a table for `0.1.x`, which is no release of GCM's (its tags start at v2.0.0), so a reader had no private way to reach the maintainer. A test fails on a placeholder address and on a version GCM lacks (#627). `configured.toml` pins `maintainer_email` to the template's placeholder, so that the configured template and the ids stay as they were while the page held it. A bare #1033 would mean an issue of GCM's, which does not exist (#385). No reason found for the placeholder in the command: the sync took the template's text as it is, which is a cause, not a reason."
 
 [[own]]
 files = [".github/pull_request_template.md"]
@@ -210,8 +210,8 @@ why = "GCM's changelog is written by hand, so the box stays (#324, #311)."
 
 [[own]]
 files = [".github/repo-settings.toml"]
-differs = "Admins may always bypass the `main` ruleset, `require-label` is its one required check, there is no `[pages]`, and three security settings are left out: `secret_scanning`, `secret_scanning_push_protection` and `dependabot_security_updates`."
-why = "These are the live repository's settings, which #602 adopted (open question 1, approved as recommended). A key left out stays unmanaged."
+differs = "Admins may always bypass the `main` ruleset, where the template's `bypass_mode` is `pull_request`, and the comment above it says so, where the template's says pull requests only. There is no `[pages]`, and three security settings are left out: `secret_scanning`, `secret_scanning_push_protection` and `dependabot_security_updates`."
+why = "These are the live repository's settings, which #602 adopted (open question 1, approved as recommended). A key left out stays unmanaged. #623 added `ci-complete` to the required checks, which are now the template's, and corrected the comment above `bypass_actors`, which said pull requests only beside the value `always`; the value is the live ruleset's and stays."
 
 [[own]]
 files = ["docs/decisions/adr-template.md"]

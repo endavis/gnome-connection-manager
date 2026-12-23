@@ -540,6 +540,26 @@ def test_the_record_holds_to_the_tree() -> None:
     assert_the_record_holds(REPO, load_sync_excludes(REPO))
 
 
+def test_the_security_address_of_the_configured_copy_is_pinned_and_not_read_off_the_page() -> None:
+    """`manage.py check` reads `maintainer_email` off `.github/SECURITY.md`, which has no address
+    since #627. Measured on a scratch copy, the value then falls to pyproject.toml's first
+    maintainer, a noreply address, and `doit template_record` rewrites the ids of
+    `.github/SECURITY.md` and `.github/CODE_OF_CONDUCT.md`: the pin keeps them as they were."""
+    configured = REPO / ".config" / "pyproject_template" / "configured.toml"
+    assert configured.is_file(), f"{configured.name} is gone, and with it the pin (#627)"
+
+    pinned = tomllib.loads(configured.read_text(encoding="utf-8"))
+    page = (REPO / ".github" / "SECURITY.md").read_text(encoding="utf-8")
+
+    assert pinned.get("maintainer_email") == "security@example.com", (
+        f"{configured.name} must pin maintainer_email to the template's own placeholder"
+    )
+    assert "security@example.com" not in page, (
+        ".github/SECURITY.md has the template's placeholder address again, where the pin is "
+        "meant to stand in for an address the page does not have (#627)"
+    )
+
+
 @pytest.mark.parametrize(
     ("tree", "named"),
     [
