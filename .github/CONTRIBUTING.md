@@ -57,8 +57,8 @@ cp .envrc.local.example .envrc.local
 
 Then build the environment as
 [Setup Development Environment](../docs/DEVELOPING.md#setup-development-environment) says:
-from `/usr/bin/python3`, with the system's site packages, where PyGObject is, and with
-`UV_PYTHON` set so that uv keeps it there. Then install the pre-commit hooks:
+from `/usr/bin/python3`, with the system's site packages, where PyGObject is. Then install
+the pre-commit hooks:
 
 ```bash
 # Install pre-commit hooks
@@ -67,7 +67,7 @@ doit pre_commit_install
 
 The development tools, `doit` included, live in the `dev` and `security` extras, and a plain
 `uv sync` uninstalls them. Every sync after this first one is `doit install_dev`, which runs the
-same command, and which needs `UV_PYTHON` set, as the Development Guide says.
+same command and keeps the `.venv`, as the Development Guide says.
 
 ### Available Commands
 

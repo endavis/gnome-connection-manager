@@ -4,10 +4,12 @@ The vendored task builds the worktree's .venv with `uv sync` alone, which leaves
 system's site packages, the only place PyGObject comes from. In a worktree `gi` did not
 import, and the suite failed and skipped there. GCM's override in tools/doit/gcm.py runs
 the vendored task and then builds that .venv again, from /usr/bin/python3 with
---system-site-packages (#327). Where /usr/bin/python3 is not the version `.python-version`
-pins, a `uv sync` in a shell without UV_PYTHON replaced that .venv with one on uv's own
-Python and the task said that all was well; it now names UV_PYTHON for both commands and
-checks what it built, and a check that fails fails the task (#605).
+--system-site-packages (#327). `.python-version` used to pin a version, and where
+/usr/bin/python3 was another one, a `uv sync` in a shell without UV_PYTHON replaced that .venv
+with one on uv's own Python and the task said that all was well (#605). The file now names
+/usr/bin/python3 (#657), so a sync keeps the .venv, bar one in a shell whose UV_PYTHON names
+another Python, which uv takes before the file. The task names UV_PYTHON for both commands all
+the same, and checks what it built, and a check that fails fails the task.
 
 `doit pr_merge` removes a merged worktree only while every file git ignores there can be
 rebuilt. Under a bare `tmp/` in .gitignore, git listed a tmp/ holding anything as the one
@@ -44,6 +46,9 @@ EXPORTED = "pyaes==1.6.1\n"
 # The literal, not gcm.SYSTEM_PYTHON: a change to that must fail a test here. One test ties it
 # to the venv command's --python, and another ties that command to ci.yml.
 SYSTEM_PYTHON = "/usr/bin/python3"
+# What `.python-version` holds, which a `uv sync` follows where the shell has no UV_PYTHON.
+# tests/test_install_venv.py holds it to SYSTEM_PYTHON.
+PINNED = (REPO / ".python-version").read_text(encoding="utf-8").strip()
 # The system's site packages stand, in a test, for a gi.py in the venv's own site-packages:
 # an empty one, which imports, where the system's Python has PyGObject, and one that raises as
 # an import of a PyGObject that is not there does, where it has not.
@@ -78,16 +83,20 @@ def make_venv(folder: Path, *, system: bool, gi: str | None) -> None:
 class FakeUv:
     """uv's two commands on a .venv, which make real virtual environments.
 
-    Measured with uv 0.13.10, where /usr/bin/python3 is not the version `.python-version`
-    pins, as on Ubuntu 26.04 (#605): `uv sync` keeps a .venv that is on the Python UV_PYTHON
-    names, and without UV_PYTHON replaces it with one on uv's own Python, which reaches no
-    system site packages and has no `gi`. Taken from that, not measured: `uv venv` makes the
-    .venv on the Python --python names, and a sync with no .venv makes one on the Python it
-    would have kept it on.
+    Measured with uv 0.13.10 on Ubuntu 26.04, where /usr/bin/python3 is 3.14.4 (#605, #657):
+    a `uv sync` is asked for the Python in UV_PYTHON, else the one `.python-version` holds,
+    and it keeps a .venv that is on that Python and replaces any other with one on uv's own
+    Python, which reaches no system site packages and has no `gi`. So here a sync keeps the
+    .venv where that request, `PINNED` if the shell has no UV_PYTHON, is the system's Python,
+    and replaces it otherwise: with a file that holds a version, as it did before #657, or
+    with a shell whose UV_PYTHON names another Python. Taken from that, not measured: `uv venv`
+    makes the .venv on the Python --python names, and a sync with no .venv makes a plain one,
+    as the vendored task's did in a worktree, where `gi` did not import (#327): `uv sync` has
+    no option for the system's site packages.
 
     `system_gi` is the gi.py that the system's site packages stand for, `BROKEN_GI` for a
     system Python with no PyGObject. `replaces_on_sync` makes every sync replace the .venv,
-    whatever UV_PYTHON says.
+    whatever it is asked for.
     """
 
     def __init__(self, *, replaces_on_sync: bool = False, system_gi: str = BENIGN_GI) -> None:
@@ -102,10 +111,8 @@ class FakeUv:
             system = "--system-site-packages" in cmd
             make_venv(venv, system=system, gi=self.system_gi if system else None)
         elif cmd[:2] == ["uv", "sync"]:
-            if env.get("UV_PYTHON") == SYSTEM_PYTHON and not self.replaces_on_sync:
-                if not venv.exists():
-                    make_venv(venv, system=True, gi=self.system_gi)
-            else:
+            kept = env.get("UV_PYTHON", PINNED) == SYSTEM_PYTHON and not self.replaces_on_sync
+            if not (venv.exists() and kept):
                 make_venv(venv, system=False, gi=None)
 
 
@@ -113,8 +120,9 @@ class FakeUv:
 def faked(tmp_path, monkeypatch):
     """Git, which lists the new worktree once made, and a uv that builds real environments.
 
-    The shell has no UV_PYTHON, which is the case #605 is about: a developer's shell that
-    sets it hid the fault, and a test must not pass because of that.
+    The shell has no UV_PYTHON, and a test that wants one sets it. A developer's own shell may
+    set it, which would hide the fault a test is about (#605), and a test must not pass
+    because of that.
     """
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("UV_PYTHON", raising=False)
@@ -201,11 +209,18 @@ def test_the_system_python_is_the_one_the_venv_command_names():
 
 
 @needs_a_posix_venv
-def test_a_shell_without_uv_python_still_ends_with_the_system_venv(faked, capsys):
+@pytest.mark.parametrize("shell", [None, "3.12"], ids=["unset", "another version"])
+def test_a_shell_that_names_no_python_or_another_still_ends_with_the_system_venv(
+    faked, monkeypatch, capsys, shell
+):
     """#605: the sync replaced the .venv the venv command had made, and the task said that
-    all was well.
+    all was well. The file names the system's Python now (#657), which is what keeps the .venv
+    in a shell with no UV_PYTHON; a shell that names another Python still has uv take that
+    before the file, so the task names UV_PYTHON itself.
     """
     worktree, _, _ = faked
+    if shell is not None:
+        monkeypatch.setenv("UV_PYTHON", shell)
 
     create_worktree()
 
@@ -238,7 +253,8 @@ def test_a_failed_build_keeps_the_worktree_and_says_what_to_run(faked, capsys):
 
     assert exited.value.code == 1
     out = capsys.readouterr().out
-    # By hand they need the UV_PYTHON the task gives them, or the sync would replace the .venv.
+    # By hand they need the UV_PYTHON the task gives them, as the reader's shell may name
+    # another Python, and the sync would then replace the .venv.
     by_hand = "  UV_PYTHON=/usr/bin/python3 "
     assert by_hand + "uv venv --system-site-packages --python /usr/bin/python3 --clear\n" in out
     assert by_hand + "uv sync --all-extras --dev\n" in out
@@ -280,7 +296,7 @@ def test_a_check_that_fails_fails_the_task_and_says_what_to_run(faked, capsys, f
     by_hand = "  UV_PYTHON=/usr/bin/python3 "
     assert by_hand + "uv venv --system-site-packages --python /usr/bin/python3 --clear\n" in out
     assert by_hand + "uv sync --all-extras --dev\n" in out
-    assert "unless UV_PYTHON names it" in out
+    assert "not on the Python UV_PYTHON names, or else `.python-version`" in out
     assert "sudo apt install python3-gi" in out
     assert "Its .venv is built again" not in out, "a .venv that fails the check is not built"
     git_commands = [made.args[0][1:3] for made in git_run.call_args_list]

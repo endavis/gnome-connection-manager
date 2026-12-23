@@ -33,6 +33,8 @@ from typing import Any
 
 import pytest
 
+from tests.child_pytest import plugin_options
+
 REPO_ROOT = Path(__file__).parent.parent
 PYPROJECT = REPO_ROOT / "pyproject.toml"
 TESTS = REPO_ROOT / "tests"
@@ -447,8 +449,8 @@ def test_draws_a_window():
 
 # pytest run in one process as mutmut runs it: MUTANT_UNDER_TEST set, as mutmut sets it
 # for each run, and mutmut imported, as it is in its own process. The run reads no
-# pyproject.toml, so it blocks the system's platformdirs plugin itself, as GCM's addopts
-# do: on CI it stopped the run before collection (#252).
+# pyproject.toml, so it is given the plugin options of GCM's addopts: they are the
+# arguments after the process and the number of runs (#252, #671).
 RUNS_PYTEST = """
 import os
 import sys
@@ -458,7 +460,7 @@ import pytest
 if sys.argv[1] == "mutmut":
     import mutmut  # noqa: F401  # imported only to have mutmut loaded, as it is in its own process
 os.environ["MUTANT_UNDER_TEST"] = ""
-arguments = ["-q", "-rs", "-p", "no:cacheprovider", "-p", "no:platformdirs", "test_draws.py"]
+arguments = ["-q", "-rs", "-p", "no:cacheprovider", *sys.argv[3:], "test_draws.py"]
 codes = [int(pytest.main(arguments)) for _ in range(int(sys.argv[2]))]
 print("exit codes", codes)
 """
@@ -496,7 +498,7 @@ def _run_pytest_as(
         else:
             env[key] = value
     return subprocess.run(
-        [sys.executable, "-c", RUNS_PYTEST, process, str(runs)],
+        [sys.executable, "-c", RUNS_PYTEST, process, str(runs), *plugin_options()],
         cwd=tmp_path,
         env=env,
         capture_output=True,

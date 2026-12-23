@@ -22,6 +22,8 @@ from pathlib import Path
 
 import click.globals
 
+from tests.child_pytest import plugin_options
+
 CONFTEST = Path(__file__).parent / "conftest.py"
 
 _AMBIENT_PLUGIN = '''
@@ -95,10 +97,9 @@ def _run_child(tmp_path: Path) -> subprocess.CompletedProcess[str]:
             "no:cacheprovider",
             "-p",
             "no:randomly",
-            # The child reads no pyproject.toml, so it blocks the system's platformdirs
-            # plugin itself, as GCM's addopts do (#252).
-            "-p",
-            "no:platformdirs",
+            # The child reads no pyproject.toml, so it is given the plugin options of GCM's
+            # addopts (#252, #671).
+            *plugin_options(),
             "-q",
             str(tmp_path / "test_child.py"),
         ],

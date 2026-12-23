@@ -41,10 +41,9 @@ Each step below is marked **Both**, **LXC** or **VM**.
 | [2. System packages](#2-system-packages-both) | Both |
 | [3. AppArmor](#3-apparmor-lxc) | LXC |
 | [4. Tools](#4-tools-both) | Both |
-| [5. Keep uv on the system Python](#5-keep-uv-on-the-system-python-both) | Both |
-| [6. Clone and build the environment](#6-clone-and-build-the-environment-both) | Both |
-| [7. Logins](#7-logins-both) | Both |
-| [8. First run](#8-first-run-both) | Both |
+| [5. Clone and build the environment](#5-clone-and-build-the-environment-both) | Both |
+| [6. Logins](#6-logins-both) | Both |
+| [7. First run](#7-first-run-both) | Both |
 
 ## Why it can work
 
@@ -85,7 +84,9 @@ What that means:
 - **CI stays the judge.** A PR merges on CI's result on 24.04. A test that fails only on
   26.04 points to one of two things: a real problem for GCM on 26.04, or another test tied to
   24.04's behaviour, as #427's were.
-- **uv needs `UV_PYTHON`** (step 5).
+- **uv needs nothing set.** `.python-version` names `/usr/bin/python3`, so uv builds on
+  26.04's 3.14.4 as on 24.04's 3.12.3. Measured with uv 0.13.10 on an Ubuntu 26.04 machine
+  and in a scratch Ubuntu 24.04 (#657), not on the container.
 
 ## Setup
 
@@ -156,7 +157,7 @@ ln -s /etc/apparmor.d/ssh-keyscan /etc/apparmor.d/fusermount3 /etc/apparmor.d/fo
   programs in this container only.
 - Why the profiles refuse there was not found: reading the loaded profiles and the kernel
   log needs the host. That the same profiles work on a VM, or on 26.04 outside a container,
-  was not measured. On a VM, run step 8 first, and come back here only if the sshd or sshfs
+  was not measured. On a VM, run step 7 first, and come back here only if the sshd or sshfs
   tests fail the same way.
 
 ### 4. Tools (Both)
@@ -170,64 +171,35 @@ ln -s /etc/apparmor.d/ssh-keyscan /etc/apparmor.d/fusermount3 /etc/apparmor.d/fo
 - **Claude Code**, installed as its setup documentation says.
 - **Any other agent CLI** the multi-agent skills use: Codex, Copilot or agy.
 
-### 5. Keep uv on the system Python (Both)
-
-`.python-version` pins 3.12.3, the version Ubuntu 24.04 has. Without `UV_PYTHON`, uv builds
-`.venv` on a 3.12.3 of its own, without apt's packages, and GCM stops at
-`ModuleNotFoundError: No module named 'gi'`. Measured on the container: the `.venv` a first
-`uv sync` had built there was on uv's
-`~/.local/share/uv/python/cpython-3.12.3-linux-x86_64-gnu`, with
-`include-system-site-packages = false`.
-
-Set the variable where every shell sees it, agents' shells included. Put this near the top of
-`~/.bashrc`, **above** the lines that return early for a shell that is not interactive:
-
-```bash
-export UV_PYTHON=/usr/bin/python3
-```
-
-Measured on the container: a Claude Code session started after that line was added had
-`UV_PYTHON` in its shell. The repository's hooks refuse an agent's edit to `~/.bashrc`, so
-you make this one yourself. With direnv, `.envrc.local` works too: the repository's `.envrc`
-reads it, and git ignores it, but it applies only in shells that direnv has loaded.
-
-### 6. Clone and build the environment (Both)
+### 5. Clone and build the environment (Both)
 
 Build it as CI does, with the commands of
-[the Development Guide](DEVELOPING.md#setup-development-environment), which step 5's
-variable makes work. If `.venv` already exists from a `uv sync` without `UV_PYTHON`, remove
-it first:
+[the Development Guide](DEVELOPING.md#setup-development-environment). `--clear` replaces a
+`.venv` that is there:
 
 ```bash
 git clone https://github.com/endavis/gnome-connection-manager.git ~/src/gnome-connection-manager
 cd ~/src/gnome-connection-manager
-rm -rf .venv
-uv venv --system-site-packages --python /usr/bin/python3
+uv venv --system-site-packages --python /usr/bin/python3 --clear
 uv sync --all-extras --dev
 uv run doit pre_commit_install
 ```
 
 `doit worktree_create` builds each worktree's `.venv` the same way, and names
-`UV_PYTHON=/usr/bin/python3` for both its `uv` commands itself, so that a shell without the
-variable no longer lets `uv sync` replace what `uv venv` built (#605). It then checks
+`UV_PYTHON=/usr/bin/python3` for both its `uv` commands itself, as uv takes a shell's own
+`UV_PYTHON` before `.python-version` (#605). It then checks
 `include-system-site-packages = true` in `.venv/pyvenv.cfg` and a working `import gi`. Where
 either fails it prints what is wrong and the commands to run, and exits 1, the worktree
 staying.
 
-That check runs once, as the task ends. A later `uv run` or `uv sync` in that worktree, in a
-shell without `UV_PYTHON`, replaces the `.venv` again, which step 5's variable prevents.
-Measured on 2026-12-22 on Ubuntu 26.04 with uv 0.13.10 (`/usr/bin/python3` 3.14.4,
-`.python-version` 3.12.3): a `uv run` in a `.venv` built that way left it on uv's own CPython
-3.12.3, with `include-system-site-packages = false`.
-
-### 7. Logins (Both)
+### 6. Logins (Both)
 
 - `gh auth login`, then `gh auth setup-git`, so that git pushes over HTTPS with gh's token.
   An SSH key with a `git@github.com:` remote works as well.
 - `git config --global user.name` and `user.email`, as on the Windows machine.
 - Claude Code's login, and the other agent CLIs'.
 
-### 8. First run (Both)
+### 7. First run (Both)
 
 ```bash
 uv run python -c 'import sys, gi; gi.require_version("Vte", "2.91"); from gi.repository import Vte; print(sys.version.split()[0], Vte.get_minor_version())'
@@ -235,9 +207,9 @@ uv run doit code_check
 ```
 
 - **The first line** printed `3.14.4 84` on the container. If it fails with
-  `No module named 'gi'`, `UV_PYTHON` did not reach that shell, or `.venv` predates it
-  (step 6).
-- **The tests** on the container, after steps 1 to 7, on `main` at 2cc5407 (after #431):
+  `No module named 'gi'`, run step 5's commands again, and unset a `UV_PYTHON` that
+  names another Python.
+- **The tests** on the container, after steps 1 to 6, on `main` at 2cc5407 (after #431):
   `uv run pytest -n auto -q --no-cov` gave `4962 passed`, none failed or skipped, in
   2 min 26 s.
   - Before #431, a full `doit code_check` passed every task but `test`, whose 11 failures were
@@ -293,8 +265,8 @@ None of these was tried:
 ## A 24.04 container instead
 
 An Ubuntu 24.04 container would match CI's versions exactly, which 26.04 no longer needs
-for the suite to pass. It would need no `UV_PYTHON`, since its Python matches the pin. Not tried. As an LXC container it
-needs step 1 for FUSE; whether 24.04's AppArmor profiles need step 3 was not measured.
+for the suite to pass. Not tried. As an LXC container it needs step 1 for FUSE; whether
+24.04's AppArmor profiles need step 3 was not measured.
 
 ## Open questions
 

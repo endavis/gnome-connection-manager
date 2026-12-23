@@ -299,7 +299,10 @@ def test_the_task_says_when_there_is_no_venv(
         assert gcm._run_sandbox(False, 1, 1, "") is False
 
     run.assert_not_called()
-    assert "doit install_venv" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "doit install_venv" in out
+    # A fresh clone has no `doit` to run it with: its first .venv is the guide's two commands.
+    assert "the commands in docs/DEVELOPING.md (Setup Development Environment)" in out
     assert not (tmp_path / "tmp").exists()
 
 

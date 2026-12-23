@@ -157,7 +157,7 @@ Notes for future coding agents working on Gnome Connection Manager (GCM).
   carry a reason. Four settings had shipped with a control and no mention anywhere before
   the second direction existed.
 - `docs/WSL-SETUP.md` – user-facing, GCM on Windows in Ubuntu under WSL (#274): a clone
-  run with `UV_PYTHON=/usr/bin/python3`, a `wslg.exe` shortcut, keychain above
+  run with `uv`, a `wslg.exe` shortcut, keychain above
   `.bashrc`'s interactive check, `dbus-update-activation-environment` so that GVfs's
   `ssh` has the agent, Nautilus with `gvfs-backends`, sshfs, the scale set by hand since
   WSLg reports every monitor at scale 1, and WSLg's own faults. It was measured on WSL

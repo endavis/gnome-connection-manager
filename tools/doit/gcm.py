@@ -60,7 +60,10 @@ def _run_sandbox(
 
     python = Path(sandbox.command(REPO)[0])
     if not python.exists():
-        print(f"No {python}: run `doit install_venv` first.")
+        print(
+            f"No {python}: run `doit install_venv`, or the commands in docs/DEVELOPING.md "
+            "(Setup Development Environment)."
+        )
         return False
     home = sandbox.sandbox_home(REPO)
     started = None
@@ -349,21 +352,22 @@ def task_install_venv() -> dict[str, Any]:
     Not `install_dev`. GCM imports GTK and VTE through PyGObject, which is an apt package
     living in the system interpreter's dist-packages -- it is not installable from PyPI.
     The virtualenv therefore has to be built from /usr/bin/python3, with
-    --system-site-packages, or every `import gi` fails: with no interpreter named, uv follows
-    `.python-version`, and where /usr/bin/python3 is another version, as on Ubuntu 26.04,
-    it makes the .venv on a Python of its own (#625).
+    --system-site-packages, or every `import gi` fails. With no interpreter named, uv follows
+    `.python-version`, which names that same Python (#657). The file once named a version,
+    and where /usr/bin/python3 was another one, as on Ubuntu 26.04, uv made the .venv on a
+    Python of its own (#625).
 
     It is built again on every run, whatever is there: the first command has --clear, where
     `uv venv` alone stops at a .venv that exists. Both commands get UV_PYTHON naming
-    /usr/bin/python3, and the result is checked as `worktree_create` checks its own: the
-    system's site packages in pyvenv.cfg and an `import gi` that works. A check that fails
-    fails the task, with what is wrong and the commands to run.
+    /usr/bin/python3, as uv takes that before the file, and a shell that names another
+    Python would have the sync replace the .venv. The result is checked as `worktree_create`
+    checks its own: the system's site packages in pyvenv.cfg and an `import gi` that works.
+    A check that fails fails the task, with what is wrong and the commands to run.
 
     It needs a `doit` that runs, so the first build of a clone is the two commands of
-    docs/DEVELOPING.md (Setup Development Environment). And a later `uv run`, `uv sync` or
-    `doit install_dev` in a shell without UV_PYTHON replaces this .venv again where
-    /usr/bin/python3 is not the version `.python-version` pins, so the task ends by saying
-    what to set (#625).
+    docs/DEVELOPING.md (Setup Development Environment). A later `uv run`, `uv sync` or
+    `doit install_dev` keeps the .venv, as the file names the same Python, bar a shell whose
+    own UV_PYTHON names another: the task ends by warning of that one (#625, #657).
     """
     return {
         "actions": [_install_venv],
@@ -494,10 +498,12 @@ def task_code_check() -> dict[str, Any]:
 VENV_COMMAND = ["uv", "venv", "--system-site-packages", "--python", "/usr/bin/python3"]
 SYNC_COMMAND = ["uv", "sync", "--all-extras", "--dev"]
 # `uv venv` takes its interpreter from --python, but `uv sync` takes it from UV_PYTHON, else
-# from the 3.12.3 that .python-version pins. Where /usr/bin/python3 is another version, as
-# Ubuntu 26.04's 3.14.4, a sync without UV_PYTHON replaced the .venv the first command had
-# just made with one on uv's own CPython: no system site packages, so no `gi` (#605).
-# tests/test_worktree.py ties this to VENV_COMMAND's --python.
+# from .python-version, which names this same Python (#657). It used to name 3.12.3, and
+# where /usr/bin/python3 is another version, as Ubuntu 26.04's 3.14.4, a sync replaced the
+# .venv the first command had just made with one on uv's own CPython: no system site
+# packages, so no `gi` (#605). A shell's UV_PYTHON still comes before the file, so the tasks
+# give both commands this Python whatever the shell has. tests/test_worktree.py ties it to
+# VENV_COMMAND's --python, and tests/test_install_venv.py to .python-version.
 SYSTEM_PYTHON = "/usr/bin/python3"
 
 
@@ -558,8 +564,9 @@ def ci_venv_problems(venv: Path) -> list[str]:
 def _commands_to_run_by_hand() -> list[str]:
     """The two commands that build a .venv again, as the tasks run them.
 
-    UV_PYTHON is named, as the tasks name it for both: without it the sync replaces the
-    .venv that the first made (#605).
+    UV_PYTHON is named, as the tasks name it for both: the reader's shell may name another
+    Python, which uv takes before `.python-version`, and the sync then replaces the .venv that
+    the first made (#605).
     """
     return [
         f"UV_PYTHON={SYSTEM_PYTHON} " + " ".join([*VENV_COMMAND, "--clear"]),
@@ -586,8 +593,9 @@ def _build_ci_venv(path: Path, quiet: bool) -> list[str]:
     if "UV_CACHE_DIR" in env:
         env["UV_CACHE_DIR"] = str(Path(env["UV_CACHE_DIR"]).resolve())
     # The environment both commands get. `uv sync` takes its interpreter from UV_PYTHON, else
-    # from .python-version, and replaces a .venv that is on another: named here, whatever the
-    # shell had, it keeps the .venv `uv venv` made (#605).
+    # from .python-version, and replaces a .venv that is on another. The file names this Python
+    # too (#657), but a shell's UV_PYTHON comes before it: named here, whatever the shell had,
+    # the sync keeps the .venv `uv venv` made (#605).
     env["UV_PYTHON"] = SYSTEM_PYTHON
     flags = ["--quiet"] if quiet else []
     run_streamed([*VENV_COMMAND, "--clear", *flags], env=env, cwd=path)
@@ -602,8 +610,8 @@ def _say_why_a_venv_fails() -> None:
     that has no PyGObject (#605, #625).
     """
     print(
-        "(uv sync replaces a .venv that is not on the Python `.python-version` pins, "
-        "unless UV_PYTHON names it.)"
+        "(uv sync replaces a .venv that is not on the Python UV_PYTHON names, or else "
+        "`.python-version`, with one that has no system site packages.)"
     )
     print(
         f"If `import gi` still fails, PyGObject is missing for {SYSTEM_PYTHON}: "
@@ -646,11 +654,16 @@ def _build_venv_as_ci_does(branch: str) -> None:
 
 
 def _install_venv() -> bool:
-    """Build this checkout's .venv as CI builds GCM's, and say what the shell must set (#625).
+    """Build this checkout's .venv as CI builds GCM's, and warn of a shell that would undo it.
 
     A python action that returns False where `doit install_venv` fails, as `_audit_lock`
     does, and never exits: a uv command that failed, or a .venv that the check finds
     wrong, each with what is wrong and the commands to run.
+
+    `.python-version` names /usr/bin/python3, so a later `uv run` or `uv sync` keeps what
+    was built (#657). The one shell that undoes it sets UV_PYTHON to another Python, which
+    uv takes before the file, and the task warns of that shell alone: it says nothing
+    where UV_PYTHON is unset or names the system's Python (#625).
 
     This runs in the .venv it replaces, when `uv run doit` or an activated shell started
     it, so nothing after the build may need that .venv: it prints, and imports nothing.
@@ -675,12 +688,13 @@ def _install_venv() -> bool:
     print("system's site packages, where PyGObject is, as CI builds GCM's, and `import gi`")
     print("works in it.")
     print("Activate with: source .venv/bin/activate")
-    print()
-    print("Keep uv on that Python. A `uv run`, a `uv sync` or a `doit install_dev` in a")
-    print("shell without UV_PYTHON replaces this .venv with one that has no `gi`, where")
-    print("/usr/bin/python3 is not the version `.python-version` pins. Set it where every")
-    print("shell sees it (docs/DEVELOPING.md, Setup Development Environment):")
-    print(f"  export UV_PYTHON={SYSTEM_PYTHON}")
+    shell = os.environ.get("UV_PYTHON")
+    if shell and shell != SYSTEM_PYTHON:
+        # uv takes UV_PYTHON before `.python-version`, which names the system's Python.
+        print()
+        print(f"This shell sets UV_PYTHON={shell}, which uv follows instead of `.python-version`.")
+        print(f"Unless that is the Python at {SYSTEM_PYTHON}, the next `uv run` or `uv sync`")
+        print("here replaces this .venv with one that has no `gi`: unset it.")
     return True
 
 
@@ -692,11 +706,12 @@ def task_worktree_create() -> dict[str, Any]:
     `gi` did not import in a worktree, and the suite failed and skipped there (#327). uv's
     `uv sync` has no option for them, and the .venv cannot be made before `git worktree
     add` makes its folder, so an action after the vendored one builds it again and syncs
-    it. Both are run with UV_PYTHON naming /usr/bin/python3, so that a shell without it
-    cannot let the sync replace what `uv venv` made, and the result is checked for the
-    system's site packages and a `gi` that imports: a check that fails fails the task, the
-    worktree kept (#605). The vendored task is kept as it is otherwise, so a change the
-    template makes to it reaches this one at the next sync.
+    it. Both are run with UV_PYTHON naming /usr/bin/python3, so that a shell that names
+    another Python cannot let the sync replace what `uv venv` made (`.python-version` names
+    the system's Python too, #657, but uv takes a shell's UV_PYTHON before the file), and the
+    result is checked for the system's site packages and a `gi` that imports: a check that
+    fails fails the task, the worktree kept (#605). The vendored task is kept as it is
+    otherwise, so a change the template makes to it reaches this one at the next sync.
 
     dodo.py installs this by name after discovery, as it does task_deps_audit.
     """

@@ -282,8 +282,7 @@ cd gnome-connection-manager
 
 Then build the environment as
 [Setup Development Environment](docs/DEVELOPING.md#setup-development-environment) says:
-from `/usr/bin/python3`, with the system's site packages, where PyGObject is, and with
-`UV_PYTHON` set so that uv keeps it there. Then:
+from `/usr/bin/python3`, with the system's site packages, where PyGObject is. Then:
 
 ```bash
 uv run doit app_launch

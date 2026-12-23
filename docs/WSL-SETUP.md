@@ -30,9 +30,8 @@ all says so. The same machine later moved to WSL 3.0.5.0, with WSLg 1.0.79 and k
 [scale probe](#setting-the-scale-on-a-high-dpi-screen) printed every monitor at scale 1, and
 `wslg.exe` and `msrdc.exe` are still in `C:\Program Files\WSL`. Every other step was last
 measured on WSL 2.7.13.0, and the Windows build was not read again.
-`wsl --list --online` also offers Ubuntu 26.04. The steps should be the same there, with
-the one difference [From a clone](#from-a-clone) describes for a clone, but GCM has not
-been tried on it.
+`wsl --list --online` also offers Ubuntu 26.04. The steps should be the same there, but
+GCM has not been tried on it.
 
 ## Before you start
 
@@ -121,7 +120,6 @@ which is what a shortcut starts. Then:
 ```bash
 git clone https://github.com/endavis/gnome-connection-manager.git ~/src/gnome-connection-manager
 cd ~/src/gnome-connection-manager
-export UV_PYTHON=/usr/bin/python3
 uv venv --system-site-packages
 uv sync
 uv run gnome-connection-manager
@@ -134,14 +132,12 @@ the README's [Configuration](../README.md#configuration) describes.
   Microsoft's WSL documentation recommends that for speed.
 - **`--system-site-packages`** lets the environment see the GTK and VTE bindings that apt
   installed. They are built for Ubuntu's own `python3` and cannot come from PyPI.
-- **`UV_PYTHON=/usr/bin/python3`** keeps `uv` on that interpreter. The repository pins
-  Python 3.12.3 in `.python-version`, which is the version Ubuntu 24.04 has, so there it
-  changes nothing. On a release whose `python3` is another version, `uv sync` and `uv run`
-  would rebuild the environment to match the pin, without the system's packages. GCM would
-  then stop at `ModuleNotFoundError: No module named 'gi'`. This was measured by building
-  the environment on Python 3.13 and running `uv sync` without the variable. With the
-  variable set, the environment stays on the interpreter it names. GCM's own tests run on
-  3.12 only.
+- **`.python-version`** names `/usr/bin/python3`, Ubuntu's own `python3`, so `uv` keeps to
+  that interpreter on any release, and a later `uv sync` or `uv run` keeps the environment.
+  A `UV_PYTHON` that your shell sets to another Python comes before the file: unset it.
+  Measured with uv 0.13.10 on Ubuntu 26.04, and `uv sync` and `uv run` on 24.04 too, but not
+  on WSL: there these steps were run with `UV_PYTHON=/usr/bin/python3` set, as they stood
+  before.
 - **To develop GCM**, not only run it, build the environment as
   [Setup Development Environment](DEVELOPING.md#setup-development-environment) says: this
   `uv sync` installs no `doit`.
@@ -151,7 +147,7 @@ To update a clone:
 ```bash
 cd ~/src/gnome-connection-manager
 git pull
-UV_PYTHON=/usr/bin/python3 uv sync
+uv sync
 ```
 
 The README's [Building a .deb instead](../README.md#building-a-deb-instead) makes a
@@ -182,8 +178,6 @@ with `chmod +x`:
 
 ```bash
 #!/bin/bash
-# GCM from its clone, on the Python that apt's GTK bindings are built for.
-export UV_PYTHON=/usr/bin/python3
 cd ~/src/gnome-connection-manager || exit 1
 exec uv run gnome-connection-manager
 ```
@@ -581,12 +575,12 @@ For a clone, end `~/bin/gcm.sh` with `exec uv run gnome-connection-manager
 
 **`ModuleNotFoundError: No module named 'gi'`**, or `'pyaes'`. A package GCM needs is not
 installed: run the install line again, which installs what is missing. In a clone, the
-environment was built without the system's packages, or on another Python. Rebuild it:
+environment was built without the system's packages, or your shell sets `UV_PYTHON` to
+another Python, which `uv run` then builds it on. Unset that, and rebuild the environment:
 
 ```bash
 cd ~/src/gnome-connection-manager
 rm -rf .venv
-export UV_PYTHON=/usr/bin/python3
 uv venv --system-site-packages
 uv sync
 ```
