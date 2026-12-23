@@ -259,8 +259,9 @@ jobs:
 
   # Builds the .deb and the .rpm as a release would, with fpm, and holds what fpm wrote
   # into them to the Makefile's recipes, which tests/test_packages.py holds the README to
-  # (#273). Nothing else builds a package, so a recipe fpm refuses would otherwise reach
-  # whoever next built one by hand.
+  # (#273), and the files they hold to the tree's (#626). Nothing else builds a package, so
+  # a recipe fpm refuses would otherwise reach whoever next built one by hand. No step here
+  # installs one: #563 decided that install tests are for a release tag, not for each PR.
   package:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -279,7 +280,7 @@ jobs:
       - name: Build the .deb and the .rpm
         run: make deb rpm
 
-      - name: Check what the packages declare
+      - name: Check what the packages declare and hold
         run: python3 tools/packages.py gnome-connection-manager_*_all.deb gnome-connection-manager-*.noarch.rpm
 
       - name: Check that apt knows every package the .deb names

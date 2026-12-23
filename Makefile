@@ -86,6 +86,8 @@ install: translate
 # writes it as given, and dpkg and apt read it as `a | b`. tools/packages.py reads the
 # recipe too (#273). Both packages require the Python that pyproject.toml's requires-python
 # names, as one quoted word, and tests/test_packages.py holds them to it (#564).
+# The ssh client is recommended, not required: GCM starts without one, and no kind of host
+# but SSH runs ssh, so a machine that has no use for SSH hosts need not carry it (#626).
 #
 # No maintainer script: dpkg's desktop-file-utils trigger updates the desktop database for
 # a file in /usr/share/applications. The postinst that ran xdg-desktop-menu left the
@@ -103,6 +105,7 @@ deb: install
 		-d expect \
 		-d python3-pyaes \
 		--deb-recommends gir1.2-gtk-vnc-2.0 \
+		--deb-recommends openssh-client \
 		--deb-suggests 'freerdp3-x11|freerdp2-x11' \
 		--deb-suggests xdg-utils \
 		--deb-suggests sshfs \
@@ -128,6 +131,7 @@ rpm: install
 		-d expect \
 		-d python3-pyaes \
 		--rpm-tag 'Recommends: gtk-vnc2' \
+		--rpm-tag 'Recommends: openssh-clients' \
 		--rpm-tag 'Suggests: freerdp' \
 		--rpm-tag 'Suggests: xdg-utils' \
 		--rpm-tag 'Suggests: fuse-sshfs' \
