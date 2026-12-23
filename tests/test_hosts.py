@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import configparser
 import io
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -1402,3 +1403,50 @@ def test_a_password_keeps_its_spaces_through_an_export_and_an_import(password: s
     )
 
     assert (imported.password, imported.unread_pass) == (password, "")
+
+
+# -- a gcm.conf of GCM 1.2.1 (#650) ------------------------------------------------------------
+
+# The key file GCM 1.2.1 wrote beside tests/fixtures/configs/gcm-1.2.1.conf, which holds the five
+# hosts of tests/helpers/write_old_export.py under the login name `tester`: both were written by
+# tests/helpers/write_old_config.py, the key at random, and made up. A gcm.conf of 1.2.1 has
+# `version = 1`, so GCM reads its hosts with `legacy=False`. Held here, and not in
+# tests/test_encryption.py, which imports from tests/test_export_import.py, which imports this.
+KEY_OF_1_2_1 = "1d8508e6cc7e30bc343178fc3ee"
+CONFIG_OF_1_2_1 = Path(__file__).parent / "fixtures" / "configs" / "gcm-1.2.1.conf"
+PASSWORDS_OF_1_2_1 = {
+    "web": "s3cret",
+    "db": "p" * 40,
+    "block": "0123456789abcdef",
+    "nas": "contraseña",
+    "none": "",
+}
+
+
+def test_a_gcm_1_2_1_config_has_its_passwords_and_is_saved_in_the_newest_format() -> None:
+    """Its AES took each block's bytes by rows, which `pyaes` read none of: each host came back
+    with no password and its text kept in `unread_pass` (#598). Now each has its password, none
+    is kept, and a save writes it as GCM does now."""
+    config = configfile.load(CONFIG_OF_1_2_1).config
+    passphrase = "tester" + KEY_OF_1_2_1
+
+    read = {
+        config.get(section, "name"): hosts.HostUtils.load_host_from_ini(
+            config, section, passphrase, legacy=False
+        )
+        for section in config.sections()
+        if section.startswith("host ")
+    }
+
+    assert {name: (host.password, host.unread_pass) for name, host in read.items()} == {
+        name: (password, "") for name, password in PASSWORDS_OF_1_2_1.items()
+    }
+    written = configparser.RawConfigParser()
+    for number, host in enumerate(read.values(), 1):
+        written.add_section(f"host {number}")
+        hosts.HostUtils.save_host_to_ini(written, f"host {number}", host, pwd=passphrase)
+    stored = {written.get(each, "name"): written.get(each, "pass") for each in written.sections()}
+    assert {name for name, text in stored.items() if not crypto.is_marked(text)} == set()
+    assert {name: crypto.decrypt(passphrase, text) for name, text in stored.items()} == (
+        PASSWORDS_OF_1_2_1
+    )

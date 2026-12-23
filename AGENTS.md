@@ -48,7 +48,7 @@ Notes for future coding agents working on Gnome Connection Manager (GCM).
   `.gcm.key` (#192). Nothing is migrated, and `resolve` creates nothing: a directory made
   before the choice would be the one chosen. Notes: its docstrings and `require_config_dir`'s.
 - `src/gnome_connection_manager/utils/crypto.py` – password encryption for stored hosts, and
-  the two older formats it must still read. OFB, not CTR: a port in CTR reads a password
+  the older formats it must still read. OFB, not CTR: a port in CTR reads a password
   shorter than 16 bytes and garbles any longer one (#206). Notes: its docstrings.
 - `src/gnome_connection_manager/utils/logpaths.py` – where a session's files go, and the cut of
   a long tab label (#190). A session's files share a number, claimed by creating one empty: an

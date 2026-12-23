@@ -7,15 +7,18 @@ commit's own `on_exportar_servidores1_activate` with its dialogs answered, so th
 is what that GCM wrote for the password `export-pw` and the five hosts in HOSTS. The suite
 never runs it: CI's checkout of the tests has no history to take the old code from.
 
-The four files in tests/fixtures/exports/ were made with it. `T` is an absolute scratch
+The seven files in tests/fixtures/exports/ were made with it. `T` is an absolute scratch
 folder, and `OFF` a command that gives the code no way to a real display, as GTK is
 imported though nothing is drawn:
 
     mkdir -p "$T/home"
-    for c in 6f77fb1 058bdd7 4a163fe 3cc0826; do mkdir "$T/$c" && git archive "$c" | tar -x -C "$T/$c"; done
+    for c in 6f77fb1 1a46e26 7c3a1a7 058bdd7 4a163fe 3cc0826; do mkdir "$T/$c" && git archive "$c" | tar -x -C "$T/$c"; done
     old() { $OFF uv run env -u XDG_CONFIG_HOME HOME="$T/home" SHELL=/bin/bash LC_ALL=C.UTF-8 \\
         python tests/helpers/write_old_export.py "$@"; }
     old "$T/6f77fb1" gnome_connection_manager xor tests/fixtures/exports/xor.ini
+    old "$T/6f77fb1" gnome_connection_manager aes tests/fixtures/exports/aes-6f77fb1.ini
+    old "$T/1a46e26" gnome_connection_manager aes tests/fixtures/exports/aes-1a46e26.ini
+    old "$T/7c3a1a7/src" gnome_connection_manager.app aes tests/fixtures/exports/aes-7c3a1a7.ini
     old "$T/058bdd7/src" gnome_connection_manager.app aes tests/fixtures/exports/aes-058bdd7.ini
     old "$T/4a163fe/src" gnome_connection_manager.app aes tests/fixtures/exports/aes-4a163fe.ini
     old "$T/3cc0826/src" gnome_connection_manager.app aes tests/fixtures/exports/v2.ini
@@ -26,6 +29,12 @@ imported though nothing is drawn:
 `xrange` and a `base64` that takes text, and every text goes in as the bytes Python 2 held,
 one character to a byte. The XOR file has no random part, so a second run gives the same
 bytes.
+
+aes-6f77fb1.ini, aes-1a46e26.ini and aes-7c3a1a7.ini are the AES of 1.2.0, of 1.2.1 (1a46e26)
+and of a build of 2025-11 before 058bdd7 (7c3a1a7): each had a pyAES of its own, which took a
+block's bytes by rows, and GCM reads what they wrote now (#650). Each has IVs of its own, so a
+second run gives other bytes: keep the files, which tests/test_export_import.py reads, as they
+are. write_old_config.py, beside this file, writes the gcm.conf of 1.2.1 in the same way.
 """
 
 from __future__ import annotations
