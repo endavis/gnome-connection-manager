@@ -8,6 +8,10 @@ one.
 `start` runs the real `Wmain.__init__` as far as the key file and gcm.conf, and `save` the real
 `writeConfig`, through `try_save`. Calling `start` again is the start after a GCM that was
 killed. The last test runs the real GcmApplication, four times, each in a process of its own.
+
+This file is what `app.py` does with the key file: its globals, its start and its saves. The
+key file's own code, `utils/keyfile.py`, is tested without GTK, a name with one underscore
+fewer, in `tests/test_keyfile.py`.
 """
 
 from __future__ import annotations
@@ -474,6 +478,79 @@ def test_a_save_makes_the_key_that_the_start_could_not(
 
     assert save(app) is None
     assert decrypted_with_the_key(app, list(saved_passwords(path).values())) == PASSWORDS
+
+
+def test_a_file_without_a_key_that_turns_up_leaves_the_key_to_the_next_save(
+    app: types.ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An empty key file turns up between a save's look for one and its `os.link`, which is
+    patched to put it there. The link finds the name in use and the file is read, as one that
+    gives a key is, and this one gives none. So the save fails with the link's error and
+    gcm.conf as it was, nothing is written into the file, and `key_missing` stays set: no
+    password is stored under a key the key file does not hold. Once the file is gone the next
+    save makes the key."""
+    path = write_conf(app, [crypto.encrypt(LOGIN, each) for each in PASSWORDS])
+    before = path.read_bytes()
+    key = Path(app.KEY_FILE)
+    with monkeypatch.context() as disk:
+        disk.setattr(app.tempfile, "mkstemp", full)
+        assert passwords(start(app, monkeypatch)) == PASSWORDS
+    assert (app.key_missing, app.enc_passwd, app.key_problem) == (True, "", "")
+    assert beside(app) == ["gcm.conf"]
+
+    link = os.link
+    refused: list[OSError] = []
+
+    def turns_up(*args: Any, **kwargs: Any) -> None:
+        key.write_text("")
+        try:
+            link(*args, **kwargs)
+        except OSError as error:
+            refused.append(error)
+            raise
+
+    with monkeypatch.context() as between:
+        between.setattr(os, "link", turns_up)
+        failure = save(app)
+
+    [error] = refused
+    assert isinstance(error, FileExistsError)
+    assert failure == f"{app.CONFIG_FILE}\n{error}"
+    assert (app.key_missing, app.enc_passwd, app.key_problem) == (True, "", "")
+    assert path.read_bytes() == before
+    assert key.read_bytes() == b""
+    assert beside(app) == [".gcm.key", "gcm.conf"]
+
+    key.unlink()
+    assert save(app) is None
+    assert (app.key_missing, app.key_problem) == (False, "")
+    assert key.read_text() == app.enc_passwd
+    assert len(app.enc_passwd) == 32 and app.enc_passwd.startswith("aes-")
+    assert beside(app) == [".gcm.key", "gcm.conf"]
+    assert decrypted_with_the_key(app, list(saved_passwords(path).values())) == PASSWORDS
+
+
+@pytest.mark.parametrize(
+    "held",
+    [(KEY, False, ""), ("", True, ""), ("", False, "The file is empty")],
+    ids=["a key", "no key file", "a key file that gives no key"],
+)
+def test_a_key_that_cannot_be_made_leaves_the_key_missing_whatever_was_held(
+    app: types.ModuleType, held: tuple[str, bool, str]
+) -> None:
+    """A file that gives no key is in the way, so `initialise_encyption_key` raises. Whichever
+    of the three globals held something when it was called, they say afterwards that the key is
+    missing and nothing else: the next save tries again, and the file is as it was."""
+    key = Path(app.KEY_FILE)
+    key.write_text("")
+    app.enc_passwd, app.key_missing, app.key_problem = held
+
+    with pytest.raises(FileExistsError):
+        app.initialise_encyption_key()
+
+    assert (app.enc_passwd, app.key_missing, app.key_problem) == ("", True, "")
+    assert beside(app) == [".gcm.key"]
+    assert key.read_bytes() == b""
 
 
 # -- the whole of it, in processes of their own ---------------------------------------------

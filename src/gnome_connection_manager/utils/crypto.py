@@ -46,11 +46,11 @@ is tested directly rather than through the `gi` stub in tests/conftest.py. That
 matters more here than elsewhere: the stub once hid the legacy XOR path failing
 outright on Python 3 (#141).
 
-`app.py` owns what is left out: the key file, the passphrase it holds, and the
-`conf.VERSION` check that decides whether a value of gcm.conf is legacy. That number is of
-the gcm.conf GCM started from, so it says nothing of an export, whose own texts do:
-`export_is_legacy` reads its `[gcm]` text, and `is_marked` tells a host's text of the newest
-format from the others (#601).
+`app.py` owns what is left out: the passphrase it holds, read from the key file by
+`utils/keyfile.py`, and the `conf.VERSION` check that decides whether a value of gcm.conf is
+legacy. That number is of the gcm.conf GCM started from, so it says nothing of an export, whose
+own texts do: `export_is_legacy` reads its `[gcm]` text, and `is_marked` tells a host's text of
+the newest format from the others (#601).
 """
 
 from __future__ import annotations

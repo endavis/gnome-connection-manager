@@ -14,7 +14,7 @@ Notes for future coding agents working on Gnome Connection Manager (GCM).
 
 ## Repository Map
 - `src/gnome_connection_manager/app.py` – the configuration (class `conf`), the windows and
-  the application (`Wmain`, `Whost`, `Wconfig`, `GcmApplication`), the key file and VTE. Large
+  the application (`Wmain`, `Whost`, `Wconfig`, `GcmApplication`), the key in use and VTE. Large
   by design: only pure logic comes out of it, into `utils/`. Notes: its module docstring.
 - `src/gnome_connection_manager/main.py` and `src/gnome_connection_manager/__main__.py` –
   entry points (`doit app_launch` uses these).
@@ -47,6 +47,8 @@ Notes for future coding agents working on Gnome Connection Manager (GCM).
 - `src/gnome_connection_manager/utils/configpaths.py` – which directory holds `gcm.conf` and
   `.gcm.key` (#192). Nothing is migrated, and `resolve` creates nothing: a directory made
   before the choice would be the one chosen. Notes: its docstrings and `require_config_dir`'s.
+- `src/gnome_connection_manager/utils/keyfile.py`, `src/gnome_connection_manager/utils/store.py` –
+  the key file, and gcm.conf's options as data (#629), with no `gi` and no global of `app.py`.
 - `src/gnome_connection_manager/utils/crypto.py` – password encryption for stored hosts, and
   the older formats it must still read. OFB, not CTR: a port in CTR reads a password
   shorter than 16 bytes and garbles any longer one (#206). Notes: its docstrings.
@@ -327,17 +329,15 @@ flakiness unless asked.
   `DISPLAY` alone does not keep it off (`docs/PROBING.md`); `:0` is for the real compositor.
 
 ## Configuration & Data Flow
-- User data lives in `~/.config/gcm/`, or in `~/.gcm/` where that was already there --
-  `src/gnome_connection_manager/utils/configpaths.py` decides which, and nothing is
-  migrated. `gcm.conf` (INI) holds options, window state, shortcuts, and
+- User data lives in `~/.config/gcm/`, or in `~/.gcm/` where that was already there
+  (`configpaths.resolve`). `gcm.conf` (INI) holds options, window state, shortcuts, and
   serialized `Host` entries (`HostUtils.load_host_from_ini` / `HostUtils.save_host_to_ini`).
-  It is read through `configfile.load`, never `cp.read`, and a save starts from it rather
-  than from nothing -- see the module entry above.
-- `.gcm.key` stores the per-user passphrase used by `pyaes`. `load_encryption_key` and
-  `initialise_encyption_key` manage it; respect permissions (0600).
-- Configuration defaults live in the `conf` class in `app.py`. Every stored option is
-  listed in `CONFIG_OPTIONS`; keep it in step with the defaults and with `writeConfig`,
-  which has structural tests enforcing both directions.
+  A save starts from the file, read through `configfile.load`, not from nothing.
+- `.gcm.key` stores the per-user passphrase used by `pyaes`, mode 0600. `load_encryption_key` and
+  `initialise_encyption_key` read and make it through `keyfile`.
+- Defaults live in the `conf` class in `app.py`. Every stored option is listed in the store's
+  `CONFIG_OPTIONS`; keep it in step with the defaults and with `options_written`, which
+  structural tests enforce both ways.
 - Terminal commands and their default keys live in `SHORTCUT_DEFAULTS`, and
   `TERMINAL_ACTIONS` maps them to application actions. Accelerators are derived
   from the user's config rather than hardcoded — a fixed accelerator shadows the configured
@@ -492,7 +492,7 @@ a name in a library's API, has nothing to apply to here.
   message's type as its icon, a no-entry sign for an error. Say that something worked, or
   that there was nothing to do, with `msginfo`, which draws it as information.
 - When adding UI controls or config fields, keep these in sync: defaults (`conf`),
-  `CONFIG_OPTIONS`, `writeConfig`, glade widgets, the preferences dialog, menus, export/import,
+  `CONFIG_OPTIONS`, `options_written`, glade widgets, the preferences dialog, menus, export/import,
   and translations. `docs/TERMINAL-USAGE.md` names a setting by the label Preferences draws
   for it, and `tests/test_docs.py` fails when the two part, so relabelling a control means
   changing the guide too. A setting Preferences decides for a console belongs in
