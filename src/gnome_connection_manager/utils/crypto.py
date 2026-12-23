@@ -15,7 +15,10 @@ matters more here than elsewhere: the stub once hid the legacy XOR path failing
 outright on Python 3 (#141).
 
 `app.py` owns what is left out: the key file, the passphrase it holds, and the
-`conf.VERSION` check that decides whether a value is legacy.
+`conf.VERSION` check that decides whether a value of gcm.conf is legacy. That number is of
+the gcm.conf GCM started from, so it says nothing of an export, whose own texts do:
+`export_is_legacy` reads its `[gcm]` text, and `is_marked` tells a host's text of the newest
+format from the others (#601).
 """
 
 from __future__ import annotations
@@ -78,7 +81,7 @@ def decrypt_old(passw: str, string: str) -> str:
     and whose rest would read as garbage: measured, a password of 16 to 31 characters did.
     `decrypt` raises `DecryptionError` for all three.
     """
-    if string.startswith(_KDF_PREFIX):
+    if is_marked(string):
         raise DecryptionError
     plaintext = xor(passw, base64.b64decode(string))
     try:
@@ -94,6 +97,15 @@ def decrypt_old(passw: str, string: str) -> str:
 _KDF_PREFIX = "v2$"
 _KDF_ITERATIONS = 600_000
 _KDF_SALT_BYTES = 16
+
+
+def is_marked(string: str) -> bool:
+    """Whether a stored text is of the newest format, by its prefix.
+
+    The prefix has a `$`, which no base64 text has, so no text of another format begins with it.
+    """
+    return string.startswith(_KDF_PREFIX)
+
 
 # One salt per process rather than per value. The secret is identical for every host, so a
 # per-value salt buys nothing against the threat here -- someone who has taken both
@@ -212,7 +224,7 @@ def decrypt(passw: str, string: str, legacy: bool = False) -> str:
     with contextlib.suppress(Exception):
         if legacy:
             return decrypt_old(passw, string)
-        if string.startswith(_KDF_PREFIX):
+        if is_marked(string):
             data = base64.b64decode(string[len(_KDF_PREFIX) :])
             # A value with no whole block after its salt and IV has no padding either, so
             # the bound only spares a key derivation (#337).
@@ -238,4 +250,20 @@ def decrypt(passw: str, string: str, legacy: bool = False) -> str:
             stream_block = next(keystream)
             plaintext.extend(bytes(b ^ s for b, s in zip(block, stream_block, strict=True)))
         return _pkcs7_unpad(bytes(plaintext)).decode("utf-8")
+    raise DecryptionError
+
+
+def export_is_legacy(passw: str, check: str) -> bool:
+    """Whether an export is XOR's, by `check`, the text its `[gcm]` section holds.
+
+    The export's password backwards was encrypted with the password, in the format that wrote
+    the export, so each format is tried and counts only where it reads `check` as that. False
+    is both of AES, which `decrypt` tells apart by the prefix, tried first; True is XOR. Not
+    `conf.VERSION`, which is of the gcm.conf GCM started from and says nothing of the export
+    (#601). Raises `DecryptionError` where no format does: the password is not the export's.
+    """
+    for legacy in (False, True):
+        with contextlib.suppress(DecryptionError):
+            if decrypt(passw, check, legacy=legacy) == passw[::-1]:
+                return legacy
     raise DecryptionError

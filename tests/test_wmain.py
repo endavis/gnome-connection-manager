@@ -1206,6 +1206,8 @@ def test_importar_servidores_loads_hosts(monkeypatch, tmp_path, app_module):
     wmain.wMain = object()
     called = {"update": 0}
     wmain.updateTree = lambda: called.__setitem__("update", called["update"] + 1)
+    # The import saves (#654). Not for real here: tests/test_export_import.py does.
+    wmain.writeConfig = lambda: None
 
     monkeypatch.setattr(app_module, "groups", {})
     monkeypatch.setattr(
@@ -7365,6 +7367,9 @@ def export_then_import(monkeypatch, tmp_path, app_module, exported_hosts, mangle
     importer.window = object()
     importer.wMain = object()
     importer.updateTree = draw or (lambda: None)
+    # The import saves (#654), but not for real: that files the hosts in the folder tree, and
+    # one of these tests is that the tree is still empty after the import.
+    importer.writeConfig = lambda: None
     monkeypatch.setattr(app_module, "groups", {})
     importer.on_importar_servidores1_activate(None)
 
@@ -7567,6 +7572,7 @@ def exchange(app_module: types.ModuleType, monkeypatch: pytest.MonkeyPatch) -> A
     wmain = object.__new__(app_module.Wmain)
     wmain.window = wmain.wMain = object()
     wmain.updateTree = lambda: None
+    wmain.writeConfig = lambda: None
     wmain.said = []
     monkeypatch.setattr(app_module, "msgbox", lambda text, *_args: wmain.said.append(text))
 

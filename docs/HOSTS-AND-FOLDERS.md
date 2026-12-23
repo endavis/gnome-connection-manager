@@ -113,7 +113,8 @@ and so can a file you import. So can two folders of one name side by side, which
 into one as it reads the file, with the hosts of both. Then the first of those hosts in
 the file keeps the name, and GCM renames each later one: *name (2)*, *name (3)* and so on,
 taking a number no host in the folder has. It lists the hosts it renamed, once the window
-is up for `gcm.conf` and straight after an import, and saves the new names with your hosts.
+is up for `gcm.conf` and straight after an import, and saves the new names with your hosts,
+at once after an import.
 
 A renamed host goes by its new name from then on: wherever `{name}` is filled in for it,
 its tabs' names among them, and for the folder it mounts at over SSHFS. Its session logs go in a
@@ -124,7 +125,12 @@ folder of the new name, and its earlier logs stay where they were.
 **Export Hosts** writes every host and the folder tree to a file, asking for a password
 that the stored host passwords are encrypted with. **Import Hosts** asks for the same
 password and then **replaces your entire server list** with what the file holds — it is
-not a merge, and GCM confirms before doing it.
+not a merge, and GCM confirms before doing it. The import is saved at once, so the list it
+replaces is gone from `gcm.conf` too: export the old list first if you may want it back.
+
+An export imports into any GCM, one just installed included, whatever that GCM started
+from, and so does an export from an older GCM. The exception is 1.2.0 and 1.2.1, for whose
+exports GCM says **Invalid password** even when the password is right.
 
 An exported file carries the ids that were minted on the machine it came from. Importing
 it brings them along, and GCM repairs any that collide with each other, so a file merged

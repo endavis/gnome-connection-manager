@@ -1408,9 +1408,9 @@ in the same way.
 
 ### When GCM cannot save its configuration
 
-GCM saves `gcm.conf` when you add, change, move or delete a host or a folder, and at **OK** in
-Preferences. Where it cannot, as on a full disk or in a folder it may not write to, it says
-so, with the file and the reason:
+GCM saves `gcm.conf` when you add, change, move or delete a host or a folder, when you import
+hosts, and at **OK** in Preferences. Where it cannot, as on a full disk or in a folder it may
+not write to, it says so, with the file and the reason:
 
 > **GCM could not save its configuration.**
 >

@@ -170,6 +170,24 @@ the git log.
   `tests/test_host_files.py` look for before they skip. They still skip there, as mutmut's
   process has no real `gi`, so this removes a missing package as the reason for a skip and
   changes no result (#624).
+- **Importing an export no longer refuses the right password on a GCM just installed.** The
+  import took an export for XOR where `conf.VERSION` was 0 and for AES otherwise. That number is
+  the version of the `gcm.conf` GCM started from, so it is 0 where GCM started with none, and a
+  save leaves it as it is. A GCM just installed said **Invalid password** to every export from a
+  GCM in use, and a GCM in use said it to an export in the XOR format, which GCM wrote before
+  AES. The import now reads the export itself. Its `[gcm]` text says which format wrote it, the
+  newest by its `v2$` prefix, then AES without one, then XOR, each counting only where it reads
+  the password backwards, and a host's password in the newest format is read by its prefix
+  wherever it is. An export of any of those formats imports into any GCM, whatever that GCM
+  started from. An export from GCM 1.2.0 or 1.2.1, whose format GCM cannot read (#650), says
+  **Invalid password** still (#601).
+- **An import is saved as soon as it is made.** **Import Hosts** replaced the list in the
+  window and saved nothing, so it reached `gcm.conf` with the next change to a host or a
+  folder, or when GCM closed. GCM killed or crashed before either, or a computer that lost its
+  power, brought back the list as it had been. The import is now saved once it is complete and
+  the hosts that repeat a name are renamed, before the messages it may show about those and
+  about passwords it could not read, which wait to be answered. Where the save fails, GCM says
+  so first, as it does for any other change (#654).
 
 ## [2.3.0] - 2026-11-09
 

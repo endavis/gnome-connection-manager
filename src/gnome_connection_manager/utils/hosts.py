@@ -8,7 +8,8 @@ Pure by design, so it is tested directly rather than through the `gi` stub in
 tests/conftest.py (#138). Two things stayed in app.py to make that possible, and both
 are now arguments rather than hidden defaults: the passphrase, which `get_password()`
 derives from a module global, and whether a stored value predates the v2 format, which
-is `conf.VERSION`.
+for gcm.conf is `conf.VERSION`. An export says it for itself, by its own texts, and
+`load_host_from_export` reads a host out of one (#601).
 
 Keep `Host.clone`, `save_host_to_ini`, the `Whost` dialogs and import/export in step:
 adding an attribute means touching all four. A connection type's own settings touch none
@@ -276,6 +277,8 @@ class HostUtils:
 
         They used to be defaulted here from `get_password()` and `conf.VERSION`, both of
         which live in app.py -- the two couplings that kept this out of utils/ (#138).
+        `conf.VERSION` speaks for gcm.conf, whose hosts these are: an export's are read by
+        `load_host_from_export`.
         """
         group = cp.get(section, "group")
         name = cp.get(section, "name")
@@ -362,6 +365,22 @@ class HostUtils:
         h.tab_color = HostUtils.get_val(cp, section, "tab-color", "")
         h.unread_pass = unread
         return h
+
+    @staticmethod
+    def load_host_from_export(
+        cp: configparser.RawConfigParser, section: str, pwd: str, *, legacy: bool
+    ) -> Host:
+        """Read one host out of an export. `pwd` is the export's password, and `legacy` what
+        its own text says, from `crypto.export_is_legacy` (#601).
+
+        A password in the newest format is read by its prefix, which says what it is whatever
+        the rest of the export holds: a file joined by hand from two exports of one password,
+        one of them XOR, has both. Any other text is read by `legacy`. A text `pwd` does not
+        read is kept as it is, and named, as `load_host_from_ini` does (#598).
+        """
+        marked = crypto.is_marked(cp.get(section, "pass", fallback=""))
+        host: Host = HostUtils.load_host_from_ini(cp, section, pwd, legacy=legacy and not marked)
+        return host
 
     @staticmethod
     def save_host_to_ini(cp, section, host, pwd, *, keep_unread: bool = True):

@@ -26,10 +26,13 @@ repos:
         stages: [pre-commit]
         # The glade file and the .po catalogs are translation sources: a trailing space
         # inside a translatable string is part of the msgid, and stripping it silently
-        # detaches the widget from every translation of it.
-        exclude: ^(data/ui/.*\.glade|lang/.*\.po)$
+        # detaches the widget from every translation of it. The exports under
+        # tests/fixtures/exports/ are what older GCMs wrote, kept as they were written.
+        exclude: ^(data/ui/.*\.glade|lang/.*\.po|tests/fixtures/exports/.*)$
       - id: end-of-file-fixer
         stages: [pre-commit]
+        # As above: the fixtures are byte for byte what an older GCM wrote.
+        exclude: ^tests/fixtures/exports/
       - id: check-yaml
         stages: [pre-commit]
       - id: check-added-large-files
