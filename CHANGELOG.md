@@ -266,6 +266,19 @@ the git log.
   edit, a save, **Duplicate Host**, an export and an import, whatever connection type you
   choose. A change of type still drops the settings of the type the host had, such as an RDP
   host's **Size** (#635).
+- **Donate no longer freezes GCM, and says when it cannot open the page.** It wrote a form that
+  posts itself to PayPal into a temporary file, never deleted, and ran `/usr/bin/xdg-open` on it,
+  waiting for it on the main loop, so GCM was frozen for as long as `xdg-open` ran; where
+  `/usr/bin/xdg-open` was missing it showed nothing. It now opens PayPal's page through the call a
+  link in a console goes through, which does not wait and shows a message when `xdg-open` is
+  missing or fails. The page is for the same saved button, `hosted_button_id` 10257762, at the
+  same address, `https://www.paypal.com/cgi-bin/webscr`, with the same `cmd`; it is now the link
+  PayPal's Button Manager guide gives for a saved button, so no temporary file is made (#617).
+- The server tree's tooltip is no longer empty for a host with `&` or `<` in its name, type, user,
+  address or description. They went into Pango markup as typed, so GTK refused the markup, drew an
+  empty tooltip and warned on stderr. Each is escaped now, as the mount line in the tooltip always
+  was, and the tooltip shows them as typed. The other places `app.py` builds markup from a host's,
+  folder's, snippet's or tab's text already escaped it (#620).
 
 ## [2.3.0] - 2026-11-09
 
