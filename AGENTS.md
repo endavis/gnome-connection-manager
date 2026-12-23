@@ -387,8 +387,8 @@ flakiness unless asked.
 - Spawning changes shape when `osc52-clipboard` or `raw-session-log` is on: the command is
   wrapped so it runs under `relay.py`. With both off the spawn path is byte-for-byte what it
   was, which is the property that keeps the default safe. There are tests asserting it.
-- Password handling flows through `encrypt`/`decrypt` (`pyaes`, with a legacy XOR fallback).
-  Changes must stay backward compatible by honoring `conf.VERSION`.
+- Passwords go through `encrypt`/`decrypt` (`pyaes`, with a legacy XOR fallback). Honor
+  `conf.VERSION` for gcm.conf, and an export's own texts for an export.
 - Diagnostic logging goes to stderr via Python's `logging`. `GCM_LOG_LEVEL` (e.g. `DEBUG`) sets
   verbosity; `GCM_TRACE=drag,menu,keys,actions,links,config,notifications` apart from it traces areas (`docs/DEVELOPING.md`).
 

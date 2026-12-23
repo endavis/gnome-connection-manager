@@ -333,3 +333,92 @@ def test_xor_does_not_read_a_text_of_the_newest_format() -> None:
 
     with pytest.raises(crypto.DecryptionError):
         crypto.decrypt("pw", stored, legacy=True)
+
+
+# -- the format of an export, from its own texts (#601) -------------------------------------
+
+
+def test_a_text_is_marked_by_the_prefix_of_the_newest_format() -> None:
+    """The one mark the other formats cannot hold: base64 has no `$`."""
+    assert crypto.is_marked(crypto.encrypt("pw", "secret"))
+    assert not crypto.is_marked(_legacy_ciphertext("pw", "secret"))
+    assert not crypto.is_marked(crypto.encrypt_old("pw", "secret"))
+    assert not crypto.is_marked("")
+    assert not crypto.is_marked("x" + crypto._KDF_PREFIX)
+
+
+# What an export holds for its password, by the format that wrote it, and whether that is XOR.
+EXPORTS = {
+    "v2$": (lambda password: crypto.encrypt(password, password[::-1]), False),
+    "AES without a prefix": (lambda password: _legacy_ciphertext(password, password[::-1]), False),
+    "XOR": (lambda password: crypto.encrypt_old(password, password[::-1]), True),
+}
+
+
+@pytest.mark.parametrize("export", EXPORTS)
+def test_an_export_is_read_by_the_format_its_own_text_shows(export: str) -> None:
+    write, legacy = EXPORTS[export]
+
+    assert crypto.export_is_legacy("export-pw", write("export-pw")) is legacy
+
+
+@pytest.mark.parametrize("length", [16, 32, 48])
+def test_an_xor_export_is_xor_at_each_length_an_aes_text_has(length: int) -> None:
+    """XOR's text is as long as the password, and AES's is its IV and whole blocks, 32, 48
+    and on. So a password of 32 or 48 bytes makes a text AES may read, and one of 16 the
+    longest `decrypt` refuses without reading."""
+    password = ("0123456789abcdefghijklmnopqrstuvwxyz" * 2)[:length]
+    check = crypto.encrypt_old(password, password[::-1])
+
+    assert len(base64.b64decode(check)) == length
+    assert crypto.export_is_legacy(password, check) is True
+
+
+@pytest.mark.parametrize("given", ["another", ""], ids=["another password", "no password"])
+@pytest.mark.parametrize("export", EXPORTS)
+def test_a_password_that_is_not_the_exports_is_refused_in_every_format(
+    export: str, given: str
+) -> None:
+    """A format counts only where its reading is the password backwards, so a text that
+    reads as something else under one format is not taken for the other's."""
+    write, _legacy = EXPORTS[export]
+
+    with pytest.raises(crypto.DecryptionError):
+        crypto.export_is_legacy(given, write("export-pw"))
+
+
+def test_an_export_made_with_no_password_opens_with_none() -> None:
+    """XOR wrote no text for an empty key, so its check is empty, and nothing else's is."""
+    assert crypto.encrypt_old("", "") == ""
+
+    assert crypto.export_is_legacy("", crypto.encrypt("", "")) is False
+    assert crypto.export_is_legacy("", _legacy_ciphertext("", "")) is False
+    assert crypto.export_is_legacy("", "") is False
+
+
+def test_an_empty_check_is_no_check_of_a_password() -> None:
+    with pytest.raises(crypto.DecryptionError):
+        crypto.export_is_legacy("pw", "")
+
+
+@pytest.mark.parametrize("check", ["not base64!", crypto._KDF_PREFIX + "not base64!"])
+def test_a_check_that_is_not_base64_is_refused(check: str) -> None:
+    with pytest.raises(crypto.DecryptionError):
+        crypto.export_is_legacy("pw", check)
+
+
+@pytest.mark.parametrize("export", EXPORTS)
+def test_a_refused_export_quotes_nothing(export: str, caplog: pytest.LogCaptureFixture) -> None:
+    """As `decrypt`'s: the password and the text are what a message or a log could quote."""
+    write, _legacy = EXPORTS[export]
+
+    with (
+        caplog.at_level("DEBUG", logger="gnome_connection_manager"),
+        pytest.raises(crypto.DecryptionError) as caught,
+    ):
+        crypto.export_is_legacy("another", write("export-pw"))
+
+    error = caught.value
+    assert (error.args, error.__cause__, error.__context__) == ((), None, None)
+    assert not isinstance(error, ValueError)
+    assert caplog.records == []

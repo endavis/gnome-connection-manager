@@ -1203,3 +1203,66 @@ def test_an_export_gets_no_password_where_one_could_not_be_read() -> None:
     assert pass_written(host, keep_unread=False) == ""
     host.password = "typed"
     assert crypto.decrypt("secret", pass_written(host, keep_unread=False)) == "typed"
+
+
+# -- a host read out of an export (#601) ---------------------------------------
+
+
+def exported_host(stored: str, *, legacy: bool) -> hosts.Host:
+    """The host an export of the password `export-pw` holds `stored` for, as an import reads it."""
+    config = configparser.RawConfigParser()
+    config.add_section("host 1")
+    for option, value in (
+        ("group", "ops"),
+        ("name", "web"),
+        ("host", "web.example.com"),
+        ("user", "root"),
+        ("pass", stored),
+    ):
+        config.set("host 1", option, value)
+    return hosts.HostUtils.load_host_from_export(config, "host 1", "export-pw", legacy=legacy)
+
+
+def test_an_xor_export_has_its_passwords_read_as_xor() -> None:
+    host = exported_host(crypto.encrypt_old("export-pw", "s3cret"), legacy=True)
+
+    assert (host.name, host.password, host.unread_pass) == ("web", "s3cret", "")
+
+
+def test_an_export_that_is_not_xor_has_its_passwords_read_as_aes() -> None:
+    host = exported_host(crypto.encrypt("export-pw", "s3cret"), legacy=False)
+
+    assert (host.password, host.unread_pass) == ("s3cret", "")
+
+
+def test_an_xor_text_in_an_export_that_is_not_xor_is_kept_and_named() -> None:
+    stored = crypto.encrypt_old("export-pw", "s3cret")
+
+    host = exported_host(stored, legacy=False)
+
+    assert (host.password, host.unread_pass) == ("", stored)
+
+
+def test_a_text_of_the_newest_format_in_an_xor_export_is_read_by_its_prefix() -> None:
+    """A file joined by hand from two exports with one password. `load_host_from_ini` takes
+    its `legacy` as it is, and then refuses the text."""
+    stored = crypto.encrypt("export-pw", "s3cret")
+
+    host = exported_host(stored, legacy=True)
+
+    assert (host.password, host.unread_pass) == ("s3cret", "")
+    config = configparser.RawConfigParser()
+    config.add_section("host 1")
+    for option in ("group", "name", "host", "user"):
+        config.set("host 1", option, "x")
+    config.set("host 1", "pass", stored)
+    refused = hosts.HostUtils.load_host_from_ini(config, "host 1", "export-pw", legacy=True)
+    assert (refused.password, refused.unread_pass) == ("", stored)
+
+
+def test_a_text_of_the_newest_format_under_another_password_is_kept_and_named() -> None:
+    stored = crypto.encrypt("another", "s3cret")
+
+    host = exported_host(stored, legacy=True)
+
+    assert (host.password, host.unread_pass) == ("", stored)

@@ -1166,6 +1166,9 @@ class conf:  # noqa: N801  # a settings namespace, referenced as conf.X througho
     LOG_PATH = CONFIG_DIR + "/logs"
     SHOW_TOOLBAR = True
     SHOW_PANEL = True
+    # The version of the gcm.conf GCM started from, 0 where it had none, and as it was read it
+    # stays while GCM runs: a save writes the newest and leaves this alone (#601). So it says
+    # how to read that file's passwords, and never an export's, whose own texts say it.
     VERSION = 0
     UPDATE_TITLE = 0
     # A status bar under each window's consoles, giving the whole title of the tab shown
@@ -3004,6 +3007,10 @@ def decrypt(passw: str, string: str) -> str:
     The `conf.VERSION` read lives here rather than in utils.crypto so that nothing in
     that module has to know about configuration. A text it cannot read raises
     `crypto.DecryptionError` (#598).
+
+    For a text of the gcm.conf GCM started from, which `conf.VERSION` describes, and never for
+    an export's: the import reads an export by what the export holds, as
+    `crypto.export_is_legacy` and `HostUtils.load_host_from_export` say (#601).
     """
     return crypto.decrypt(passw, string, legacy=conf.VERSION == 0)
 
@@ -8853,10 +8860,10 @@ class Wmain(GladeComponent):
 
                 # validar el pass
                 try:
-                    s = decrypt(password, cp.get("gcm", "gcm"))
+                    # By the export's own text: conf.VERSION is of the gcm.conf GCM started
+                    # from, and says nothing of this file (#601).
+                    legacy = crypto.export_is_legacy(password, cp.get("gcm", "gcm"))
                 except crypto.DecryptionError:
-                    s = None
-                if s != password[::-1]:
                     msgbox(_("Invalid password"))
                     return
 
@@ -8871,9 +8878,7 @@ class Wmain(GladeComponent):
                 for section in cp.sections():
                     if not section.startswith("host "):
                         continue
-                    host = HostUtils.load_host_from_ini(
-                        cp, section, password, legacy=conf.VERSION == 0
-                    )
+                    host = HostUtils.load_host_from_export(cp, section, password, legacy=legacy)
 
                     if host.group not in grupos:
                         grupos[host.group] = []
@@ -8908,6 +8913,10 @@ class Wmain(GladeComponent):
             renamed = HostUtils.ensure_unique_names(imported)
             if renamed:
                 self.updateTree()
+            # Complete now, and saved before the messages below, which wait to be answered: GCM
+            # killed meanwhile lost the import (#654).
+            save_changes(self)
+            if renamed:
                 self.report_renamed_hosts(renamed)
             # A file merged by hand from two exports holds passwords encrypted with each's.
             self.report_unread_passwords(imported=True)

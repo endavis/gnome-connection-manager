@@ -160,7 +160,9 @@ def test_the_remaining_crypto_callers_still_resolve_through_app(app_module):
     calls `crypto.encrypt` / `crypto.decrypt` module-qualified, so `crypto` is its patch
     point, not `app`. This test caught that move: it failed the moment the class left,
     which is what it is for. What remains are Wmain's import/export paths, which still
-    resolve `encrypt` / `decrypt` through app's globals.
+    resolve their crypto through app's globals: the export `encrypt`, and the import
+    `crypto`, where it reads the export by its own texts and no longer through `decrypt`
+    (#601).
     """
     callers = (
         app_module.Wmain.on_importar_servidores1_activate,
