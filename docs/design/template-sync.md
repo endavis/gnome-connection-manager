@@ -100,16 +100,15 @@ What else it settles:
   (endavis/pyproject-template#1517). `is_excluded` tries both paths.
 - **The values come from GCM's files, bar one.** The name, description, first author and repository
   URL in `pyproject.toml`, and the project name that `mkdocs.yml` holds, replace the template's
-  placeholders in the copy. Change one of them, and run the task. The security address is
-  `maintainer_email` in `.config/pyproject_template/configured.toml`, because the check reads it
-  off `.github/SECURITY.md` otherwise, and that page has no address (#627). Measured on a scratch
-  copy of the tree with the address gone from the page: without the file the value falls to the
-  first maintainer's address in `pyproject.toml`, a noreply address, the configured copies of
-  `.github/SECURITY.md` and `.github/CODE_OF_CONDUCT.md` carry it, and `doit template_record`
-  rewrites the ids of those two files and no others. With the file it is the template's own
-  placeholder, `security@example.com`, as GCM has no address to put there, and no id changes. A
-  file holding that one value is enough, as every other is still read from GCM's files.
-  `tests/test_template_record.py` holds the pin.
+  placeholders in the copy. Change one of them, and run the task. The contact address is
+  `maintainer_email` in `.config/pyproject_template/configured.toml`, the address the code of
+  conduct names (#694), because the check reads it off `.github/SECURITY.md` otherwise, and that
+  page has no address (#627). Measured on a scratch copy of the tree with the address gone from
+  the page: without the file the value falls to the first maintainer's address in
+  `pyproject.toml`, a noreply address, the configured copies of `.github/SECURITY.md` and
+  `.github/CODE_OF_CONDUCT.md` carry it, and `doit template_record` rewrites the ids of those two
+  files and no others. A file holding that one value is enough, as every other is still read from
+  GCM's files. `tests/test_template_record.py` holds it to the page.
 - **The executable bit is not compared.** `tools/pyproject_template/manage.py` has it in the
   template and not here, and an id says nothing of it.
 - **A folder or a link where the template has a file counts as no file.** It is not followed, so an

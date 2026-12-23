@@ -74,6 +74,10 @@ the git log.
   reporting is on. Where the button is missing, the reader is told to open an issue that asks for
   a private way to talk and says nothing about the problem. A test fails on a placeholder address
   in the page, and on a version in its Supported Versions section that GCM lacks (#627).
+- **The security policy, the code of conduct and the page for a new issue are now about GCM.**
+  The policy says how to keep your stored passwords safe and what GCM protects, where it had the
+  template's advice on production systems, and a report gets a first reply within 7 days. The
+  code of conduct names a contact, and the page for a new issue has no dead link (#694).
 - **The `.deb` and the `.rpm` now recommend an ssh client, and the install line installs it with
   GCM.** GCM runs `/usr/bin/ssh` for an SSH host, and neither package named a client, so a
   minimal system had none. The `.deb` recommends `openssh-client` and the `.rpm`

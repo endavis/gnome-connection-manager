@@ -530,7 +530,7 @@ templates in `.github/`, and `tools/hooks/ai/` refuses the raw commands (#119). 
 - **A security review's findings stay private until fixed.** Fix those that belong to the
   change at hand. Never put an unfixed one in a public issue, PR, comment or commit
   message: file each as a private draft security advisory, and if that is refused, stop and
-  ask. `.github/SECURITY.md` sets out the rest, for `src/` and for `tools/`.
+  ask. `.github/SECURITY.md` sets out the rest, for what users get and for `tools/`.
 
 ### Temporary Files
 
