@@ -1254,6 +1254,9 @@ msgstr "Console suivante"
 msgid "Cannot open the editor"
 msgstr "Impossible d'ouvrir l'éditeur"
 
+msgid "Every quote must be closed. “Editor command” in Preferences can use only {file}, {line} and {col}, and {{ or }} for a brace."
+msgstr "Chaque guillemet doit être fermé. « Commande de l'éditeur » dans les Préférences ne peut utiliser que {file}, {line} et {col}, et {{ ou }} pour une accolade."
+
 msgid "Normal Size"
 msgstr "Taille normale"
 

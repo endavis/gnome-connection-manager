@@ -67,6 +67,7 @@ import shlex
 import shutil
 import signal
 import socket
+import string
 import subprocess  # nosec B404  # runs expect and the user's editor, as argument lists, never a shell
 import sys
 import tempfile
@@ -1359,19 +1360,63 @@ def terminal_working_directory(terminal):
         return None
 
 
-def build_editor_command(path, line, col):
+# What Preferences' Editor command can name in braces.
+EDITOR_FIELDS = ("file", "line", "col")
+
+
+class EditorCommandError(ValueError):
+    """An editor command that cannot be read (#683).
+
+    Its text says where the command is set and what it is, as the message shows it. The
+    error that came of reading it is its `__cause__`.
+    """
+
+
+def check_editor_fields(text: str) -> None:
+    """Raise ValueError for a name in braces in `text` that is not one of EDITOR_FIELDS.
+
+    str.format alone would take a part of a name as well, as in `{file[0]}`, and a number, as
+    in `{0}`. A format can hold a field of its own, as in `{line:{col}}`, and it is read too.
+    """
+    for _literal, name, spec, _conversion in string.Formatter().parse(text):
+        if name is None:
+            continue
+        if name not in EDITOR_FIELDS:
+            raise ValueError("{{{}}} is not one of {}".format(name, ", ".join(EDITOR_FIELDS)))
+        check_editor_fields(spec or "")
+
+
+def build_editor_command(path: str, line: int, col: int) -> list[str]:
     """Command to open a file at a line, as a list ready for Popen.
 
-    conf.EDITOR_COMMAND wins when set, as a template over {file}, {line} and {col}.
-    Otherwise $VISUAL or $EDITOR with the +LINE convention that vi, vim, nano and emacs
-    all understand, and xdg-open as the last resort -- which cannot take a line number.
+    conf.EDITOR_COMMAND wins when set, as a template over {file}, {line} and {col}. It is
+    split into words first and each word is filled in after, so that a path stays in one
+    argument whatever its folders are called (#683). Otherwise $VISUAL or $EDITOR with the
+    +LINE convention that vi, vim, nano and emacs all understand, and xdg-open as the last
+    resort -- which cannot take a line number.
+
+    Raises EditorCommandError where the template, or the variable, cannot be read.
     """
     template = (conf.EDITOR_COMMAND or "").strip()
     if template:
-        return shlex.split(template.format(file=path, line=line, col=col))
-    editor = os.environ.get("VISUAL") or os.environ.get("EDITOR")
+        try:
+            # `{file!r}` and `{file!a}` put quotes round the path, which the split used to take
+            # off again, so they were a way round this bug and are kept. A word filled in
+            # after the split would keep those quotes in the argument, so they become the
+            # template's own quotes instead.
+            words = shlex.split(re.sub(r"\{file![ar]\}", "'{file}'", template))
+            for word in words:
+                check_editor_fields(word)
+            return [word.format(file=path, line=line, col=col) for word in words]
+        except ValueError as error:
+            raise EditorCommandError(f"{_('Editor command')}: {template}") from error
+    variable = "VISUAL" if os.environ.get("VISUAL") else "EDITOR"
+    editor = os.environ.get(variable)
     if editor:
-        return [*shlex.split(editor), f"+{line}", path]
+        try:
+            return [*shlex.split(editor), f"+{line}", path]
+        except ValueError as error:
+            raise EditorCommandError(f"${variable}: {editor}") from error
     return ["xdg-open", path]
 
 
@@ -3428,10 +3473,11 @@ def page_terminal(page):
 
 
 def window_title(tab_text):
-    """A window's title: GCM's, then the name of the tab the window shows, if it has one."""
-    if tab_text:
-        return f"{conf.APP_TITLE or app_name} - {tab_text.strip()}"
-    return conf.APP_TITLE or app_name
+    """A window's title: Preferences' Title, then the name of the tab the window shows, if it
+    has one. GCM's own name where Title is empty or only spaces, which would name no program in
+    a list of windows (#665)."""
+    title = conf.APP_TITLE.strip() or app_name
+    return f"{title} - {tab_text.strip()}" if tab_text else title
 
 
 def make_status_bar():
@@ -3568,7 +3614,8 @@ class Wmain(GladeComponent):
     # new() gives each Wmain its own. These are for one built without it, as tests
     # build one: no console window, none in use, and no tab being dragged (#255) nor a
     # drag's context kept (#533), and no host being mounted, and no application whose menus
-    # list the mounts (#267), and no console open (#346), and no update check running (#369).
+    # list the mounts (#267), and no console open (#346), and no update check running (#369),
+    # and no main window, which `title_main_window` then leaves alone (#665).
     console_windows: tuple = ()
     window_in_use: object = None
     dragged_tab: object = None
@@ -3579,6 +3626,7 @@ class Wmain(GladeComponent):
     count: int = 0
     update_check: object = None
     status_bar: object = None
+    window: object = None
 
     def __init__(
         self, path="gnome-connection-manager.glade", root="wMain", domain=domain_name, **kwargs
@@ -3639,6 +3687,7 @@ class Wmain(GladeComponent):
         # Just added children in glade to eliminate GTK warning, remove all children
         for x in self.nbConsole.get_children():
             self.nbConsole.remove(x)
+        self.title_main_window()
         self.nbConsole.set_scrollable(True)
         self.install_console_button(self.nbConsole)
         self.nbConsole.set_group_name("11")
@@ -4225,6 +4274,8 @@ class Wmain(GladeComponent):
         program's title only when the title changes, so both reached only consoles opened
         afterwards. VTE drops the oldest rows at once when the size shrinks below what a
         session holds -- measured, and raising it again does not bring them back.
+
+        The main window's title is Preferences' too, so it is set here (#665).
         """
         for _notebook, entries in self.open_console_groups():
             for entry in entries:
@@ -4233,6 +4284,7 @@ class Wmain(GladeComponent):
                     self.apply_preferences_to_terminal(terminal)
                 if hasattr(entry.label, "render_label"):
                     entry.label.render_label()
+        self.title_main_window()
         self.update_status_bars()
 
     def create_console_menu_item(self, entry):
@@ -5089,12 +5141,27 @@ class Wmain(GladeComponent):
         if not target.is_file():
             logger.debug("Not opening %r: no such file", target)
             return False
-        command = build_editor_command(str(target), line, col)
+        try:
+            command = build_editor_command(str(target), line, col)
+        except EditorCommandError as error:
+            # The message says what is wrong, and a traceback would add nothing to it.
+            logger.warning("The editor command cannot be read: %s", error.__cause__)
+            msgbox(
+                _("Cannot open the editor"),
+                detail="{}\n\n{}".format(
+                    error,
+                    _(
+                        "Every quote must be closed. “Editor command” in Preferences can use only {file}, {line} and {col}, and {{ or }} for a brace."
+                    ),
+                ),
+            )
+            return False
         try:
             subprocess.Popen(command)
         except OSError:
             logger.exception("Could not run the editor command %r", command)
-            msgbox("{}\n{}".format(_("Cannot open the editor"), " ".join(command)))
+            # Joined as a shell reads it, so that an argument with a space reads as one (#683).
+            msgbox("{}\n{}".format(_("Cannot open the editor"), shlex.join(command)))
             return False
         return True
 
@@ -6945,6 +7012,25 @@ class Wmain(GladeComponent):
             position = notebook.get_current_page()
             tab = notebook.get_tab_label(notebook.get_nth_page(position)) if position >= 0 else None
             window.set_title(window_title(tab.get_text() if tab is not None else ""))
+
+    def title_main_window(self) -> None:
+        """Give the main window the title Preferences' Title and Dynamic title make (#665).
+
+        Called as GCM starts and as Preferences closes with OK, the two times a setting can
+        have changed the title while no tab is shown or renamed to change it. With Dynamic
+        title off no tab has a part in the title, so `on_tab_focus` and `title_windows` leave
+        the main window out, and it is Title alone, set here: unticking the setting takes the
+        last tab's name out the same way. With it on, `title_windows` titles the window, with
+        the name of the tab it shows and with Title alone where it shows none: at the start
+        with no console open, where it read the name of a placeholder page of the glade file,
+        and for a Title saved with none open.
+        """
+        if self.window is None:
+            return
+        if conf.UPDATE_TITLE:
+            self.title_windows()
+        else:
+            self.window.set_title(window_title(""))
 
     def move_page(self, page, notebook):
         """Move a console to the end of another notebook, taking its tab label along.
@@ -12882,7 +12968,7 @@ class ConsoleWindow(Gtk.Window):
     """
 
     def __init__(self, controller, width, height):
-        Gtk.Window.__init__(self, title=conf.APP_TITLE or app_name)
+        Gtk.Window.__init__(self, title=window_title(""))
         main = controller.wMain
         application = main.get_application()
         if application is not None:

@@ -1254,6 +1254,9 @@ msgstr "Następna konsola"
 msgid "Cannot open the editor"
 msgstr "Nie można otworzyć edytora"
 
+msgid "Every quote must be closed. “Editor command” in Preferences can use only {file}, {line} and {col}, and {{ or }} for a brace."
+msgstr "Każdy cudzysłów musi być zamknięty. „Polecenie edytora” w Preferencjach może używać tylko {file}, {line} i {col} oraz {{ lub }} jako nawiasu klamrowego."
+
 msgid "Normal Size"
 msgstr "Normalny rozmiar"
 

@@ -1326,6 +1326,9 @@ msgstr "Console successiva"
 msgid "Cannot open the editor"
 msgstr "Impossibile aprire l'editor"
 
+msgid "Every quote must be closed. “Editor command” in Preferences can use only {file}, {line} and {col}, and {{ or }} for a brace."
+msgstr "Ogni virgoletta deve essere chiusa. «Comando dell'editor» nelle Preferenze può usare solo {file}, {line} e {col}, e {{ o }} per una parentesi graffa."
+
 msgid "Normal Size"
 msgstr "Dimensione normale"
 

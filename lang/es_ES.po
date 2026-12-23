@@ -536,6 +536,9 @@ msgstr "Consola siguiente"
 msgid "Cannot open the editor"
 msgstr "No se puede abrir el editor"
 
+msgid "Every quote must be closed. “Editor command” in Preferences can use only {file}, {line} and {col}, and {{ or }} for a brace."
+msgstr "Toda comilla debe cerrarse. «Comando del editor» en Preferencias solo puede usar {file}, {line} y {col}, y {{ o }} para una llave."
+
 msgid "Normal Size"
 msgstr "Tamaño normal"
 

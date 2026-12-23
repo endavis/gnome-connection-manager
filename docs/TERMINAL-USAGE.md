@@ -575,10 +575,12 @@ Edit that with GCM closed.
 
 **Title**, on the General tab of Preferences, is what the title of the main window and of a
 [console window](#a-console-in-a-window-of-its-own) starts with: `Gnome Connection Manager`
-until you change it. The name of the tab the window shows follows it, as in
-`Gnome Connection Manager - web-01`. A console window is always titled so. The main window
-is titled so only while **Dynamic title**, on the same tab, is ticked. Unticked, as it is by
-default, neither the tab nor **Title** changes the main window's title.
+until you change it, and again where you leave it empty. A console window's title goes on
+with the name of the tab it shows, as in `Gnome Connection Manager - web-01`. The main
+window's does so only while **Dynamic title**, on the same tab, is ticked. Unticked, as it
+is by default, the main window's title is **Title** alone, whichever tab it shows. A window
+that shows no tab is titled **Title** alone, whether or not **Dynamic title** is ticked. A
+change to either applies straight away, to windows already open too.
 
 ## Finding a console among many
 
@@ -859,7 +861,7 @@ Compilers, linters, test runners and AI CLIs all print locations like
 `src/app.py:42` or `src/app.py:42:7`. Ctrl+click one to open it in your editor.
 
 Which editor is **Editor command** on the General tab of Preferences: a template in which
-`{file}`, `{line}` and `{col}` are substituted. A change applies straight away, in
+`{file}`, `{line}` and `{col}` are filled in. A change applies straight away, in
 sessions already open too. In `gcm.conf`:
 
 ```ini
@@ -870,6 +872,26 @@ editor-command = code --goto {file}:{line}:{col}
 Edit that with GCM closed. With no template set, GCM uses `$VISUAL`
 or `$EDITOR` with the `+LINE` convention that vi, vim, nano and emacs understand, and
 falls back to `xdg-open` — which cannot jump to a line.
+
+GCM starts the editor itself, and no shell runs the template. Each word of it is one
+argument of the editor, so `{file}` needs no quotes around it: a path with a space, an
+apostrophe or a quote in it arrives whole. Quote a word of your own that has a space, such
+as `'/opt/My Editor/ed'`, and write a brace twice, `{{` or `}}`, to pass one on. Where a
+quote is not closed, or another name is in braces, GCM opens nothing and says so, with the
+template it read. `$VISUAL` and `$EDITOR` are read the same way for a quote that is not
+closed.
+
+If you want a shell, to do something first, hand it the file and the line as arguments of
+their own, `$1` and `$2`. With `{file}` written inside the script, a path with a space or a
+quote in it would break the script's own quoting. This one starts the editor in the file's
+folder:
+
+```ini
+[options]
+editor-command = sh -c 'cd "$(dirname "$1")" && code --goto "$1:$2"' sh {file} {line}
+```
+
+Edit this one with GCM closed too.
 
 Two deliberate limits:
 

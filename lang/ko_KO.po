@@ -1391,6 +1391,9 @@ msgstr "다음 콘솔"
 msgid "Cannot open the editor"
 msgstr "편집기를 열 수 없습니다"
 
+msgid "Every quote must be closed. “Editor command” in Preferences can use only {file}, {line} and {col}, and {{ or }} for a brace."
+msgstr "따옴표는 모두 닫아야 합니다. 기본 설정의 “편집기 명령”에는 {file}, {line}, {col}만 쓸 수 있고, 중괄호는 {{ 또는 }}로 씁니다."
+
 msgid "Normal Size"
 msgstr "보통 크기"
 

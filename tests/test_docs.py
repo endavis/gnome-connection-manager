@@ -12,7 +12,10 @@ import fnmatch
 import functools
 import inspect
 import logging
+import os
 import re
+import subprocess
+import sys
 import tomllib
 import types
 from pathlib import Path
@@ -458,6 +461,43 @@ def test_an_example_given_with_its_defaults_shows_the_defaults(app_module):
                 assert _parsed(kind, value) == default, f"{heading}: {key} defaults to {default}"
                 checked += 1
     assert checked, "no example is given with its defaults; drop this test or the phrase"
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="runs `sh -c` and a #!/bin/sh stand-in, which need a POSIX shell and the executable bit",
+)
+def test_the_guides_shell_example_starts_the_editor_in_the_files_folder(
+    tmp_path, app_module, monkeypatch
+):
+    """The example is read from the guide and run as it stands, with a program named `code`
+    first on PATH, for a file under a folder named with an apostrophe and a space (#683)."""
+    section = dict(_guide_sections())["## Opening file:line from output"]
+    shell = [
+        value
+        for _lead, _block, pairs in _options_examples(section)
+        for key, value in pairs
+        if key == "editor-command" and value.startswith("sh ")
+    ]
+    assert len(shell) == 1, "the guide gives one example of an editor command run by a shell"
+    marks = tmp_path / "arguments"
+    stand_in = tmp_path / "bin" / "code"
+    stand_in.parent.mkdir()
+    stand_in.write_text(f'#!/bin/sh\nprintf "%s\\0" "$PWD" "$@" > "{marks}"\n')
+    stand_in.chmod(0o755)
+    folder = tmp_path / "Ana's Project"
+    folder.mkdir()
+    (folder / "app.py").write_text("x\n")
+    monkeypatch.setattr(app_module.conf, "EDITOR_COMMAND", shell[0])
+    command = app_module.build_editor_command(str(folder / "app.py"), 42, 7)
+    environment = {**os.environ, "PATH": f"{stand_in.parent}{os.pathsep}{os.environ['PATH']}"}
+
+    done = subprocess.run(command, env=environment, check=False, timeout=30)
+
+    assert done.returncode == 0
+    where, *given = [os.fsdecode(each) for each in marks.read_bytes().split(b"\0")[:-1]]
+    assert Path(where).samefile(folder)
+    assert given == ["--goto", f"{folder / 'app.py'}:42"]
 
 
 # How the guide spells each modifier the handler could test for.
