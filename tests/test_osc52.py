@@ -16,6 +16,7 @@ import logging
 import os
 import select
 import shutil
+import signal
 import socket
 import struct
 import subprocess
@@ -827,24 +828,40 @@ while True:
 """
 
 
-def _relay_an_idle_program(rows, cols):
-    """The relay on a pty of `rows` and `cols`, running `_IDLE_PROGRAM`, and the pty."""
+def _take_the_pty_as_the_controlling_terminal():
+    """Run in the child, once it is a session of its own and before it execs. SIGINT has its
+    default again, as a test run in the background of a shell starts with it ignored, and a
+    Python that finds it ignored at start-up raises no KeyboardInterrupt for it."""
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+    fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+
+
+def _on_a_pty_as_a_tab(command, rows, cols, **options):
+    """`command` on a pty of `rows` and `cols`, and the pty. `options` are Popen's.
+
+    The pty is the command's controlling terminal, as VTE gives a tab's relay: only then does
+    a change of its size send the relay SIGWINCH, and closing the pty's master, as closing
+    the tab does, hang it up."""
     master, slave = os.openpty()
     fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
     process = subprocess.Popen(
-        [sys.executable, "-m", "gnome_connection_manager.relay", "--"]
-        + [sys.executable, "-c", _IDLE_PROGRAM],
+        command,
         stdin=slave,
         stdout=slave,
         stderr=slave,
         env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src")},
-        # The pty as the relay's controlling terminal, as VTE gives a tab: only then does
-        # a change of its size send the relay SIGWINCH.
         start_new_session=True,
-        preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0),
+        preexec_fn=_take_the_pty_as_the_controlling_terminal,
+        **options,
     )
     os.close(slave)
     return process, master
+
+
+def _relay_an_idle_program(rows, cols):
+    """The relay on a pty of `rows` and `cols`, running `_IDLE_PROGRAM`, and the pty."""
+    relay = [sys.executable, "-m", "gnome_connection_manager.relay", "--"]
+    return _on_a_pty_as_a_tab(relay + [sys.executable, "-c", _IDLE_PROGRAM], rows, cols)
 
 
 def _read_until(master, text, seconds):
@@ -898,6 +915,72 @@ def test_each_resize_reaches_an_idle_program_under_the_relay():
     assert "READY 24x80" in started, started
     assert "WINCH 30x100" in reached[0], reached
     assert "WINCH 40x120" in reached[1], reached
+
+
+# -- what ends the relay ends its program (#667) ----------------------------------
+
+# The relay as `python -c` starts it, with the time it gives a program that has closed its
+# terminal to exit made a minute, so that it is still waiting when the test ends it. A relay
+# that has no such time takes the assignment for a name of its own.
+_RELAY_THAT_WAITS_A_MINUTE = (
+    "import sys; from gnome_connection_manager import relay; "
+    "relay.EXIT_WAIT = 60; sys.exit(relay.main(sys.argv[1:]))"
+)
+
+# Says it has started by writing to the pipe whose descriptor is its first argument, having
+# let go of its terminal first if the second says "closed", as ssh.expect does a moment
+# before it exits. Then it runs on.
+_REPORTING_PROGRAM = """
+import os, sys, time
+if sys.argv[2] == "closed":
+    for fd in (0, 1, 2):
+        os.close(fd)
+os.write(int(sys.argv[1]), b"R")
+time.sleep(60)
+"""
+
+
+def _readable(fd, seconds):
+    """Whether `fd` has something to read, or has ended, within `seconds`."""
+    return bool(select.select([fd], [], [], seconds)[0])
+
+
+@pytest.mark.skipif(not hasattr(os, "openpty"), reason="needs pty support")
+@pytest.mark.parametrize("terminal", ["open", "closed"])
+@pytest.mark.parametrize("ending", ["the tab closing", "SIGTERM", "SIGINT"])
+def test_what_ends_the_relay_ends_its_program(ending, terminal):
+    """The time the relay gives a program that has closed its terminal to exit must not delay
+    its hangup when the relay is ended: closing the tab, SIGTERM and SIGINT each end the
+    relay, and the kernel closing its end of the program's terminal then hangs the program up
+    (#667). The relay and the program both hold the write end of a pipe, so that the pipe
+    ends once both have. This passes without the wait, and fails if an ending is held up by
+    it.
+
+    The pause after the program's report lets the relay get as far as its wait, which cannot
+    be seen from outside. It can only make the test pass wrongly, never fail it."""
+    reports, report_to = os.pipe()
+    command = [sys.executable, "-c", _RELAY_THAT_WAITS_A_MINUTE, "--"]
+    command += [sys.executable, "-I", "-c", _REPORTING_PROGRAM, str(report_to), terminal]
+    process, master = _on_a_pty_as_a_tab(command, 24, 80, pass_fds=(report_to,))
+    os.close(report_to)
+    try:
+        assert _readable(reports, 30), "the program did not start"
+        assert os.read(reports, 1) == b"R"
+        time.sleep(0.2)
+        if ending == "the tab closing":
+            os.close(master)
+            master = None
+        else:
+            process.send_signal(signal.SIGTERM if ending == "SIGTERM" else signal.SIGINT)
+
+        assert _readable(reports, 30), "the program was still running 30 s after the relay ended"
+        assert os.read(reports, 1) == b"", "the program wrote again"
+    finally:
+        process.kill()
+        process.wait()
+        if master is not None:
+            os.close(master)
+        os.close(reports)
 
 
 # -- a copy written twice is one copy (#393) -------------------------------------
@@ -1986,8 +2069,8 @@ def run_real_gtk_scenario(mode, display):
     environment = dict(os.environ, DISPLAY=display, GDK_BACKEND="x11")
     for name in ("WAYLAND_DISPLAY", "GDK_SCALE", "GDK_DPI_SCALE", "XDG_CONFIG_HOME"):
         environment.pop(name, None)
-    # A GCM started from another's tab inherits where that one found its files, and a
-    # worktree's would then run the main checkout's.
+    # A GCM up to 2.3.0 gives its tabs the three, naming where it found its files, and a
+    # worktree's GCM started from one would then run the main checkout's.
     for name in ("GCM_DATA_DIR", "GCM_GLADE_DIR", "GCM_SCRIPTS_DIR"):
         environment.pop(name, None)
     result = subprocess.run(

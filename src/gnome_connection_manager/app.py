@@ -346,8 +346,10 @@ app_version = "2.3.0"
 app_web = "https://github.com/endavis/gnome-connection-manager"
 app_fileversion = "1"
 
-# Get paths for resources
-# Use environment variables set by main.py or calculate from package location
+# Get paths for resources. GCM's files are in `data`, next to `src` in a checkout, else in
+# /usr/share/gnome-connection-manager, where the packages put them. A GCM_DATA_DIR names
+# another folder. GCM reads it and sets none of the GCM_*_DIR variables: every program it
+# starts, a console above all, would inherit them (#636).
 
 # Package directory
 PACKAGE_DIR = Path(__file__).parent

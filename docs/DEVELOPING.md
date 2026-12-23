@@ -123,6 +123,19 @@ doit app_launch
 uv run python -m gnome_connection_manager
 ```
 
+A GCM run from a checkout uses that checkout's `data/`, and sets no variable for it. One
+thing can change that: a GCM up to 2.3.0 gives its tabs `GCM_DATA_DIR`, `GCM_GLADE_DIR` and
+`GCM_SCRIPTS_DIR`, and `app.py` takes its data folder from the first. So from a console of
+such a GCM, `doit app_launch` runs on that GCM's files (#636). Take all three away, so that
+the consoles of the GCM you start have none either:
+
+```bash
+env -u GCM_DATA_DIR -u GCM_GLADE_DIR -u GCM_SCRIPTS_DIR doit app_launch
+```
+
+`doit app_sandbox`, below, drops them itself. The tabs of a GCM newer than 2.3.0 hold them
+only if it was started with them.
+
 To try GCM without touching your own `~/.config/gcm`, run it against a throwaway
 configuration instead:
 

@@ -353,13 +353,137 @@ def test_a_program_ended_by_a_signal_ends_with_128_and_its_number(monkeypatch, f
 
 def test_the_relay_waits_for_the_program_and_not_only_for_its_output(monkeypatch, fds):
     """The output ends when the program lets go of its terminal, which need not be when it
-    ends. The relay closes that terminal then, which hangs it up: hence the trap."""
+    ends. The relay gives it EXIT_WAIT to end, and then closes that terminal, which hangs it
+    up: hence the trap. This program outlasts a wait of 0.05 s, so what is covered is a
+    program that ignores the hangup, which the relay then waits for to its end."""
+    monkeypatch.setattr(relay_module, "EXIT_WAIT", 0.05)
     _, out_write = fds.pipe()
     program = "trap '' HUP; exec >/dev/null 2>&1 </dev/null; sleep 0.3; exit 4"
 
     status = run_relay(monkeypatch, ["sh", "-c", program], input_of(fds, b""), out_write)
 
     assert status == 4
+
+
+# -- the wait for a program that has closed its terminal (#667) -----------------
+#
+# Such a program is given EXIT_WAIT to exit before the relay closes its own end of the
+# terminal, which hangs up what still runs. A test that cuts EXIT_WAIT to wait less leaves a
+# mutant of the constant's value to the test of its size, below.
+
+# How a program lets go of its terminal a moment before it exits, as data/scripts/ssh.expect does.
+CLOSES_ITS_TERMINAL = "exec <&- >&- 2>&-; "
+
+
+@pytest.mark.parametrize(
+    ("ending", "expected"),
+    [
+        pytest.param("sleep 0.001; exit 7", 7, id="exits 7 after 1 ms"),
+        pytest.param("sleep 0.05; exit 7", 7, id="exits 7 after 50 ms"),
+        pytest.param("sleep 0.05; exit 0", 0, id="exits 0 after 50 ms"),
+        pytest.param("sleep 0.05; kill -TERM $$", 128 + signal.SIGTERM, id="SIGTERM after 50 ms"),
+    ],
+)
+def test_a_program_that_closes_its_terminal_before_it_exits_keeps_its_own_status(
+    monkeypatch, fds, ending, expected
+):
+    """The relay used to close its end of the terminal as soon as the program had closed its
+    own, which hangs up a program that has not exited yet: the hangup took the place of the
+    program's status, and each of these gave 129 (#667). It asks for the status first now.
+    The real EXIT_WAIT: the longest of these sleeps is a twentieth of it."""
+    _, out_write = fds.pipe()
+    command = ["sh", "-c", CLOSES_ITS_TERMINAL + ending]
+
+    status = run_relay(monkeypatch, command, input_of(fds, b""), out_write)
+
+    assert status == expected
+
+
+def test_a_program_that_closes_its_terminal_and_runs_on_is_hung_up_after_the_wait(monkeypatch, fds):
+    """The wait is for a program about to exit. One that runs on is hung up when it is over,
+    as every program was, and its status is the hangup's. The wait is cut to 0.3 s and the
+    program sleeps for 30: a relay that never hung it up would raise HungError."""
+    monkeypatch.setattr(relay_module, "EXIT_WAIT", 0.3)
+    _, out_write = fds.pipe()
+    command = ["sh", "-c", CLOSES_ITS_TERMINAL + "sleep 30; exit 4"]
+    started = time.monotonic()
+
+    status = run_relay(monkeypatch, command, input_of(fds, b""), out_write)
+
+    assert status == 128 + signal.SIGHUP
+    assert time.monotonic() - started >= 0.3
+
+
+@pytest.mark.parametrize("code", [0, 3])
+def test_a_program_that_has_exited_is_not_waited_for(monkeypatch, code):
+    """It is looked for before the first sleep, so a program that has exited costs the relay
+    no time, and the status it gives is 0 for a clean exit, which is an answer and not the
+    None of a program still running."""
+
+    def refuses(seconds: float) -> None:
+        raise AssertionError(f"slept {seconds} s for a program that had exited")
+
+    pid = os.posix_spawn("/bin/sh", ["sh", "-c", f"exit {code}"], os.environ)
+    try:
+        # Waited for without being reaped, so that its status is still there to be asked for.
+        os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT)
+        monkeypatch.setattr(
+            relay_module, "time", SimpleNamespace(monotonic=time.monotonic, sleep=refuses)
+        )
+
+        status = relay_module.exit_status_within(pid, LIMIT)
+    finally:
+        with contextlib.suppress(ChildProcessError):
+            os.waitpid(pid, 0)  # reaped by the call above, unless that failed before then
+
+    assert status is not None
+    assert os.waitstatus_to_exitcode(status) == code
+
+
+def test_the_looks_are_a_poll_apart_until_the_deadline_and_then_it_gives_up(monkeypatch):
+    """On a clock that only a sleep moves, with a look every 1 s for 3 s: at 100, 101, 102
+    and 103 s, the last being the deadline, which ends the wait. Each look is with WNOHANG, as
+    it must not block the relay, and the answer is None, not a status. The fake gives up after
+    ten looks, so that a wait with no end fails here and does not hang the suite."""
+    clock = [100.0]
+    looks: list[tuple[float, int, int]] = []
+
+    def waitpid(pid: int, options: int) -> tuple[int, int]:
+        assert len(looks) < 10, "looked again and again past the deadline"
+        looks.append((clock[0], pid, options))
+        return 0, 0
+
+    def sleep(seconds: float) -> None:
+        clock[0] += seconds
+
+    monkeypatch.setattr(relay_module, "EXIT_POLL", 1.0)
+    monkeypatch.setattr(
+        relay_module, "time", SimpleNamespace(monotonic=lambda: clock[0], sleep=sleep)
+    )
+    monkeypatch.setattr(relay_module, "os", SimpleNamespace(waitpid=waitpid, WNOHANG=os.WNOHANG))
+
+    status = relay_module.exit_status_within(4242, 3.0)
+
+    assert status is None
+    assert looks == [(at, 4242, os.WNOHANG) for at in (100.0, 101.0, 102.0, 103.0)]
+
+
+def test_the_wait_is_about_a_second_and_the_looks_a_few_milliseconds_apart():
+    """Pinned apart from their behaviour, as REPEAT_WINDOW is in tests/test_osc52.py.
+
+    Measured on Ubuntu 26.04 with Python 3.14.4 and expect 5.45.4, 100 runs each, by asking
+    waitpid every 0.2 ms with the relay's end of the terminal still open, once a read of
+    the program's terminal had failed. data/scripts/ssh.expect with a fake ssh exited at most
+    0.77 ms later, 0.52 ms at the median. With the probe and the program on one CPU that nine
+    busy loops shared, so that each had about a tenth of it, ssh.expect took at most 31.9 ms,
+    a Python program that closes its descriptors 0 to 2 33.4 ms, and sh 12.7 ms. Every status
+    was the program's own. A second is thirty times the longest, and is all the time that a
+    program which closes its terminal and runs on can delay the end of its tab, which it is
+    hung up at then. A look is a system call, so a millisecond between two costs the relay
+    next to nothing.
+    """
+    assert 0.5 <= relay_module.EXIT_WAIT < 1.5
+    assert 0 < relay_module.EXIT_POLL <= 0.01
 
 
 def test_a_clipboard_write_reaches_gcm_and_the_terminal_both(monkeypatch, fds):
@@ -513,9 +637,12 @@ def test_the_terminal_going_away_ends_input_and_not_the_session(monkeypatch, fds
 
 def test_a_wait_that_fails_ends_the_relay_with_the_programs_status(monkeypatch, fds):
     """The relay's input closed under it: nothing more can be relayed, so the relay stops
-    there, and still waits for its program. Not closed from the start: the relay would
-    then close the program's terminal before the program had taken it, measured, and the
-    child forkpty made would exit 1."""
+    there, and still waits for its program, which it gives time to exit before it closes the
+    program's terminal (#667). Not closed from the start: the relay would then close the
+    program's terminal before the program had taken it, measured, and the child forkpty
+    made would exit 1."""
+    # However long the program takes under load, the wait ends with it.
+    monkeypatch.setattr(relay_module, "EXIT_WAIT", LIMIT)
     stdin, _ = fds.pipe()
     out_read, out_write = fds.pipe()
     seen = []
@@ -527,8 +654,7 @@ def test_a_wait_that_fails_ends_the_relay_with_the_programs_status(monkeypatch, 
         fds.close(stdin)
         return True
 
-    # The relay closes the program's terminal as it stops, which hangs it up.
-    program = "trap '' HUP; echo READY; sleep 0.3; exit 6"
+    program = "echo READY; sleep 0.3; exit 6"
     status = run_relay(
         monkeypatch, ["sh", "-c", program], stdin, out_write, during=close_input_once_ready
     )

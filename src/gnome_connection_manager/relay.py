@@ -37,6 +37,16 @@ from pathlib import Path
 from gnome_connection_manager.utils.osc52 import Osc52Scanner
 
 BUFFER_SIZE = 65536
+# Seconds a program that has closed its terminal is given to exit before the relay closes its
+# own end of that terminal. Closing it hangs up a program that still runs, and the hangup takes
+# the place of the program's own status (#667). data/scripts/ssh.expect closes its terminal a
+# moment before it exits: measured on Ubuntu 26.04 with Python 3.14.4 and expect 5.45.4, it
+# exited at most 0.8 ms after a read of that terminal failed, and at most 32 ms with a tenth of
+# a CPU to itself. A second is about 30 times the longest of those, and as long as END_WAIT in
+# app.py. Notes: docs/design/recording.md.
+EXIT_WAIT = 1.0
+# How often, in seconds, the program is asked whether it has exited.
+EXIT_POLL = 0.001
 
 
 def window_size(fd):
@@ -145,6 +155,24 @@ class ClipboardChannel:
         if self._socket is not None:
             self._socket.close()
             self._socket = None
+
+
+def exit_status_within(pid: int, seconds: float) -> int | None:
+    """The wait status of `pid` once it has exited, or None where it has not in `seconds`.
+
+    The relay asks this of a program that has closed its terminal, before it closes its own
+    end of it: that hangs up a program which still runs, and the hangup takes the place of
+    the program's own status (#667). It looks before it first sleeps, so a program that has
+    exited is not waited for. A clean exit is 0, so ask whether the answer `is None`.
+    """
+    deadline = time.monotonic() + seconds
+    while True:
+        done, status = os.waitpid(pid, os.WNOHANG)
+        if done:
+            return status
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(EXIT_POLL)
 
 
 def relay(command, clipboard_socket=None, raw_log=None, timing_log=None):
@@ -265,6 +293,13 @@ def relay(command, clipboard_socket=None, raw_log=None, timing_log=None):
                     stdin_open = False
                 else:
                     _write_all(master_fd, chunk)
+        # The program has let go of its terminal, which is not yet its exit: ssh.expect closes
+        # it a moment before it exits. Closing the relay's end hangs up a program that still
+        # runs, and the hangup takes the place of its own status (#667). So it is asked for its
+        # status before that, and only one still running when the wait is over is hung up.
+        # Inside the try, so that an exception, SIGINT's, skips the wait and the close below
+        # hangs the program up at once.
+        status = exit_status_within(child_pid, EXIT_WAIT)
     finally:
         if saved is not None:
             with contextlib.suppress(termios.error, OSError):
@@ -282,7 +317,9 @@ def relay(command, clipboard_socket=None, raw_log=None, timing_log=None):
         with contextlib.suppress(OSError):  # pragma: no mutate
             os.close(master_fd)
 
-    _, status = os.waitpid(child_pid, 0)
+    if status is None:
+        # Hung up by the close above, or it took no notice of that: waited for to its end.
+        _, status = os.waitpid(child_pid, 0)
     if os.WIFSIGNALED(status):
         return 128 + os.WTERMSIG(status)
     return os.WEXITSTATUS(status)

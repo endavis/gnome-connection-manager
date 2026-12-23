@@ -52,11 +52,13 @@ log was not kept (#495).
   running one.
 - **Give it a HOME of its own**, and unset what `UNSET` and `AGENT` in `tools/sandbox.py`
   name: `XDG_CONFIG_HOME` and the `GCM_*_DIR` variables, which point GCM at another
-  configuration or checkout, and `SSH_AUTH_SOCK` and `SSH_AGENT_PID`. A shell in a GCM tab
-  carries the `GCM_*_DIR` variables `main()` set for that GCM. Here they named an installed
-  GCM's data, and `doit code_check` run with them failed 37 tests that passed once they were
-  unset. The suite clears them itself since #547 (`tests/conftest.py`), but a probe runs
-  outside pytest, so it still unsets them.
+  configuration or checkout, and `SSH_AUTH_SOCK` and `SSH_AGENT_PID`. A shell in a tab of a
+  GCM up to 2.3.0 carries the `GCM_*_DIR` variables that GCM's `main()` set (#636). A newer
+  GCM sets none, and its tabs hold only what it was started with. Here they named an
+  installed GCM's data, and `doit code_check` run with them failed 37 tests that passed once
+  they were unset. The suite clears them itself since #547 (`tests/conftest.py`), but a
+  probe runs outside pytest, so it still unsets them, all three:
+  `env -u GCM_DATA_DIR -u GCM_GLADE_DIR -u GCM_SCRIPTS_DIR <command>`.
 - **Start GCM as `main()` does**, so that its shortcuts are accelerators:
   `app.GcmApplication()`, then `run(["gcm"])`, reaching the window through
   `application._controller` from `GLib.timeout_add` callbacks while `run` owns the main

@@ -917,8 +917,8 @@ def test_gcm_shows_english_where_it_reads_no_catalog(lang, language):
     """
     pytest.importorskip("gi", reason="PyGObject not available")
     # The developer's own LANG, LANGUAGE and LC_* would decide the locale the case sets, or
-    # leaves unset. GCM_DATA_DIR, which a GCM tab's shell carries, would have the scenario
-    # read another checkout's glade file from a worktree.
+    # leaves unset. GCM_DATA_DIR, which the shell in a tab of a GCM up to 2.3.0 carries, would
+    # have the scenario read another checkout's glade file from a worktree.
     environment = {
         key: value
         for key, value in os.environ.items()

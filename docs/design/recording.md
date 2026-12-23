@@ -42,6 +42,44 @@ read 0 by 0 (#339). It sends every OSC 52 write it finds, the two of a pair incl
 whether they are one copy is for GCM to say, in `RepeatFilter` in
 `src/gnome_connection_manager/utils/osc52.py` (#393).
 
+When the program has let go of its terminal, `relay` gives it time to exit before it closes
+its own end of that terminal (#667). Closing it hangs up a program that still runs, and the
+hangup takes the place of the program's own status. `data/scripts/ssh.expect` closes its
+terminal a moment before it exits, so a session of a host with a stored password ended with
+129, a hangup, where its ssh had exited with 0 (ten runs of ten, with a fake ssh), and a tab
+set to close only on a clean exit stayed open. `exit_status_within` asks with `waitpid` and
+`WNOHANG` every `EXIT_POLL`, a millisecond, for up to `EXIT_WAIT`, a second, and looks once
+before it first sleeps, so that a program that has already exited costs no time. Only a
+program still running when the wait is over is hung up, and its status is then the hangup's,
+as it was for every program before.
+
+A second is about thirty times the longest wait measured. That was on Ubuntu 26.04 with
+Python 3.14.4 and expect 5.45.4, 100 runs each, by a probe that does what `relay` does up to
+its read loop and then asks `waitpid` every 0.2 ms with the master still open.
+`data/scripts/ssh.expect` with a fake ssh exited at most 0.77 ms after the read of its
+terminal failed, 0.52 ms at the median. With the probe and everything it started on one CPU
+that nine busy loops shared, so that each program had about a tenth of it,
+`data/scripts/ssh.expect` took at most 31.9 ms, a Python program that closes its descriptors
+0 to 2 and then calls `os._exit` at most 33.4 ms, and `sh` at most 12.7 ms. Every status in
+those runs was the program's own. On Ubuntu 24.04, which CI runs, with Python 3.12.3 and the
+same expect 5.45.4, the same probe measured at most 0.83 ms for `data/scripts/ssh.expect`, and
+at most 27.9 ms with the tenth of a CPU. A second is also `END_WAIT` in
+`src/gnome_connection_manager/app.py`, and it is all the time that a program which closes
+its terminal and runs on can delay the end of its tab, which it is hung up at then, as it
+always was. The relay polls and does not wait on a pidfd: pidfd_open needs Linux 5.3 and can
+be refused, so the poll would be needed as its fallback as well, to gain at most the
+millisecond between two looks.
+
+The call is after the read loop, inside its `try`. All three `break`s of the loop reach it,
+and an exception, such as SIGINT's KeyboardInterrupt, skips it: the cleanup that follows
+closes the master, which hangs the program up at once. SIGHUP, which the kernel sends the
+relay when VTE closes the tab's terminal, and SIGTERM end the relay at once, and the kernel
+then closes its master, so what ends the relay ends its program whatever it was waiting for.
+Measured with a prototype of the wait, the relay as a process on a pty of its own and its
+program asleep for 30 s: closing the pty's master, and sending the relay SIGTERM, each ended
+the relay and, within the 10 ms the probe looked at, its program, with the wait unspent. The
+recording is written unbuffered, so a relay ended during the wait loses none of it.
+
 ## Testing the relay
 
 `tests/test_osc52.py` runs the relay on a pty that is its controlling terminal, since
@@ -63,6 +101,48 @@ signal lands before `select`, and no timer interrupts `select`: without the wake
 nothing wakes the relay until the program ends. `_IDLE_PROGRAM` in `tests/test_osc52.py`
 writes with `os.write` and sleeps in short steps, as a handler's `print` can reenter a
 print and a long sleep can lose the signal (#478).
+
+The wait for a program that has closed its terminal (#667) is tested in three places:
+`relay()` and `exit_status_within` in pytest's own process, the relay as a process of its
+own, and a real tab. `tests/test_relay.py` runs a shell that lets go of its terminal with
+`exec <&- >&- 2>&-`, in
+`test_a_program_that_closes_its_terminal_before_it_exits_keeps_its_own_status`, and then
+exits 7 after 1 ms or 50 ms, exits 0 after 50 ms, or ends itself with SIGTERM after 50 ms.
+It uses the real `EXIT_WAIT`, of which the longest of those sleeps is a twentieth, and each
+gave 129 before the wait. The tests that need a program the wait does not outlast, or one
+that does outlast it, cut `EXIT_WAIT` with `monkeypatch`.
+`test_a_program_that_closes_its_terminal_and_runs_on_is_hung_up_after_the_wait` cuts it to
+0.3 s, runs a program that sleeps for 30 s, and expects 129 after at least 0.3 s, and
+`run_relay` raises `HungError` should the program never be hung up.
+`test_the_relay_waits_for_the_program_and_not_only_for_its_output`, whose program ignores
+the hangup, cuts it to 0.05 s. A test that cuts the wait leaves a mutant of the constant's
+value alive, so `test_the_wait_is_about_a_second_and_the_looks_a_few_milliseconds_apart`
+pins `EXIT_WAIT` and `EXIT_POLL` apart from their behaviour, with the measurement above in
+its docstring.
+
+`exit_status_within` is tested alone as well:
+`test_a_program_that_has_exited_is_not_waited_for` starts a program with `os.posix_spawn`,
+waits for it with `os.waitid` and `os.WNOWAIT`, so that it is not reaped and its status is
+still there, and replaces `time` in the relay with a namespace whose `sleep` fails: a sleep
+before the first look fails it, and so does a clean exit taken for a program still running.
+`test_the_looks_are_a_poll_apart_until_the_deadline_and_then_it_gives_up` runs it on a clock
+that only `sleep` moves, with `waitpid` faked, and sees the looks at 100, 101, 102 and 103 s
+of a wait of 3 s, the last being the deadline, which ends the wait.
+
+`test_what_ends_the_relay_ends_its_program` in `tests/test_osc52.py` starts the relay as
+`python -c` with `relay.EXIT_WAIT` set to 60, so that it is still waiting when the test ends
+it, and a program that holds the write end of a pipe and sleeps. The tab closing, SIGTERM
+and SIGINT each end the relay, with the program's terminal open and closed, and the pipe
+must end within 30 s, which it does once the program has been hung up. It passes without the
+wait: it guards against a wait that delays a hangup. With the call moved into the cleanup,
+the wait held up SIGINT, and the test failed. `_on_a_pty_as_a_tab` there gives the relay its
+pty as its controlling terminal, as the resize tests need it.
+
+`tests/test_command_hosts.py` has the scenario `a-clean-end-under-the-relay-closes-its-tab`,
+against real GTK: Close console is Only on clean exit, raw recording is on, and a command
+host's line lets go of its terminal and then exits 0. The tab must close, which it did not
+while the session ended with 129. The program is a stand-in and not
+`data/scripts/ssh.expect`, so that the scenario depends on nothing in that script.
 
 ## A session's files
 

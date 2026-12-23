@@ -171,6 +171,30 @@ the git log.
   pins `GDK_BACKEND=x11`, and says once on stderr why the tests that need a display skip,
   whether Xvfb is not installed or did not start. `GCM_TEST_REAL_DISPLAY=1` still runs them
   on your display. CI installs `xvfb` and fails on a skip, as before (#603).
+- **A GCM started from a console of another GCM now runs on its own files.** GCM put
+  `GCM_DATA_DIR`, `GCM_GLADE_DIR` and `GCM_SCRIPTS_DIR`, naming its own data folder, into its
+  environment as it started, so every console it opened held them, and so did everything else
+  it started. A GCM started from one of those consoles kept the values and took the first
+  one's glade file, styles and scripts for its own: started with the three that the installed
+  GCM 2.3.0 gives its tabs, a checkout's GCM read that version's `data` folder, with the
+  checkout's own code. GCM now sets none of the three. It finds its files from where its code
+  is, and a `GCM_DATA_DIR` you set yourself before starting GCM still names the folder it
+  uses, and still reaches its consoles as any variable you set does. Only that one was ever
+  read: nothing read the other two. A GCM up to 2.3.0 goes on giving the three to its tabs, so
+  a newer GCM started from one of them, other than through the launcher `install.sh` writes,
+  still takes that GCM's files. The launcher drops them, as it has since 2.1.0. For any other,
+  put `env -u GCM_DATA_DIR -u GCM_GLADE_DIR -u GCM_SCRIPTS_DIR` in front of the command (#636).
+- **With raw recording or OSC 52 on, a session that ends cleanly no longer ends with 129.**
+  Both settings run a console under GCM's relay, which closed its end of the program's
+  terminal as soon as the program had closed its own, before the program had exited. The
+  kernel hangs up a program that still holds that terminal, and the hangup replaced its
+  status. `data/scripts/ssh.expect`, which runs a host with a stored password, closes its
+  terminal a moment before it exits. Over a stand-in for ssh that exited 0 it ended with 129
+  ten times in ten, and a console set to close on **Only on clean exit** that ran a program
+  doing the same stayed open. The relay now gives the program up to a second to exit before
+  it closes the terminal: `ssh.expect` took at most 0.8 ms, and at most 32 ms with a tenth
+  of a CPU to itself. A program that closes its terminal and runs on is hung up after that
+  second, as before, and a program that exits at once is not delayed (#667).
 - `doit worktree_create` now checks the `.venv` it builds. Where `/usr/bin/python3` is not the
   version `.python-version` pins, as Ubuntu 26.04's 3.14.4 against 3.12.3, and the shell has
   no `UV_PYTHON`, its `uv sync` replaced the `.venv` it had just built with one on uv's own

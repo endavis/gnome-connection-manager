@@ -1,12 +1,14 @@
 """Main entry point for Gnome Connection Manager."""
 
-import os
 import sys
-from pathlib import Path
 
 
 def run(argv: list[str] | None = None) -> int:
     """Run the Gnome Connection Manager application.
+
+    It sets nothing in the environment: every program GCM starts, a console above all, inherits
+    it. `app.py` finds its own data folder, and reads the `GCM_DATA_DIR` a user set. A GCM up to
+    2.3.0 set that, `GCM_GLADE_DIR` and `GCM_SCRIPTS_DIR`, and gave them to its tabs (#636).
 
     Args:
         argv: Command line arguments (defaults to sys.argv)
@@ -17,20 +19,6 @@ def run(argv: list[str] | None = None) -> int:
     # Read by nothing below: app.main() takes sys.argv itself (#337).
     if argv is None:  # pragma: no mutate
         argv = sys.argv  # pragma: no mutate
-
-    # Set up paths for resources
-    # Check if running from source or installed
-    app_dir = Path(__file__).parent
-    data_dir = app_dir.parent.parent / "data"
-
-    # If data directory doesn't exist, try installed location
-    if not data_dir.exists():
-        data_dir = Path("/usr/share/gnome-connection-manager")
-
-    # Set environment variables for the app to find resources
-    os.environ.setdefault("GCM_DATA_DIR", str(data_dir))
-    os.environ.setdefault("GCM_GLADE_DIR", str(data_dir / "ui"))
-    os.environ.setdefault("GCM_SCRIPTS_DIR", str(data_dir / "scripts"))
 
     # Import and run the original application
     # This maintains backward compatibility while we refactor

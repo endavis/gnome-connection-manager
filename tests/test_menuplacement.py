@@ -2465,8 +2465,8 @@ def run_scenario(scenario, tmp_path, display, dpi="2"):
     environment = dict(os.environ, DISPLAY=display, GDK_BACKEND="x11", GDK_DPI_SCALE=dpi)
     for name in ("WAYLAND_DISPLAY", "GDK_SCALE", "XDG_CONFIG_HOME"):
         environment.pop(name, None)
-    # A GCM started from another's tab inherits where that one found its files, and a
-    # worktree's would then run the main checkout's.
+    # A GCM started from a tab of a GCM up to 2.3.0 inherits where that one found its files,
+    # and a worktree's would then run the main checkout's.
     for name in ("GCM_DATA_DIR", "GCM_GLADE_DIR", "GCM_SCRIPTS_DIR"):
         environment.pop(name, None)
     result = subprocess.run(

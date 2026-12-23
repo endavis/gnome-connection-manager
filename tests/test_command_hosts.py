@@ -5,7 +5,8 @@ values filled in and quoted for the shell, and `{password}` given to the command
 environment, as GCM_PASSWORD, never in a command line. These pin the command the type
 builds, run through a real sh; the environment reaching VTE, for a session and for both
 ways of reconnecting one; and against real GTK, the tab running it, directly and under
-the relay, Reconnect running it again, and the host dialog's page for it.
+the relay, a tab closing when its command ends cleanly under the relay (#667), Reconnect
+running it again, and the host dialog's page for it.
 """
 
 from __future__ import annotations
@@ -344,6 +345,16 @@ if scenario in ("a-command-host-runs-in-a-tab", "a-command-host-runs-under-the-r
     assert shown.count("s3cret") == 1 and '"$GCM_PASSWORD"' in shown, shown
     assert (getattr(v, "raw_path", None) is not None) == app.conf.RAW_SESSION_LOG, v.raw_path
     assert shown_messages == [], shown_messages
+elif scenario == "a-clean-end-under-the-relay-closes-its-tab":
+    # Close console: Only on clean exit. The command lets go of its terminal a moment before
+    # it exits, as ssh.expect does, and the relay used to hang it up by closing its end of
+    # that terminal, so that the session ended with 129 and the tab stayed (#667).
+    app.conf.RAW_SESSION_LOG = True
+    app.conf.AUTO_CLOSE_TAB = 2
+    v, _tab = open_host("exec <&- >&- 2>&-; sleep 0.05; exit 0")
+    assert getattr(v, "raw_path", None) is not None, "the command does not run under the relay"
+    pump(lambda: nb.get_n_pages() == 0, "the tab to close")
+    assert shown_messages == [], shown_messages
 elif scenario == "reconnect-runs-it-again":
     v, tab = open_host("printf 'run [%s]\\n' {password}")
     pump(lambda: "run [s3cret pass]" in whole(v), "the command to run")
@@ -422,6 +433,7 @@ print("OK")
     [
         "a-command-host-runs-in-a-tab",
         "a-command-host-runs-under-the-relay",
+        "a-clean-end-under-the-relay-closes-its-tab",
         "reconnect-runs-it-again",
         "the-dialog-edits-a-command-host",
     ],
