@@ -597,7 +597,7 @@ it, asking for a password where it needs one.
 character a folder's name should not hold, such as `/` or `:`, as `_`, so that any
 program can open the host's files as it opens its own. It needs
 `sshfs`, which Ubuntu installs with `sudo apt install sshfs`. GCM says when the mount is
-ready, or why it failed, in ssh's words where ssh gave any. While the host is mounted
+ready, or why it failed, in ssh's words where they say why. While the host is mounted
 there, its menu offers **Unmount SSHFS** in Mount's place, and GCM says when the host is
 unmounted, or why it could not be. Unmounting removes the host's folder from `~/mnt`
 again, as does a mount that fails, so that a folder is not left there for every host
@@ -636,18 +636,26 @@ there. Double-click a mount to open its folder, or right-click it for:
 The two tabs share the pane's width, and in a narrow pane their names are cut short.
 
 The mount connects with the host's user, address, port and private key file. When ssh
-asks for a password, GCM answers with the host's stored one, which never goes into a
+asks for the host's password, GCM answers with the stored one, which never goes into a
 command line. It answers nothing else: not a key's passphrase, and not whether to trust a
 host key ssh has never seen, so then the mount fails with **Host key verification
 failed.** Connect to the host once in a console and answer the question there, and the
 mount finds the key. sshfs makes a connection of its own, so the host's port forwarding,
 X11 and agent forwarding, compression, keep-alive and extra arguments are not used.
 
+GCM answers only the question of the host itself, as it does in a console
+([A host reached through a jump host](TERMINAL-USAGE.md#a-host-reached-through-a-jump-host)).
+Where ssh reaches the host through a jump host (`ProxyJump` in your ssh configuration) and
+the jump host asks for a password, the mount fails, and GCM names the host that asked,
+where ssh's question names it. A mount has no terminal to ask you on: set up a key for the
+jump host, in `~/.ssh` or in an agent.
+
 GCM asks sshfs to reconnect when the connection drops, and to stop waiting for a host
 that does not answer after 15 seconds. When the reason GCM shows is not enough, ssh's
 messages for the last mount of a host are in `sshfs-<host name>.log`, with any spaces in
 the name as underscores, in the `gcm` folder under `$XDG_RUNTIME_DIR`, usually
-`/run/user/<your uid>`.
+`/run/user/<your uid>`. The question of a jump host that asked for a password is in
+`sshfs-<host name>.asked`, beside it.
 
 ## See also
 

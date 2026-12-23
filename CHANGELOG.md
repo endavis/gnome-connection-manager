@@ -64,6 +64,12 @@ the git log.
   in the page, and on a version in its Supported Versions section that GCM lacks (#627).
 
 ### Fixed
+- **A mount that stops at a jump host's password question now says so.** Mounting a host through
+  a jump host (`ProxyJump`) that asks for a password failed with `Connection closed by UNKNOWN
+  port 65535`. GCM now says that the jump host asked for a password, names it where ssh's
+  question does, and says what helps. GCM answers only the question of the host itself, and a
+  mount has no terminal to ask you on, so set up a key for the jump host, in `~/.ssh` or in an
+  agent (#687).
 - **A host with a stored password no longer has its user name typed into the session after a
   login with a key.** When ssh logged in with a key or through an agent, GCM's login script
   took sshd's `Last login:` line for a question, and typed the user name and Enter into the

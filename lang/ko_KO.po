@@ -1820,6 +1820,12 @@ msgstr "{}은(는) {}에 마운트되어 있지 않습니다."
 msgid "its user begins with -, which ssh would read as an option."
 msgstr "사용자 이름이 -로 시작하므로 ssh가 옵션으로 읽습니다."
 
+msgid "{} asked for a password, and a mount has no terminal to ask you on. Set up a key for that host, in ~/.ssh or in an agent."
+msgstr "{}이(가) 암호를 요청했는데, 마운트에는 사용자에게 물어볼 터미널이 없습니다. 해당 호스트의 키를 ~/.ssh 또는 에이젼트에 설정하십시오."
+
+msgid "A host the connection goes through asked for a password, and a mount has no terminal to ask you on. Set up a key for that host, in ~/.ssh or in an agent."
+msgstr "연결이 거치는 호스트가 암호를 요청했는데, 마운트에는 사용자에게 물어볼 터미널이 없습니다. 해당 호스트의 키를 ~/.ssh 또는 에이젼트에 설정하십시오."
+
 msgid "Mounted"
 msgstr "마운트됨"
 

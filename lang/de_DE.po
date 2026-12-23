@@ -1749,6 +1749,12 @@ msgstr "{} ist nicht unter {} eingehängt."
 msgid "its user begins with -, which ssh would read as an option."
 msgstr "sein Benutzer beginnt mit -, was ssh als Option lesen würde."
 
+msgid "{} asked for a password, and a mount has no terminal to ask you on. Set up a key for that host, in ~/.ssh or in an agent."
+msgstr "{} hat nach einem Passwort gefragt, und beim Einhängen gibt es kein Terminal, in dem Sie danach gefragt werden könnten. Richten Sie für diesen Server einen Schlüssel ein, in ~/.ssh oder in einem Agenten."
+
+msgid "A host the connection goes through asked for a password, and a mount has no terminal to ask you on. Set up a key for that host, in ~/.ssh or in an agent."
+msgstr "Ein Server, über den die Verbindung läuft, hat nach einem Passwort gefragt, und beim Einhängen gibt es kein Terminal, in dem Sie danach gefragt werden könnten. Richten Sie für diesen Server einen Schlüssel ein, in ~/.ssh oder in einem Agenten."
+
 msgid "Mounted"
 msgstr "Eingehängt"
 

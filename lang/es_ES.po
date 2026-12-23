@@ -959,6 +959,12 @@ msgstr "{} no está montado en {}."
 msgid "its user begins with -, which ssh would read as an option."
 msgstr "su usuario comienza con -, que ssh leería como una opción."
 
+msgid "{} asked for a password, and a mount has no terminal to ask you on. Set up a key for that host, in ~/.ssh or in an agent."
+msgstr "{} pidió una contraseña, y al montar no hay terminal donde preguntarle. Configure una clave para ese host, en ~/.ssh o en un agente."
+
+msgid "A host the connection goes through asked for a password, and a mount has no terminal to ask you on. Set up a key for that host, in ~/.ssh or in an agent."
+msgstr "Un host por el que pasa la conexión pidió una contraseña, y al montar no hay terminal donde preguntarle. Configure una clave para ese host, en ~/.ssh o en un agente."
+
 msgid "Mounted"
 msgstr "Montados"
 
