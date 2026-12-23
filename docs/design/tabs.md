@@ -123,6 +123,28 @@ background, and emits no hidden menu's own. The real-GTK scenarios read a row's 
 the mark's own box, which Pango measures: on a selected row in Adwaita, the text beside
 it is white, the colour of a patch on a white row.
 
+## The windows' titles
+
+`window_title` makes each title: Preferences' Title, `conf.APP_TITLE`, then the name of the tab
+the window shows. Where Title is empty or only spaces it is `app_name`, so that a list of
+windows still says whose window it is (#665). A console window's title always names its tab
+(#255). The main window's does with Dynamic title on, `conf.UPDATE_TITLE`, and with it off is
+Title alone.
+
+`on_tab_focus` and `title_windows` follow a tab, so with Dynamic title off they leave the main
+window out, and nothing gave it Title: it kept the glade file's own, after a restart too.
+`title_main_window` titles it where a setting can have changed it, in `Wmain.__init__` and in
+`apply_settings_to_open_consoles`, which Preferences' OK calls. With Dynamic title off it gives
+the window Title alone, so that unticking the setting takes the last tab's name out. With it on
+it calls `title_windows`, which gives Title alone where no tab is shown: at the start with no
+startup console, where the placeholder pages of the glade file had left the window titled with
+the label of one, `Work - page 2`, measured, and for a Title saved with no console open, which
+`name_tabs` does not reach.
+
+The desktop finds GCM's icon by the window's class, which nothing in GCM sets and no title
+changes. `tests/test_window_title.py` reads it, and each title, from the X server in every
+scenario.
+
 ## The status bar
 
 `make_status_bar` builds one for the main window and one for each `ConsoleWindow` (#405), and

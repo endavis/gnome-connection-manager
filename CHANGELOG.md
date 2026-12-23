@@ -138,9 +138,27 @@ the git log.
   and no lock left. Where `setpriv` is not installed the Xvfb starts as it did. A script of
   your own that calls `start()` has its display only while it runs (#628).
 - **The guide says what Title does.** Preferences' **Title** was named in neither guide.
-  `docs/TERMINAL-USAGE.md` now says that it begins a window's title, that a console window
-  always shows it followed by the tab's name, and that the main window shows it only while
-  **Dynamic title** is ticked, which it is not by default (#628).
+  `docs/TERMINAL-USAGE.md` now says that it begins a window's title and that a console window
+  always shows it followed by the tab's name (#628).
+- **Editor command keeps a path with a space, an apostrophe or a backslash in one argument.**
+  With `code --goto {file}:{line}:{col}`, Ctrl+click on `app.py:42` in a folder named `My
+  Project` told the editor to open `/home/me/My` and `Project/app.py`; in `it's` it opened
+  nothing, and a backslash was lost. A path now stays one argument. A template with a quote not
+  closed, or a name other than `{file}`, `{line}` and `{col}`, and `$VISUAL` or `$EDITOR` with a
+  quote not closed, used to fail with nothing said. GCM now opens nothing and shows "Cannot open
+  the editor", with what it read and what a template can use. A width that pads with spaces, as
+  `{line:5}` outside quotes, gives `   42` where it gave `42`. The guide says how to quote and
+  how to use a shell (#683).
+- **Preferences' Title is the main window's title while Dynamic title is unticked.** Title did
+  nothing there unless Dynamic title was ticked too, which it is not by default: the window
+  stayed `Gnome Connection Manager`, after a restart too. It is now Title alone, as GCM starts
+  and as Preferences is saved, whichever tab is shown and in whichever pane, and unticking
+  Dynamic title takes the last tab's name out. With Dynamic title ticked, a window that shows
+  no tab is Title alone too: at the start with no startup console, where it showed the name of
+  a placeholder page, and at once when Preferences is saved with no console open. With a tab
+  shown nothing changes. A Title of only spaces gives `Gnome Connection Manager` as an empty
+  one does, where a window naming its tab showed a dash and the tab's name alone. A console
+  window's title and the window class the icon is found by are as they were (#665).
 - **View buffer opens a long scrollback in a fraction of the time.** With 50,000 lines in the
   scrollback it took 1.8 s to open for text of every kind, and 4.7 s for a log with a colour
   change every few words, and GCM did nothing else meanwhile. VTE's export was read twice, once

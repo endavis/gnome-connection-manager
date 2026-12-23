@@ -1320,6 +1320,9 @@ msgstr "Nächstes Terminal"
 msgid "Cannot open the editor"
 msgstr "Der Editor kann nicht geöffnet werden"
 
+msgid "Every quote must be closed. “Editor command” in Preferences can use only {file}, {line} and {col}, and {{ or }} for a brace."
+msgstr "Jedes Anführungszeichen muss geschlossen werden. „Editor-Befehl“ in den Einstellungen kann nur {file}, {line} und {col} verwenden, und {{ oder }} für eine geschweifte Klammer."
+
 msgid "Normal Size"
 msgstr "Normale Größe"
 

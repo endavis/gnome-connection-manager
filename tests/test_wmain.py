@@ -9,6 +9,7 @@ import io
 import logging
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -22,7 +23,7 @@ import pytest
 from gnome_connection_manager.utils import crypto, logpaths, shortcuts
 from gnome_connection_manager.utils.folders import FolderTree
 from tests.test_config import RefusalDialog
-from tests.test_i18n import german_catalog, german_text
+from tests.test_i18n import EDITOR_COMMAND_HELP, german_catalog, german_text
 
 
 class FakeIter:
@@ -6034,6 +6035,143 @@ def test_build_editor_command_falls_back_to_xdg_open(app_module, monkeypatch):
     assert app_module.build_editor_command("/tmp/x.py", 42, 7) == ["xdg-open", "/tmp/x.py"]
 
 
+# A folder of each kind that split the path wrongly, or lost a character of it, where the
+# template was filled in before it was split (#683). `{archive}` and `-old` alone were never
+# wrong, so each has a space as well.
+FOLDERS_THAT_BROKE_A_PATH = [
+    pytest.param("My Project", id="a-space"),
+    pytest.param("it's", id="an-apostrophe"),
+    pytest.param("a\\b", id="a-backslash"),
+    pytest.param('Notes "old"', id="double-quotes"),
+    pytest.param('13" screens', id="an-inch-mark"),
+    pytest.param("two\nlines", id="a-newline"),
+    pytest.param("{archive} 2024", id="braces"),
+    pytest.param("-old stuff", id="a-leading-dash"),
+]
+
+
+@pytest.mark.parametrize("folder", FOLDERS_THAT_BROKE_A_PATH)
+def test_build_editor_command_keeps_a_path_in_one_argument(app_module, monkeypatch, folder):
+    """A space ended its argument, an apostrophe or a double quote opened a quote, and a
+    backslash was lost, for the path went into the template before the split."""
+    monkeypatch.setattr(app_module.conf, "EDITOR_COMMAND", "code --goto {file}:{line}:{col}")
+    path = f"/home/me/{folder}/app.py"
+
+    assert app_module.build_editor_command(path, 42, 7) == ["code", "--goto", f"{path}:42:7"]
+
+
+def test_build_editor_command_keeps_a_path_in_one_argument_inside_the_templates_quotes(
+    app_module, monkeypatch
+):
+    """The quotes people put round {file} to get round this bug: an apostrophe in the path
+    still ended them."""
+    monkeypatch.setattr(app_module.conf, "EDITOR_COMMAND", "code --goto '{file}':{line}")
+    path = "/home/me/it's/app.py"
+
+    assert app_module.build_editor_command(path, 42, 7) == ["code", "--goto", f"{path}:42"]
+
+
+PLAIN_PATH = "/home/me/src/app.py"
+
+# Templates that gave these arguments before the path stayed in one, for a path with nothing
+# in it that the split read. Each still gives them.
+TEMPLATES_THAT_WORKED = [
+    pytest.param(
+        "code --goto {file}:{line}:{col}",
+        ["code", "--goto", f"{PLAIN_PATH}:42:7"],
+        id="bare",
+    ),
+    pytest.param(
+        "code --goto '{file}:{line}:{col}'",
+        ["code", "--goto", f"{PLAIN_PATH}:42:7"],
+        id="in-single-quotes",
+    ),
+    pytest.param(
+        'code --goto "{file}:{line}:{col}"',
+        ["code", "--goto", f"{PLAIN_PATH}:42:7"],
+        id="in-double-quotes",
+    ),
+    pytest.param(
+        "code --goto '{file}':{line}:{col}",
+        ["code", "--goto", f"{PLAIN_PATH}:42:7"],
+        id="quotes-round-the-file-alone",
+    ),
+    pytest.param("gvim +{line} {file}", ["gvim", "+42", PLAIN_PATH], id="plus-line"),
+    pytest.param(
+        "vim '+call cursor({line},{col})' {file}",
+        ["vim", "+call cursor(42,7)", PLAIN_PATH],
+        id="a-quoted-command",
+    ),
+    pytest.param(
+        "ed --at={line:03d} {file}", ["ed", "--at=042", PLAIN_PATH], id="a-format-with-zeros"
+    ),
+    pytest.param(
+        "ed --at={line:>05} {file}", ["ed", "--at=00042", PLAIN_PATH], id="a-format-aligned"
+    ),
+    pytest.param(
+        "ed '--json={{\"line\": {line}}}' {file}",
+        ["ed", '--json={"line": 42}', PLAIN_PATH],
+        id="json-in-doubled-braces",
+    ),
+    pytest.param(
+        "ed {{{file}}} {file}",
+        ["ed", f"{{{PLAIN_PATH}}}", PLAIN_PATH],
+        id="a-brace-round-the-path",
+    ),
+    pytest.param("ed ' two  spaces ' {file}", ["ed", " two  spaces ", PLAIN_PATH], id="spaces"),
+    pytest.param("ed '' {file}", ["ed", "", PLAIN_PATH], id="an-empty-word"),
+    pytest.param("ed a\\ b {file}", ["ed", "a b", PLAIN_PATH], id="an-escaped-space"),
+    pytest.param(
+        "ed\t{file}\n{line}", ["ed", PLAIN_PATH, "42"], id="a-tab-and-a-newline-between-words"
+    ),
+    pytest.param(
+        "'/opt/My Editor/bin/ed' {file}:{line}",
+        ["/opt/My Editor/bin/ed", f"{PLAIN_PATH}:42"],
+        id="a-quoted-editor-path",
+    ),
+    pytest.param("ed {file!s} {line!s}", ["ed", PLAIN_PATH, "42"], id="the-str-conversion"),
+    # The split used to take the quotes `!r` and `!a` put round the path off again.
+    pytest.param("ed {file!r}:{line}", ["ed", f"{PLAIN_PATH}:42"], id="the-repr-conversion"),
+    pytest.param("ed {file!a}", ["ed", PLAIN_PATH], id="the-ascii-conversion"),
+    pytest.param(
+        'sh -c "vi +{line} {file!r}"',
+        ["sh", "-c", f"vi +42 '{PLAIN_PATH}'"],
+        id="the-repr-conversion-in-a-script",
+    ),
+    pytest.param(
+        'sh -c \'vi "+$1" "$2"\' sh {line} {file}',
+        ["sh", "-c", 'vi "+$1" "$2"', "sh", "42", PLAIN_PATH],
+        id="a-script-given-arguments",
+    ),
+]
+
+
+@pytest.mark.parametrize(("template", "expected"), TEMPLATES_THAT_WORKED)
+def test_build_editor_command_gives_a_template_that_worked_the_same_arguments(
+    app_module, monkeypatch, template, expected
+):
+    monkeypatch.setattr(app_module.conf, "EDITOR_COMMAND", template)
+
+    assert app_module.build_editor_command(PLAIN_PATH, 42, 7) == expected
+
+
+def test_build_editor_command_keeps_the_arguments_of_an_editor_variable(app_module, monkeypatch):
+    """Not affected by #683, which holds the path apart from what the variable says."""
+    monkeypatch.setattr(app_module.conf, "EDITOR_COMMAND", "")
+    monkeypatch.delenv("VISUAL", raising=False)
+    monkeypatch.setenv("EDITOR", "emacsclient -n -a 'emacs -nw'")
+    path = "/home/me/My Project/app.py"
+
+    assert app_module.build_editor_command(path, 42, 7) == [
+        "emacsclient",
+        "-n",
+        "-a",
+        "emacs -nw",
+        "+42",
+        path,
+    ]
+
+
 @pytest.fixture
 def _spawned(monkeypatch, app_module):
     calls = []
@@ -6076,6 +6214,152 @@ def test_open_file_location_ignores_a_non_location_match(app_module, _spawned):
 
     assert app_module.Wmain.open_file_location(None, terminal, "not-a-location") is False
     assert _spawned == []
+
+
+@pytest.fixture
+def _said(monkeypatch, app_module):
+    """What `msgbox` is given, as (text, detail), with `_` the msgid whatever the locale."""
+    said: list[tuple[str, str]] = []
+    monkeypatch.setattr(app_module, "_", lambda text: text)
+    monkeypatch.setattr(
+        app_module, "msgbox", lambda text, parent=None, detail="": said.append((text, detail))
+    )
+    return said
+
+
+EDITOR_COMMANDS_THAT_CANNOT_BE_READ = [
+    pytest.param("code --goto '{file}:{line}", id="an-open-quote"),
+    pytest.param("code {file} \\", id="a-trailing-backslash"),
+    pytest.param("code --goto {file}:{line}:{column}", id="a-name-that-is-no-field"),
+    pytest.param("code {file} {", id="a-lone-opening-brace"),
+    pytest.param("code {file} }", id="a-lone-closing-brace"),
+    pytest.param("code {}", id="no-name"),
+    pytest.param("code {0}", id="a-number"),
+    pytest.param("code {file.name}", id="a-part-of-the-file"),
+    pytest.param("code {file[0]}", id="an-index-of-the-file"),
+    pytest.param("code {line:{width}}", id="a-name-inside-a-format"),
+    pytest.param("code {line:z}", id="a-format-the-line-cannot-take"),
+]
+
+
+@pytest.mark.parametrize("template", EDITOR_COMMANDS_THAT_CANNOT_BE_READ)
+def test_open_file_location_says_so_where_the_template_cannot_be_read(
+    tmp_path, app_module, monkeypatch, caplog, _spawned, _said, template
+):
+    """One message, with the template and what it can use; nothing is started, and the log
+    gets a line with no traceback to print on standard error (#683)."""
+    (tmp_path / "app.py").write_text("x\n")
+    monkeypatch.setattr(app_module.conf, "EDITOR_COMMAND", template)
+    terminal = LocationTerminal(LogHost(name="local", host=""))
+
+    with caplog.at_level(logging.WARNING, logger="gnome_connection_manager"):
+        result = app_module.Wmain.open_file_location(None, terminal, f"{tmp_path / 'app.py'}:42")
+
+    assert result is False
+    assert _spawned == []
+    assert _said == [
+        ("Cannot open the editor", f"Editor command: {template}\n\n{EDITOR_COMMAND_HELP}")
+    ]
+    [record] = caplog.records
+    assert record.exc_info is None
+    assert record.getMessage().startswith("The editor command cannot be read: ")
+    assert "Traceback" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("variables", "named"),
+    [
+        pytest.param({"VISUAL": 'vi "x', "EDITOR": "vim"}, "VISUAL", id="visual"),
+        pytest.param(
+            {"VISUAL": "", "EDITOR": 'vi "x'}, "EDITOR", id="editor-where-visual-is-empty"
+        ),
+        pytest.param({"EDITOR": 'vi "x'}, "EDITOR", id="editor-where-visual-is-not-set"),
+    ],
+)
+def test_open_file_location_says_so_where_an_editor_variable_cannot_be_read(
+    tmp_path, app_module, monkeypatch, _spawned, _said, variables, named
+):
+    """The variable that was read, and its value, as the template is named in its message."""
+    (tmp_path / "app.py").write_text("x\n")
+    monkeypatch.setattr(app_module.conf, "EDITOR_COMMAND", "")
+    for variable in ("VISUAL", "EDITOR"):
+        monkeypatch.delenv(variable, raising=False)
+    for variable, value in variables.items():
+        monkeypatch.setenv(variable, value)
+    terminal = LocationTerminal(LogHost(name="local", host=""))
+
+    result = app_module.Wmain.open_file_location(None, terminal, f"{tmp_path / 'app.py'}:42")
+
+    assert result is False
+    assert _spawned == []
+    assert _said == [
+        ("Cannot open the editor", f"${named}: {variables[named]}\n\n{EDITOR_COMMAND_HELP}")
+    ]
+
+
+def test_open_file_location_shows_an_argument_with_a_space_as_one_where_the_editor_will_not_start(
+    tmp_path, app_module, monkeypatch, _said
+):
+    """The command joined with spaces read as two arguments for a path with a space (#683)."""
+    folder = tmp_path / "My Project"
+    folder.mkdir()
+    (folder / "app.py").write_text("x\n")
+    monkeypatch.setattr(app_module.conf, "EDITOR_COMMAND", "ed {file} {line}")
+
+    def gone(command, *args, **kwargs):
+        raise FileNotFoundError(command[0])
+
+    monkeypatch.setattr(app_module.subprocess, "Popen", gone)
+    terminal = LocationTerminal(LogHost(name="local", host=""))
+
+    result = app_module.Wmain.open_file_location(None, terminal, f"{folder / 'app.py'}:42")
+
+    assert result is False
+    assert _said == [(f"Cannot open the editor\ned '{folder / 'app.py'}' 42", "")]
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="runs a #!/bin/sh script, which needs a POSIX shell and the executable bit",
+)
+def test_open_file_location_starts_a_real_editor_with_the_path_whole(
+    tmp_path, app_module, monkeypatch, _said
+):
+    """A stand-in editor, a script that writes each argument it is given and a NUL after it,
+    started by GCM for a file under a folder named with a space and an apostrophe (#683)."""
+    marks = tmp_path / "arguments"
+    editor = tmp_path / "editor"
+    editor.write_text(
+        f'#!/bin/sh\nfor argument in "$@"; do printf "%s\\0" "$argument"; done > "{marks}"\n'
+    )
+    editor.chmod(0o755)
+    folder = tmp_path / "Ana's Project"
+    folder.mkdir()
+    (folder / "app.py").write_text("x\n")
+    monkeypatch.setattr(
+        app_module.conf,
+        "EDITOR_COMMAND",
+        f"{shlex.quote(str(editor))} --goto {{file}}:{{line}}:{{col}}",
+    )
+    # What a traceback prints is a relative path, found from the console's folder.
+    monkeypatch.setattr(app_module, "terminal_working_directory", lambda terminal: str(folder))
+    started: list[subprocess.Popen[bytes]] = []
+    start = subprocess.Popen
+
+    def popen(command, *args, **kwargs):
+        started.append(start(command, *args, **kwargs))
+        return started[-1]
+
+    monkeypatch.setattr(app_module.subprocess, "Popen", popen)
+    terminal = LocationTerminal(LogHost(name="local", host=""))
+
+    assert app_module.Wmain.open_file_location(None, terminal, "app.py:42:7") is True
+
+    [process] = started
+    assert process.wait(timeout=30) == 0
+    given = [os.fsdecode(argument) for argument in marks.read_bytes().split(b"\0")[:-1]]
+    assert given == ["--goto", f"{folder / 'app.py'}:42:7"]
+    assert _said == []
 
 
 def test_file_pattern_is_registered_as_a_match(app_module):

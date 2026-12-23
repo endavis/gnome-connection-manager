@@ -1267,6 +1267,9 @@ msgstr "Следующая консоль"
 msgid "Cannot open the editor"
 msgstr "Не удаётся открыть редактор"
 
+msgid "Every quote must be closed. “Editor command” in Preferences can use only {file}, {line} and {col}, and {{ or }} for a brace."
+msgstr "Каждая кавычка должна быть закрыта. «Команда редактора» в Параметрах может использовать только {file}, {line} и {col}, а также {{ или }} для фигурной скобки."
+
 msgid "Normal Size"
 msgstr "Обычный размер"
 

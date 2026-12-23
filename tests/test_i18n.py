@@ -677,6 +677,27 @@ def test_the_preferences_window_is_named_as_its_menu_items_are(po: Path | None) 
     )
 
 
+# What is shown under `Cannot open the editor` where an editor command, or $VISUAL or $EDITOR,
+# cannot be read (#683): the msgid, as `open_file_location` gives it to `_()`.
+EDITOR_COMMAND_HELP = (
+    "Every quote must be closed. “Editor command” in Preferences can use only {file}, "
+    "{line} and {col}, and {{ or }} for a brace."
+)
+
+
+@pytest.mark.parametrize("po", LANGUAGES, ids=lambda po: "msgids" if po is None else po.stem)
+def test_the_editor_message_names_the_setting_as_preferences_draws_it(po: Path | None) -> None:
+    """The message tells where to look, so it holds the label Preferences draws for Editor
+    command, as each language gives it, and no other word for it (#683)."""
+    entries: dict[str, str] = {} if po is None else catalog_entries(po)
+    label = entries.get("Editor command") or "Editor command"
+    message = entries.get(EDITOR_COMMAND_HELP) or EDITOR_COMMAND_HELP
+
+    assert label in message, f"{language_name(po)}: {label!r} is not in {message!r}"
+    if po is not None:
+        assert message != EDITOR_COMMAND_HELP, f"{po.name} has no translation of it"
+
+
 @pytest.mark.parametrize("po", CATALOGS, ids=lambda po: po.stem)
 def test_no_catalog_keeps_an_entry_nothing_uses(po: Path) -> None:
     """An entry nothing asks for is never shown, and is kept in step with the rest for nothing.
