@@ -279,7 +279,7 @@ class Ssh(ConnectionType):
         if len(host.user) == 0:
             # Into the host itself, as addTab always has.
             host.user = programs.username
-        if host.password == "":
+        if host.password == "":  # nosec B105  # asks whether a password is stored, it holds none
             environment = None
             args = [programs.ssh, "-l", host.user, "-p", host.port]
         else:
@@ -318,7 +318,10 @@ class Telnet(ConnectionType):
     id = "telnet"
 
     def command(self, host, programs: Programs) -> Command:
-        if host.user == "" or host.password == "":
+        if (
+            host.user == ""  # no user to type
+            or host.password == ""  # nosec B105  # asks whether a password is stored, it holds none
+        ):
             environment = None
             args = [programs.telnet]
         else:
@@ -440,7 +443,10 @@ class Rdp(ConnectionType):
             return Command([windows, *mstsc_arguments(host)])
         client = rdp_client()
         args = rdp_arguments(host, programs.tab_window if self.in_tab(host, programs) else None)
-        if host.user == "" or host.password == "":
+        if (
+            host.user == ""  # no user to type
+            or host.password == ""  # nosec B105  # asks whether a password is stored, it holds none
+        ):
             return Command([client, *args])
         return Command(
             [programs.expect, host.type, client, *args], expect_environment(host.password)

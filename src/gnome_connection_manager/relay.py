@@ -83,13 +83,13 @@ class RawRecorder:
         if not path:
             return
         try:
-            self._handle = Path(path).open("ab", buffering=0)  # noqa: SIM115 - closed below
+            self._handle = Path(path).open("ab", buffering=0)  # noqa: SIM115  # closed below
         except OSError:
             self._handle = None
             return
         if timing_path:
             try:
-                self._timing = Path(timing_path).open("a", buffering=1)  # noqa: SIM115
+                self._timing = Path(timing_path).open("a", buffering=1)  # noqa: SIM115  # kept as self._timing, closed below by _close_timing()
             except OSError:
                 self._timing = None
 

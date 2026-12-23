@@ -262,10 +262,6 @@ files = ["tests/test_python_versions_agree.py"]
 why = "GCM's Python is the system's (#324)."
 
 [[absent]]
-files = ["tests/test_security_triage_skill.py"]
-why = "#602 left it for #607, which gives every `# noqa` and `# nosec` a reason and then takes this test: three of its checks failed here in #602's trial."
-
-[[absent]]
 files = ["tests/test_workflow_uv_python.py"]
 why = "It asserts the setup-python and UV_PYTHON shape that GCM's workflows do not use (#580)."
 

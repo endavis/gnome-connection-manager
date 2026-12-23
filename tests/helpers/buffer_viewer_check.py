@@ -29,15 +29,15 @@ SCENARIO = sys.argv[1]
 os.environ["HOME"] = tempfile.mkdtemp(dir=sys.argv[2])
 sys.argv = ["gcm"]
 
-import gi  # noqa: E402
+import gi  # noqa: E402  # HOME is set above it first
 
 gi.require_version("Gdk", "3.0")
 gi.require_version("Gtk", "3.0")
 gi.require_version("Vte", "2.91")
-from gi.repository import GLib, Gtk, Vte  # noqa: E402
-from tests.test_vtehtml import old_parse_vte_html  # noqa: E402
+from gi.repository import GLib, Gtk, Vte  # noqa: E402  # gi pins
+from tests.test_vtehtml import old_parse_vte_html  # noqa: E402  # HOME is set above it first
 
-from gnome_connection_manager import app  # noqa: E402
+from gnome_connection_manager import app  # noqa: E402  # gi pins
 
 app.conf.CHECK_UPDATES = False
 

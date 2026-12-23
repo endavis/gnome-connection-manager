@@ -233,18 +233,17 @@ exclude_dirs = [
     ".mypy_cache/*",
     ".ruff_cache/*",
 ]
-# B603/B607 are what GCM is for: it spawns ssh, telnet and the user's shell, by design
-# and with an argv list rather than a shell string. B101 is asserts in our own tooling.
-# Matches the template's skips.
+# What bandit does not run, for every file. The template skips B101, B603 and B607, and GCM
+# skips them too: B603 and B607 are what GCM is for, as it spawns ssh, telnet and the user's
+# shell, by design and with an argv list rather than a shell string, and B101 is asserts in
+# our own tooling. B107, B606 and B110 are GCM's own, and each entry says why. B404, B310 and
+# B105 are not skipped: each line bandit reports for them has a `# nosec <ID>  # <reason>` (#607).
 skips = [
     "B101",  # asserts in our own tooling
     "B603",  # subprocess without shell=True -- that is the safe form, and GCM's purpose
     "B607",  # partial executable path -- ssh/telnet/$SHELL are resolved from PATH by design
-    "B404",  # importing subprocess at all, which follows from the two above
-    "B105",  # "hardcoded password" -- empty `pwd=""` defaults and variables named `pass*`
-    "B107",  # same, as a default argument
+    "B107",  # a "hardcoded password" default argument, such as an empty `pwd=""`
     "B606",  # os.execvp in relay.py, which replaces the forked child with the program it runs, by design
-    "B310",  # urlopen for the update check, against a constant https URL
     "B110",  # try/except/pass around optional GTK calls that differ across VTE versions
 ]
 

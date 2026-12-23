@@ -11,14 +11,14 @@ import tempfile
 os.environ["HOME"] = tempfile.mkdtemp()
 sys.argv = ["gcm"]
 
-import gi  # noqa: E402
+import gi  # noqa: E402  # after the scratch HOME and argv set above, which the imports below read
 
 gi.require_version("Gdk", "3.0")
 gi.require_version("Gtk", "3.0")
 gi.require_version("Vte", "2.91")
-from gi.repository import Gtk, Pango  # noqa: E402
+from gi.repository import Gtk, Pango  # noqa: E402  # the version pins above must come first
 
-from gnome_connection_manager import app  # noqa: E402
+from gnome_connection_manager import app  # noqa: E402  # app reads HOME on import; set above
 
 HTML = (
     "<pre>plain\n"
@@ -142,7 +142,7 @@ repeat.destroy()
 print("REUSE-OK")
 
 # The view must not sit on the theme background: light text on it is invisible.
-import gi.repository.Gdk as Gdk  # noqa: E402
+import gi.repository.Gdk as Gdk  # noqa: E402  # Gdk is used only by the check that starts here
 
 
 class Dark(Snapshot):

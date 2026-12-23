@@ -456,7 +456,7 @@ import sys
 import pytest
 
 if sys.argv[1] == "mutmut":
-    import mutmut  # noqa: F401
+    import mutmut  # noqa: F401  # imported only to have mutmut loaded, as it is in its own process
 os.environ["MUTANT_UNDER_TEST"] = ""
 arguments = ["-q", "-rs", "-p", "no:cacheprovider", "-p", "no:platformdirs", "test_draws.py"]
 codes = [int(pytest.main(arguments)) for _ in range(int(sys.argv[2]))]

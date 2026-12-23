@@ -202,7 +202,7 @@ def run(out: Path, deadline: float = DEADLINE) -> bool:
             env = environment(dict(os.environ), home, display, shell)
             print(f"GCM on {display} under HOME={home}")
             try:
-                done = subprocess.run(  # nosec B603
+                done = subprocess.run(
                     [sys.executable, "-u", str(Path(__file__).resolve()), "--window", str(shot)],
                     env=env,
                     cwd=REPO,

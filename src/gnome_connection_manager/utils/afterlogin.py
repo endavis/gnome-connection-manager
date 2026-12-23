@@ -30,12 +30,12 @@ from pathlib import Path
 
 # The state of the terminal the session's program reads.
 CONNECTING = "connecting"  # canonical with echo: connecting, or asking a question
-SECRET = "secret"  # canonical without echo: reading a password or a passphrase
+SECRET = "secret"  # nosec B105  # the name of a terminal state, not a password: canonical without echo, reading a password or a passphrase
 SESSION = "session"  # raw: the session has started
 
 # What becomes of a key typed while the commands wait.
 HOLD = "hold"  # typed after the commands
-PASS = "pass"  # typed now
+PASS = "pass"  # nosec B105  # what becomes of a key, not a password: typed now
 
 QUIET = 0.3  # seconds the session's output must pause once it has started
 SETTLE = 2.0  # seconds after the session started that the commands go, paused or not

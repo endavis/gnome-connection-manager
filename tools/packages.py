@@ -136,7 +136,7 @@ def built_rpm(path: str) -> dict[str, object]:
 
 
 def _run(command: list[str]) -> str:
-    return subprocess.run(command, capture_output=True, text=True, check=True).stdout  # nosec B603
+    return subprocess.run(command, capture_output=True, text=True, check=True).stdout
 
 
 def differences(makefile: str, target: str, found: dict[str, object]) -> list[str]:

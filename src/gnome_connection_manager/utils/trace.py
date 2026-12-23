@@ -42,7 +42,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
-import subprocess
+import subprocess  # nosec B404  # runs git, as an argument list, to name the commit GCM runs from
 import sys
 from typing import TYPE_CHECKING, TextIO
 

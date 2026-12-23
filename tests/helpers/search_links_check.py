@@ -14,17 +14,17 @@ os.environ["HOME"] = tempfile.mkdtemp()
 sys.argv = ["gcm"]
 warnings.simplefilter("ignore")
 
-import io  # noqa: E402
+import io  # noqa: E402  # grouped with the imports that follow the scratch HOME
 
-import gi  # noqa: E402
+import gi  # noqa: E402  # after the scratch HOME and argv set above, which the imports below read
 
 gi.require_version("Gdk", "3.0")
 gi.require_version("Gtk", "3.0")
 gi.require_version("Vte", "2.91")
-from gi.repository import Gdk, Gtk, Vte  # noqa: E402
+from gi.repository import Gdk, Gtk, Vte  # noqa: E402  # the version pins above must come first
 
-from gnome_connection_manager import app  # noqa: E402
-from gnome_connection_manager.utils import trace  # noqa: E402
+from gnome_connection_manager import app  # noqa: E402  # app reads HOME on import; set above
+from gnome_connection_manager.utils import trace  # noqa: E402  # kept with the app import above
 
 # Unmistakable markers: the `links` trace must hold neither (#513).
 SEARCH_MARK = "SEARCHMARKQZX"

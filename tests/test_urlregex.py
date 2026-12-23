@@ -49,7 +49,7 @@ def test_every_pattern_compiles_under_vte():
     for name, pattern in patterns.items():
         try:
             Vte.Regex.new_for_match(pattern, len(pattern), urlregex.PCRE2_FLAGS)
-        except Exception as exc:  # noqa: BLE001 - the name is the useful part of the failure
+        except Exception as exc:  # noqa: BLE001  # the name is the useful part of the failure
             pytest.fail(f"urlregex.{name} does not compile: {exc}")
 
 
