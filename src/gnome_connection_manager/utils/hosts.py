@@ -397,10 +397,10 @@ def kept_pass(host: Host, *, keep_unread: bool = True, stored: str | None = None
     """The `pass` text a save writes as it is, or None where it encrypts the host's password.
 
     A password that could not be read is written back as the file had it, until one is typed
-    (#598). An export passes `keep_unread` False and gets none: its passwords are encrypted
-    with its own, and this text is not. `stored`, where given, is the `pass` line as it is, for
-    a save while GCM has no key to encrypt with: the host's password is not used then (#599).
-    The text may be empty, which is no reason to encrypt.
+    (#598). An export asks for `keep_unread` False, of `store.server_records`, and gets none:
+    its passwords are encrypted with its own, and this text is not. `stored`, where given, is
+    the `pass` line as it is, for a save while GCM has no key to encrypt with: the host's
+    password is not used then (#599). The text may be empty, which is no reason to encrypt.
     """
     if stored is not None:
         return stored
@@ -582,11 +582,16 @@ class HostUtils:
     ):
         """Write one host. `pwd` is the caller's to supply, as for load_host_from_ini.
 
+        What calls it is the tools that make a gcm.conf of their own, `tools/sandbox.py` and
+        `tools/screenshot.py`, and the tests. A save and an export write their hosts through
+        `store.server_records` and `store.write_servers`, which come to the same text: an
+        export asks for `keep_unread` False, and a save for `stored` where it has no key.
+
         A password that could not be read is written back as the file had it, until one is
-        typed (#598). An export passes `keep_unread` False and gets none: its passwords are
-        encrypted with its own, and this text is not. `stored`, where given, is the `pass` line
-        as it is, for a save while GCM has no key to encrypt with: `pwd` and the host's
-        password are not used then (#599).
+        typed (#598). `keep_unread` False gets none: an export's passwords are encrypted with
+        its own, and this text is not. `stored`, where given, is the `pass` line as it is, for a
+        save while GCM has no key to encrypt with: `pwd` and the host's password are not used
+        then (#599).
 
         The options are `host_record`'s and `host_section`'s, the text of `pass` is
         `kept_pass`'s, and `crypto.encrypt` is asked only where that gives none (#629).

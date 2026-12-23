@@ -8,7 +8,10 @@ and gives back what it found: `read_options`, `read_shortcuts` and `read_hosts`.
 first plain data, section by section and option by option: `options_written` for the options,
 `records_written` for the rest, as `Records`. Only then is it text in a `RawConfigParser`,
 `write_options` and `write_records`, so that what a save writes can be compared before it is
-written (the work that follows, #612). Import and export come into it in the last part of #629.
+written (the work that follows, #612). An export of the hosts is the same under a password of
+its own: `export_config` makes it from `server_records`, with a `[gcm]` section first that holds
+the password backwards, encrypted with it. `open_export` checks the password of a file somebody
+chose against that section, and `read_export` reads the rest.
 
 `CONFIG_OPTIONS` is each option's place: the attribute of `conf` in app.py it fills, its
 section and option, and the type it is read as. A load goes through it in its order. A save
@@ -27,7 +30,7 @@ from __future__ import annotations
 import configparser
 from typing import TYPE_CHECKING, NamedTuple
 
-from gnome_connection_manager.utils import configfile
+from gnome_connection_manager.utils import configfile, crypto
 from gnome_connection_manager.utils import snippets as snippetlib
 from gnome_connection_manager.utils.folders import SECTION_PREFIX as FOLDER_PREFIX
 from gnome_connection_manager.utils.folders import FolderTree, number, path_in
@@ -36,6 +39,7 @@ from gnome_connection_manager.utils.shortcuts import bound_key, parse_custom_key
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+    from pathlib import Path
 
     from gnome_connection_manager.utils.folders import Folder
     from gnome_connection_manager.utils.hosts import Host
@@ -644,3 +648,110 @@ def write_records(
         config.add_section(section)
         for option, text in options.items():
             config.set(section, option, text)
+
+
+class OpenedExport(NamedTuple):
+    """An export file that its password opens: the file as `configfile` read it, and the one
+    thing its `[gcm]` section says of it."""
+
+    reading: configfile.Reading
+    legacy: bool  # its `[gcm]` text is XOR's, as only an export from before AES has (#601)
+
+
+class ExportRead(NamedTuple):
+    """What an export holds of the hosts and the folders, read and not yet taken over (#629).
+
+    The hosts are not filed in the folders, and a name that repeats in a folder is not told
+    apart: the import does both as it draws the tree, the names after the filing (#351), where
+    `HostsRead` has both done. The count says what was repaired in the folders and not which
+    folder, as `HostsRead`'s counts do.
+    """
+
+    groups: dict[str, list[Host]]  # by the `group` each host has in the file, as it is there
+    folders: FolderTree  # read from the file, and repaired
+    hosts: list[Host]  # in the file's order, which a repeated name is told apart in
+    fixes: int  # problems repaired in the folder tree
+
+
+def open_export(path: Path, password: str) -> OpenedExport:
+    """Read the export at `path` and check `password` against its `[gcm]` section (#629).
+
+    That section holds the password backwards, encrypted with it, in the format of the GCM that
+    wrote the export, so reading it tells a wrong password from a right one and says which
+    format the export is in. Raises `crypto.DecryptionError` where `password` is not the
+    export's. A file that is no export raises another error: `configfile.UnreadableError`
+    where it cannot be read, and a `configparser.Error` where it has no `[gcm]` section, or
+    that section has no `gcm` option. The caller tells the first from the rest.
+    """
+    reading = configfile.load(path)
+    # By the export's own text: conf.VERSION is of the gcm.conf GCM started from, and says
+    # nothing of this file (#601).
+    legacy = crypto.export_is_legacy(password, reading.config.get("gcm", "gcm"))
+    return OpenedExport(reading, legacy)
+
+
+def read_export(reading: configfile.Reading, password: str, *, legacy: bool) -> ExportRead:
+    """Read every `[host ...]` section of an export and its folder tree (#629).
+
+    `password` is the export's, and `legacy` what `open_export` found: `load_host_from_export`
+    reads each host's password by them. A host that cannot be read refuses the whole file, its
+    error passing through, where a load of gcm.conf puts the section aside and goes on
+    (`read_hosts`): the import replaces the list, and has nowhere to keep it. A folder id that
+    named two records is forgotten, as in a load, so that those hosts are filed by their path.
+
+    A file merged by hand can repeat an id, and the repeats are told apart here, in the order
+    of `groups`: the first keeps it. Nothing here files the hosts in the folders, or renames one
+    that repeats a name in its folder, as `read_hosts` does: the import does both as it draws
+    the tree (#351).
+    """
+    config = reading.config
+    groups: dict[str, list[Host]] = {}
+    read: list[Host] = []
+    for section in config.sections():
+        if not section.startswith(configfile.HOST_PREFIX):
+            continue
+        host = HostUtils.load_host_from_export(config, section, password, legacy=legacy)
+
+        if host.group not in groups:
+            groups[host.group] = []
+
+        groups[host.group].append(host)
+        read.append(host)
+    refile_ambiguous_hosts(groups, reading.ambiguous_folders)
+    folders, fixes = FolderTree.load(config)
+    # The import replaces the whole list, so these ids only need to be unique
+    # among themselves. Host mints one for any record that predates ADR-0001, so
+    # what is left is an exported file hand-edited or merged into a repeat.
+    HostUtils.ensure_unique_ids(h for hs in groups.values() for h in hs)
+    return ExportRead(groups, folders, read, len(fixes))
+
+
+def export_config(
+    groups: dict[str, list[Host]],
+    folders: FolderTree,
+    password: str,
+    encrypt: Callable[[str, str], str],
+) -> configparser.RawConfigParser:
+    """An export of `groups` and `folders` as a configuration, for the caller to write (#629):
+    `[gcm]`, then `[folder <id>]` for each folder and `[host N]` for each host from 1.
+
+    `[gcm]` holds `password` backwards, encrypted with it, which is what `open_export` checks.
+    `encrypt(passphrase, text)` is asked for that first, and then for each host's password, in
+    the order of `groups`, under `password`. A host whose stored password could not be read has
+    none written: its text is not encrypted with `password`, and the export holds no text it
+    could not read (`server_records` with `keep_unread` False).
+
+    The hosts are filed in the folders first, by `sync_folders`, once the check is made, so each
+    is written with the path of its folder. That changes `groups` and `folders` in place, as the
+    rest of GCM holds those very objects.
+    """
+    config = configparser.RawConfigParser()
+    config.add_section("gcm")
+    config.set("gcm", "gcm", encrypt(password, password[::-1]))
+    sync_folders(groups, folders)
+    write_servers(
+        config,
+        server_records(groups, folders, keep_unread=False),
+        lambda plain: encrypt(password, plain),
+    )
+    return config

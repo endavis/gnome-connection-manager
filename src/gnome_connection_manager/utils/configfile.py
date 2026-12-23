@@ -48,8 +48,8 @@ renumbers the hosts, so the section cannot stay where it was.
 
 A host's password HostUtils.load_host_from_ini cannot read (#598) is kept by its `Host`, as
 an unread section is by `UnreadHost`: the host stays in the list, with no password, and holds
-the `pass` text as the file had it. HostUtils.save_host_to_ini writes it back until a
-password is typed.
+the `pass` text as the file had it. `store.write_servers` writes it back, by
+`hosts.kept_pass`, until a password is typed.
 
 Pure of GTK and of configuration globals, so it is tested directly.
 """

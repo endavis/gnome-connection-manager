@@ -1208,7 +1208,9 @@ def test_a_clone_keeps_a_password_that_could_not_be_read() -> None:
 
 def test_an_export_gets_no_password_where_one_could_not_be_read() -> None:
     """Not the text, which is not encrypted with the export's password, nor an empty one
-    encrypted, which reads as a host that has none."""
+    encrypted, which reads as a host that has none. `keep_unread` False is what an export asks of
+    `store.server_records`, and no export calls `save_host_to_ini` now: this holds the half of it
+    that is `kept_pass`'s, and tests/test_store_export.py the export's own."""
     host, _stored = host_with_a_pass_of_another_key()
 
     assert pass_written(host, keep_unread=False) == ""
@@ -1390,8 +1392,10 @@ def test_a_password_keeps_its_spaces_through_the_ini_round_trip(password: str) -
 
 @pytest.mark.parametrize("password", [" s3cret ", "   "])
 def test_a_password_keeps_its_spaces_through_an_export_and_an_import(password: str) -> None:
-    """An export is written by the same `save_host_to_ini`, under the export's own password,
-    and an import reads each host by `load_host_from_export` (#601)."""
+    """`save_host_to_ini` under the export's own password, which is how an export wrote each
+    host before #629, and an import reads each host by `load_host_from_export` (#601). An export
+    is made by `store.export_config` now, and tests/test_store_export.py holds the same two
+    passwords through it."""
     host = make_sample_host()
     host.password = password
     config = configparser.RawConfigParser()

@@ -420,6 +420,7 @@ pytest_add_cli_args_test_selection = [
     "tests/test_shortcuts.py",
     "tests/test_snippets.py",
     "tests/test_store.py",
+    "tests/test_store_export.py",
     "tests/test_store_load.py",
     "tests/test_store_records.py",
     "tests/test_tabcolors.py",

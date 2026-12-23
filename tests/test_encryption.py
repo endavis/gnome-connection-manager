@@ -116,10 +116,11 @@ def test_the_remaining_crypto_callers_still_resolve_through_app(app_module):
     `HostUtils` moved to utils/hosts.py in #138 and is no longer covered here -- it
     calls `crypto.encrypt` / `crypto.decrypt` module-qualified, so `crypto` is its patch
     point, not `app`. This test caught that move: it failed the moment the class left,
-    which is what it is for. What remains are Wmain's import/export paths, which still
-    resolve their crypto through app's globals: the export `encrypt`, and the import
-    `crypto`, where it reads the export by its own texts and no longer through `decrypt`
-    (#601).
+    which is what it is for. What remains are Wmain's import/export handlers, which still
+    resolve what they use through app's globals: the import `crypto`, for the
+    `DecryptionError` of a wrong password, where it reads the export by its own texts and no
+    longer through `decrypt` (#601), and the export `encrypt`, which it hands to
+    `store.export_config` for the check and for each password (#629).
     """
     callers = (
         app_module.Wmain.on_importar_servidores1_activate,
