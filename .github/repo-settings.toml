@@ -43,7 +43,9 @@ default_setup = "not-configured"
 name = "main"
 target = "branch"
 enforcement = "active"
-# Repository admins (role id 5) may bypass on pull requests only.
+# Repository admins (role id 5) may always bypass the ruleset. `always` lets them push to
+# `main` directly as well as merge a pull request, where the template's `pull_request`
+# would allow only the merge.
 bypass_actors = [{ actor_id = 5, actor_type = "RepositoryRole", bypass_mode = "always" }]
 conditions = { ref_name = { include = ["~DEFAULT_BRANCH"], exclude = [] } }
 
@@ -93,6 +95,6 @@ severity = "errors"
 type = "required_status_checks"
 
 [rulesets.rules.parameters]
-required_status_checks = [{ context = "require-label" }]
+required_status_checks = [{ context = "require-label" }, { context = "ci-complete" }]
 strict_required_status_checks_policy = true
 do_not_enforce_on_create = false

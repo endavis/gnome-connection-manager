@@ -485,7 +485,8 @@ Fill out the PR template (`.github/pull_request_template.md`):
 
 ### PR Review Process
 
-1. **Automated checks** - CI must pass (tests, lint, type-check)
+1. **Automated checks** - CI must pass: `ci-complete` is a required check, and it passes only
+   when the `test`, `lint`, `package` and `docs` jobs of `ci.yml` do
 2. **Code review** - At least one maintainer approval required
 3. **Address feedback** - Respond to review comments
 4. **Add `ready-to-merge` label** - When PR is approved and CI passes (see below)
@@ -493,26 +494,35 @@ Fill out the PR template (`.github/pull_request_template.md`):
 
 ### Merge Gate and `ready-to-merge` Label
 
-This repository uses a **merge gate** workflow to prevent premature merges:
+This repository uses a **merge gate** workflow to prevent premature merges. The `main` ruleset
+requires two checks, and a PR cannot merge until both pass:
+
+- **`ci-complete`**, the last job of `ci.yml`. It passes only when every other job of `ci.yml`
+  does, and fails when one fails or is cancelled.
+- **`require-label`**, the job of `merge-gate.yml`. It passes only while the PR has the
+  `ready-to-merge` label.
+
+The branch must also be up to date with `main`. A repository admin can bypass the ruleset.
+
+A PR from a fork may have neither check until a maintainer approves its workflow runs.
 
 **Why this exists:**
-- Ensures full CI matrix (all OS/Python versions) completes before merge
-- Prevents merging while tests are still running
+- Prevents merging while tests are still running or failing
 - Provides explicit "ready" signal after review
 
 **How it works:**
-1. Open a PR - initial CI checks run
+1. Open a PR - CI runs
 2. Get code review and address feedback
-3. Wait for **all** CI checks to pass (including full OS matrix)
+3. Wait for **all** CI checks to pass
 4. Add the `ready-to-merge` label to signal the PR is ready
-5. The merge gate check passes, allowing merge
+5. Both required checks pass, allowing merge
 
 **Important:**
 - The `ready-to-merge` label should only be added after:
-  - All CI checks have passed (including full OS matrix)
+  - All CI checks have passed
   - Code review is complete and approved
   - All feedback has been addressed
-- Adding the label prematurely doesn't bypass CI - the merge gate waits for CI completion
+- Adding the label early does not skip CI: `ci-complete` is required in its own right
 - The label works alongside GitHub's approval requirement - both must be satisfied
 
 **With approval workflows enabled:**
@@ -787,7 +797,8 @@ git push --force-with-lease origin feat/43-use-parser
 
 Do not use a plain `git rebase origin/main` here. A was squash-merged, so B still carries A's
 original commits, and replaying them can conflict. Retarget before pushing: CI starts on the push,
-not on the retarget.
+not on the retarget. Until that push `ci-complete` is missing, so the PR cannot merge, and adding
+the label does not start CI: `merge-gate.yml` runs on a label, `ci.yml` does not.
 
 **PR Title:**
 - Must follow conventional commit format: `<type>: <subject>`

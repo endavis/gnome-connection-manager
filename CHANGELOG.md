@@ -54,6 +54,14 @@ the git log.
   steps after them, which report the run, can still run when only they hang. A test reads
   every workflow file and fails a job with no limit, one over 60 minutes, one that is not a
   whole number, and a step whose limit is not under its job's (#640).
+- **The security policy now says which release is supported and how to report a vulnerability.**
+  It had the template's placeholders: an email address, `security@example.com`, and a table of
+  supported versions that listed `0.1.x`. It now says that only the latest release gets security
+  fixes, in a new release, and that a vulnerability is reported privately, through "Report a
+  vulnerability" on the repository's Security tab, which GitHub shows while private vulnerability
+  reporting is on. Where the button is missing, the reader is told to open an issue that asks for
+  a private way to talk and says nothing about the problem. A test fails on a placeholder address
+  in the page, and on a version in its Supported Versions section that GCM lacks (#627).
 
 ### Fixed
 - **A host with a stored password no longer has its user name typed into the session after a
