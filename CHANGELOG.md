@@ -58,6 +58,17 @@ the git log.
   deadlocks, is gone: a small process, `data/scripts/gcm-winsize`, run by `python3`, passes
   the tab's size on, ends with the script, and takes a few megabytes of memory while it
   runs. A host with no stored password never ran the script and is unchanged (#666).
+- **A `0` in a snippet's key or name no longer changes how its menu item is drawn.** A
+  character was underlined, and the closing bracket of a key such as F10 was neither blue nor
+  small: GCM gave Pango `0` as the character that marks an access key (#653).
+- **Transparency works from the moment a compositor starts, on X11.** Where GCM started before
+  the compositor, its handler raised `TypeError`, and Preferences' Transparency did nothing
+  until GCM was restarted. Every open console now follows the compositor as it starts and
+  stops, in the main window and in windows of their own, and each window keeps its size and
+  place. An RDP desktop open in a tab keeps its session through it, and its keyboard (#660).
+- **OK and Cancel of the dialog that asks for a text or a password, and Cancel of Save
+  Transcript's progress, read in your language.** They read `OK` and `Cancel` in every
+  language. For developers: a test fails on a button's text in `app.py` without `_()` (#661).
 - **GCM's labels and its Add Host dialog no longer break under a locale that is not UTF-8.**
   glibc gave the glade file's translations back in the locale's own encoding, and GTK takes
   only UTF-8. Started under `de_DE.ISO-8859-1`, `ru_RU.KOI8-R` or `ko_KR.EUC-KR`, GCM had GTK

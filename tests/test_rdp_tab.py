@@ -568,6 +568,25 @@ x11.XGetGeometry.argtypes += [ctypes.POINTER(ctypes.c_int)] * 2
 x11.XGetGeometry.argtypes += [ctypes.POINTER(ctypes.c_uint)] * 4
 x11.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
 x11.XDefaultRootWindow.restype = ctypes.c_ulong
+
+
+class Attributes(ctypes.Structure):
+    # Xlib's XWindowAttributes, of which only map_state is read.
+    _fields_ = [
+        ("x", ctypes.c_int), ("y", ctypes.c_int), ("width", ctypes.c_int),
+        ("height", ctypes.c_int), ("border_width", ctypes.c_int), ("depth", ctypes.c_int),
+        ("visual", ctypes.c_void_p), ("root", ctypes.c_ulong), ("window_class", ctypes.c_int),
+        ("bit_gravity", ctypes.c_int), ("win_gravity", ctypes.c_int),
+        ("backing_store", ctypes.c_int), ("backing_planes", ctypes.c_ulong),
+        ("backing_pixel", ctypes.c_ulong), ("save_under", ctypes.c_int),
+        ("colormap", ctypes.c_ulong), ("map_installed", ctypes.c_int),
+        ("map_state", ctypes.c_int), ("all_event_masks", ctypes.c_long),
+        ("your_event_mask", ctypes.c_long), ("do_not_propagate_mask", ctypes.c_long),
+        ("override_redirect", ctypes.c_int), ("screen", ctypes.c_void_p),
+    ]
+
+
+x11.XGetWindowAttributes.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(Attributes)]
 x11.XCreateSimpleWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong] + [ctypes.c_int] * 2
 x11.XCreateSimpleWindow.argtypes += [ctypes.c_uint] * 3 + [ctypes.c_ulong] * 2
 x11.XCreateSimpleWindow.restype = ctypes.c_ulong
@@ -640,6 +659,13 @@ def exists(xid):
     root, x, y = ctypes.c_ulong(), ctypes.c_int(), ctypes.c_int()
     sides = [ctypes.c_uint() for _ in range(4)]
     return bool(x11.XGetGeometry(dpy, xid, root, x, y, *sides))
+
+def mapped(xid):
+    # Whether `xid` is mapped: the server's map_state is 0 for IsUnmapped, 1 for IsUnviewable
+    # (mapped under a window that is not) and 2 for IsViewable.
+    attributes = Attributes()
+    assert x11.XGetWindowAttributes(dpy, xid, ctypes.byref(attributes))
+    return attributes.map_state != 0
 
 def size_of(xid):
     root, x, y = ctypes.c_ulong(), ctypes.c_int(), ctypes.c_int()
@@ -868,6 +894,7 @@ elif scenario == "moved-to-another-pane-and-a-window-of-its-own":
     assert parent_of(desktop.holder) == xid(desktop)
     assert parent_of(window) == desktop.holder
     assert size_of(window) == pixels(desktop), (size_of(window), pixels(desktop))
+    first, hook = desktop.toplevel, desktop.toplevel_focus_in
     w.toggle_console_window(page)
     assert until(lambda: w.console_windows and desktop.get_realized())
     pump(0.5)
@@ -875,6 +902,125 @@ elif scenario == "moved-to-another-pane-and-a-window-of-its-own":
     assert parent_of(desktop.holder) == xid(desktop)
     assert parent_of(window) == desktop.holder
     assert not ended(pid), "FreeRDP ended as its tab moved"
+    # The window it left no longer calls it on its focus, and the one it is in does.
+    assert desktop.toplevel is w.console_windows[0] and first is w.wMain
+    assert not first.handler_is_connected(hook)
+    assert desktop.toplevel.handler_is_connected(desktop.toplevel_focus_in)
+
+elif scenario.startswith("a-compositor-that-starts-keeps-the-desktop-in-"):
+    # A compositor that starts has GCM put each of its windows on the RGBA visual, which makes
+    # the window again: its X window is destroyed and a new one opened (#660). On X11 GTK takes
+    # the owner of the selection _NET_WM_CM_S0 for the compositor, so a second client that
+    # takes it has the real screen emit the real signal, as picom's start does.
+    gdk_screen = Gdk.Screen.get_default()
+    rgba = gdk_screen.get_rgba_visual()
+    assert rgba is not None and not gdk_screen.is_composited()
+    selection = Gdk.Atom.intern("_NET_WM_CM_S0", False)
+    compositor = Gtk.Clipboard.get_for_display(Gdk.Display.open(os.environ["DISPLAY"]), selection)
+    page, v, desktop = open_desktop()
+    pid, window = fake_pid(), window_id()
+    # What each release leaves, read as it returns: `holder` at the root and unmapped. Mapped
+    # there, it would be a window of its own on the screen, which a window manager would frame.
+    root, released, release = x11.XDefaultRootWindow(dpy), [], app.RdpDesktop.release
+
+    def releasing(self):
+        release(self)
+        Gdk.Display.get_default().sync()
+        released.append((parent_of(self.holder) == root, mapped(self.holder)))
+
+    app.RdpDesktop.release = releasing
+    where = scenario.rsplit("-in-", 1)[1]
+    behind = None
+    if where == "a-tab-behind-another":
+        # The first tab's desktop stays realized, out of sight, once another tab is in front.
+        behind = (page, desktop, pid, window)
+        page, v, desktop = open_desktop()
+        pid, window = fake_pid(), window_id()
+        assert behind[1].get_realized() and not behind[1].get_mapped()
+    elif where == "a-split-pane":
+        w.addTab(w.nbConsole, "local")
+        application._on_action_split_horizontal(None, None)
+        pump(0.5)
+        other = [nb for nb in w.console_notebooks() if nb is not page.get_parent()][0]
+        w.move_page(page, other)
+        other.set_current_page(other.page_num(page))
+        assert until(desktop.get_realized)
+    elif where == "a-console-window-of-its-own":
+        w.toggle_console_window(page)
+        assert until(lambda: w.console_windows and desktop.get_realized())
+    else:
+        assert where == "the-main-window", where
+    pump(0.5)
+    top = desktop.get_toplevel()
+    assert (top in w.console_windows) == (where == "a-console-window-of-its-own"), top
+    # The desktop has the keyboard: GTK's focus is on it, and X's on FreeRDP's window.
+    w.focus_console(page.get_parent(), page)
+    assert until(lambda: top.get_focus() is desktop and focus() == window), (
+        top.get_focus(), focus(), window
+    )
+    before, was = size_of(window), top.get_window()
+    assert before == pixels(desktop), (before, pixels(desktop))
+    assert was.get_visual() != rgba
+    if behind:
+        before_behind = size_of(behind[3])
+        assert before_behind == pixels(behind[1]), (before_behind, pixels(behind[1]))
+
+    compositor.set_text("compositor", -1)
+    assert until(gdk_screen.is_composited)
+    # The window the desktop is in is made again, so the test proves the fix is kept for it.
+    assert until(lambda: top.get_window() is not None and top.get_window().get_visual() == rgba)
+    assert top.get_window() is not was, "the window was not made again"
+    pump(0.5)
+    assert exists(window), "FreeRDP's window went with the window of GCM's it was drawn in"
+    assert not ended(pid), "FreeRDP ended as the compositor started"
+    assert parent_of(window) == desktop.holder
+    assert parent_of(desktop.holder) == xid(desktop)
+    assert size_of(window) == pixels(desktop) == before, (size_of(window), pixels(desktop), before)
+    assert released and set(released) == {(True, False)}, released
+    # The window manager gives a window it has shown the keyboard, and there is none here, so
+    # this does. A key typed off the desktop reaches FreeRDP only if X's focus is on its window.
+    top.present()
+    assert until(lambda: top.get_focus() is desktop and focus() == window), (
+        "the desktop did not get the keyboard back", top.get_focus(), focus(), window
+    )
+    x, y = origin(desktop)
+    point(x + 40, y - 15)
+    press(0x61)
+    assert logged("key a"), said()
+    if behind:
+        behind_page, behind_desktop, behind_pid, behind_window = behind
+        assert exists(behind_window), "FreeRDP's window of the tab behind went with its window"
+        assert not ended(behind_pid), "FreeRDP of the tab behind ended as the compositor started"
+        w.nbConsole.set_current_page(w.nbConsole.page_num(behind_page))
+        assert until(behind_desktop.get_realized)
+        pump(0.5)
+        assert parent_of(behind_window) == behind_desktop.holder
+        assert parent_of(behind_desktop.holder) == xid(behind_desktop)
+        assert size_of(behind_window) == pixels(behind_desktop) == before_behind, (
+            size_of(behind_window), pixels(behind_desktop), before_behind
+        )
+
+elif scenario == "a-window-given-the-keyboard-leaves-it-where-gtk-has-it":
+    # A window that gets the keyboard gives FreeRDP's window X's only where the desktop has
+    # GTK's focus, as it does when GTK's focus arrives. Else it leaves it with the window.
+    page, v, desktop = open_desktop()
+    assert until(lambda: focus() == window_id())
+    w.wMain.set_focus(w.treeServers)
+    toplevel = xid(w.wMain)
+    assert until(lambda: focus() == toplevel), (focus(), toplevel)
+    other = x11.XCreateSimpleWindow(dpy, x11.XDefaultRootWindow(dpy), 0, 0, 100, 100, 0, 0, 0)
+    x11.XMapWindow(dpy, other)
+    x11.XSync(dpy, 0)
+    pump(0.3)
+    x11.XSetInputFocus(dpy, other, 2, 0)
+    x11.XFlush(dpy)
+    assert until(lambda: not w.wMain.is_active()), "GCM's window stayed active"
+    # As a window manager gives it back to a window that is clicked.
+    w.wMain.present()
+    assert until(lambda: focus() == toplevel), (focus(), toplevel)
+    pump(0.5)
+    assert focus() == toplevel, "the desktop took the keyboard, though GTK's focus is elsewhere"
+    assert w.wMain.get_focus() is w.treeServers
 
 elif scenario == "the-certificate-question-is-the-users":
     os.environ["FAKE_RDP_ASK"] = "1"
@@ -962,6 +1108,11 @@ print("OK")
         ("a-press-waits-for-gcm-only-while-it-moves-the-keyboard", None),
         ("the-wheel-leaves-the-keyboard-where-it-is", None),
         ("moved-to-another-pane-and-a-window-of-its-own", None),
+        ("a-window-given-the-keyboard-leaves-it-where-gtk-has-it", None),
+        ("a-compositor-that-starts-keeps-the-desktop-in-the-main-window", None),
+        ("a-compositor-that-starts-keeps-the-desktop-in-a-split-pane", None),
+        ("a-compositor-that-starts-keeps-the-desktop-in-a-console-window-of-its-own", None),
+        ("a-compositor-that-starts-keeps-the-desktop-in-a-tab-behind-another", None),
         ("the-certificate-question-is-the-users", None),
         ("an-end-shows-the-terminal-and-reconnect-the-desktop", None),
         ("closing-the-tab-ends-freerdp", None),
