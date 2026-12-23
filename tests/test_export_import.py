@@ -628,13 +628,17 @@ def report():
     print(json.dumps(facts), flush=True)
 
 def choose(window):
-    # The file is given once, and the chooser answered once it holds it.
+    # The file is given once, and the chooser answered once it holds it (#675). One that opens a
+    # file takes it only when its folder is loaded, which it shows by holding the first entry:
+    # given a file before that, GTK loads the folder a second time and can forget the file. One
+    # that saves is told its folder again: with the name alone, it lost most answers so early.
     if not met(window, chosen):
-        chosen.append(window)
         if window.get_action() == Gtk.FileChooserAction.SAVE:
+            chosen.append(window)
             window.set_current_folder(str(export.parent))
             window.set_current_name(export.name)
-        else:
+        elif window.get_filename():
+            chosen.append(window)
             window.set_filename(str(export))
     elif window.get_filename() == str(export):
         answered.append(window)
@@ -665,6 +669,11 @@ def act():
     # timer has seen the message, measured.
     answer()
     if job["action"]:
+        # The chooser opens where its file is, so that it never leaves a folder while GTK's path bar
+        # still asks for the home button's icon: the button is gone when the answer comes, and GTK
+        # prints a critical message or ends the process with an assertion of its own (#675).
+        # Import and Export open in `lastPath` of the main window, or the home folder if unset.
+        application._controller.wMain.lastPath = str(export.parent)
         application.activate_action(job["action"], None)
     report()
     application.activate_action("quit", None)
@@ -673,9 +682,16 @@ def act():
 def started(_application):
     GLib.idle_add(act)
 
+def stuck():
+    for window in Gtk.Window.list_toplevels():
+        if window.get_visible():
+            held = window.get_filename() if isinstance(window, Gtk.FileChooserDialog) else None
+            print("after 30 s:", type(window).__name__, window.get_title(), held, file=sys.stderr)
+    os._exit(7)
+
 application.connect_after("activate", started)
 GLib.timeout_add(100, answer)
-GLib.timeout_add_seconds(30, lambda: os._exit(7))
+GLib.timeout_add_seconds(30, stuck)
 raise SystemExit(application.run(["gcm"]))
 """
 
