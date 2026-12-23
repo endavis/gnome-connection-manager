@@ -1426,8 +1426,12 @@ If that key is gone, type the password again in the host's dialog, which has a b
 and unticking the box says that the host has none. For many hosts at once, close GCM and
 empty their `pass` lines in `gcm.conf`, which says the same.
 
-Passwords saved by GCM 1.2.0 and 1.2.1 cannot be read by this GCM, and are kept and named
-in the same way.
+Passwords saved by GCM 1.2.0 and 1.2.1 are read, and the next save writes them as GCM
+does now. Two kinds are kept and named as above instead: a password with a control
+character in it, such as a tab, and a password that reads as UTF-8 taken for Latin-1
+text, such as `Ã±` for `ñ`, or as that with its last byte cut off. That is how 1.2.0 read
+back a password with letters outside ASCII that another GCM had saved, and what its host
+dialog then saved, so GCM cannot tell it from one typed so.
 
 ### When GCM cannot save its configuration
 

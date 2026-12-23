@@ -134,8 +134,7 @@ not a merge, and GCM confirms before doing it. The import is saved at once, so t
 replaces is gone from `gcm.conf` too: export the old list first if you may want it back.
 
 An export imports into any GCM, one just installed included, whatever that GCM started
-from, and so does an export from an older GCM. The exception is 1.2.0 and 1.2.1, for whose
-exports GCM says **Invalid password** even when the password is right.
+from, and so does an export from an older GCM, 1.2.0 and 1.2.1 included.
 
 An exported file carries the ids that were minted on the machine it came from. Importing
 it brings them along, and GCM repairs any that collide with each other, so a file merged

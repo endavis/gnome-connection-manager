@@ -157,11 +157,27 @@ the git log.
   password**, ticked. An export writes no password for it, as the text is not encrypted with
   the export's password, and names the hosts once the file is written. An import keeps what it
   cannot read, as where two exports were merged into one file, and names those hosts at once.
-  Passwords saved by GCM 1.2.0 and 1.2.1 cannot be read by this GCM, and are kept in the same
-  way. Reading a password now checks every padding byte, not the last alone: measured with
+  Most passwords saved by GCM 1.2.0 and 1.2.1 are read (#650); those that are not are kept in
+  the same way. Reading a password now checks every padding byte, not the last alone: measured with
   the format before `v2$`, a wrong key's reading of a one-block value was taken for a password
   2,566 times in 300,000, about 1 in 117 for a password of under 16 bytes, and 0 times in
   600,000 with the whole padding checked (#598).
+- **Passwords saved by GCM 1.2.0 and 1.2.1 are read.** Those versions, and the builds between
+  1.2.1 and `058bdd7`, encrypted with an AES that took each block's bytes by rows where the
+  standard takes them by columns, so `pyaes` could not read what they wrote, and since #598
+  GCM kept each such text and named its host. A password of that kind is read now, in
+  `gcm.conf` and in an export, and the next save writes it as GCM does now. The new reader is
+  tried only where standard AES refuses a text with no `v2$` prefix, and never for a
+  `gcm.conf` of `version = 0`, so a password read before is read as it was. It takes a reading
+  for a password only with every padding byte, as UTF-8, and without a control character: of
+  8,400,000 texts of each format read with another key, none was taken for one, where the
+  whole padding alone lets 1 in 255 through. GCM 1.2.0 read a password with a letter outside
+  ASCII back as other characters and saved that at every close, so each start put a layer of
+  padding on the one before. The layers are taken off one at a time, each only where it is
+  exactly what 1.2.0 wrote, so such a password is read as typed. A password with a control
+  character in it, such as a tab, stays unread, kept and named, as does one that reads as
+  UTF-8 taken for Latin-1 text, `Ã±` for `ñ`, or as that with its last byte cut off: that is
+  what 1.2.0 and the host dialog's OK made of a password that another GCM had saved (#650).
 - **GCM says when it cannot save its configuration, and Quit works where it cannot.** On a full
   disk, or in a configuration folder GCM may not write to, a save failed with a traceback on
   standard error and nothing in the window. A host just added was lost when GCM closed, its
@@ -273,8 +289,7 @@ the git log.
   newest by its `v2$` prefix, then AES without one, then XOR, each counting only where it reads
   the password backwards, and a host's password in the newest format is read by its prefix
   wherever it is. An export of any of those formats imports into any GCM, whatever that GCM
-  started from. An export from GCM 1.2.0 or 1.2.1, whose format GCM cannot read (#650), says
-  **Invalid password** still (#601).
+  started from (#601).
 - **An import is saved as soon as it is made.** **Import Hosts** replaced the list in the
   window and saved nothing, so it reached `gcm.conf` with the next change to a host or a
   folder, or when GCM closed. GCM killed or crashed before either, or a computer that lost its

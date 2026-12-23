@@ -170,8 +170,8 @@ why = "GCM's list is its own and #324 kept every entry of it; `.doit.db*` alread
 
 [[own]]
 files = [".pre-commit-config.yaml"]
-differs = "The trailing-whitespace hook leaves out the glade file, the .po catalogs and the export fixtures, and the end-of-file hook leaves out the fixtures."
-why = "A trailing space inside a translatable string is part of its msgid, and stripping it detaches the widget from every translation of it (0619583 and the file's comment; kept in #385 and #602). The fixtures under tests/fixtures/exports/ are what older GCMs wrote, kept as they were written (#601)."
+differs = "The trailing-whitespace hook leaves out the glade file, the .po catalogs and the fixtures older GCMs wrote, and the end-of-file hook leaves out those fixtures."
+why = "A trailing space inside a translatable string is part of its msgid, and stripping it detaches the widget from every translation of it (0619583 and the file's comment; kept in #385 and #602). The fixtures under tests/fixtures/exports/ and tests/fixtures/configs/ are what older GCMs wrote, kept as they were written (#601, #650)."
 
 [[own]]
 files = [".python-version"]

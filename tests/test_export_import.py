@@ -7,12 +7,13 @@ export from a GCM in use, with "Invalid password" for the right one, and a GCM i
 export from before AES. And the import was not saved, so the list was lost where GCM ended
 without saving: killed, or crashed, before the next change.
 
-Four files under tests/fixtures/exports/ are an export of each format, each written by the real
+Seven files under tests/fixtures/exports/ are an export of each writer, each written by the real
 export of a commit, as tests/helpers/write_old_export.py says: `xor.ini` by the export of 6f77fb1
-(1.2.0) with its own `encrypt_old` in place of its AES, `aes-058bdd7.ini` and `aes-4a163fe.ini`
-by the two writers of AES without a prefix, and `v2.ini` by 3cc0826, of the newest format. Each
-holds the five hosts in `HOSTS`, under the password `export-pw`. What 1.2.0 and 1.2.1 wrote
-themselves has a format of their own, which GCM does not read (#650).
+(1.2.0) with its own `encrypt_old` in place of its AES, `aes-6f77fb1.ini`, `aes-1a46e26.ini` and
+`aes-7c3a1a7.ini` by the AES of 1.2.0, of 1.2.1 and of a build before 058bdd7, which took a
+block's bytes by rows (#650), `aes-058bdd7.ini` and `aes-4a163fe.ini` by the two writers of AES
+without a prefix, and `v2.ini` by 3cc0826, of the newest format. Each holds the five hosts in
+`HOSTS`, under the password `export-pw`.
 
 The tests go through the real `on_importar_servidores1_activate`, and through the real
 `on_exportar_servidores1_activate` where one needs the export of a GCM in use, with the
@@ -68,14 +69,19 @@ EXPECTED = {
     for group, name, password in HOSTS
 }
 
-# Each fixture by the format of its `[gcm]` text: the newest has a prefix, the two of AES
-# without one are 32 bytes, an IV and a block, and XOR's is the 9 bytes of the password.
+# Each fixture by the format of its `[gcm]` text: the newest has a prefix, the five of AES without
+# one are 32 bytes, an IV and a block, and XOR's is the 9 bytes of the password. Three of those
+# five are AES by rows, which 1.2.0, 1.2.1 and a build before 058bdd7 wrote (#650).
 FIXTURE_FILES = {
     "xor": "xor.ini",
+    "aes-6f77fb1": "aes-6f77fb1.ini",
+    "aes-1a46e26": "aes-1a46e26.ini",
+    "aes-7c3a1a7": "aes-7c3a1a7.ini",
     "aes-058bdd7": "aes-058bdd7.ini",
     "aes-4a163fe": "aes-4a163fe.ini",
     "v2": "v2.ini",
 }
+BY_ROWS = ["aes-6f77fb1", "aes-1a46e26", "aes-7c3a1a7"]
 
 # The two values `conf.VERSION` has: 0 where GCM started with no gcm.conf, and for as long as
 # it runs, and the string "1" that a saved one holds.
@@ -214,8 +220,10 @@ def test_an_export_of_any_format_imports_whatever_gcm_started_from(
     export_file: str,
     version: int | str,
 ) -> None:
-    """Before the fix the format came from `conf.VERSION`: the XOR file imported only from 0,
-    and the three of AES only from "1", each said "Invalid password" from the other."""
+    """Before #601 the format came from `conf.VERSION`: the XOR file imported only from 0, and
+    the AES files GCM read then only from "1", each said "Invalid password" from the other.
+    Every file here is read from either, the AES by rows of 1.2.0, 1.2.1 and a build before
+    058bdd7 since #650."""
     monkeypatch.setattr(app_module.conf, "VERSION", version)
 
     session.import_(FIXTURES / FIXTURE_FILES[export_file], PASSWORD)
@@ -236,8 +244,9 @@ def test_a_password_that_is_not_the_exports_is_refused_whatever_gcm_started_from
     given: str,
     version: int | str,
 ) -> None:
-    """Said once and alone, with the list as it was and nothing saved. None of the three
-    formats is read with a password it was not made with."""
+    """Said once and alone, with the list as it was and nothing saved. None of the four formats,
+    XOR, AES by rows, AES without a prefix and the newest, is read with a password it was not
+    made with."""
     monkeypatch.setattr(app_module.conf, "VERSION", version)
     mine = {"ops/prod": [make_host(app_module)]}
     monkeypatch.setattr(app_module, "groups", mine)
@@ -355,6 +364,34 @@ def test_an_import_is_in_gcm_conf_at_once_with_its_passwords_encrypted_for_this_
     assert sorted(
         written.get(each, "name") for each in written.sections() if each.startswith("host ")
     ) == sorted(EXPECTED)
+    assert {name: host.password for name, host in started(app_module).items()} == passwords
+
+
+@VERSIONS
+@pytest.mark.parametrize("export_file", BY_ROWS)
+def test_an_export_of_aes_by_rows_is_saved_with_every_password_in_the_newest_format(
+    session: Session,
+    app_module: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    export_file: str,
+    version: int | str,
+) -> None:
+    """What 1.2.0, 1.2.1 and a build before 058bdd7 wrote is read at the import, and the save
+    that follows it writes each password as GCM does now, behind `v2$`: the host with none
+    too (#650)."""
+    monkeypatch.setattr(app_module.conf, "VERSION", version)
+    passwords = {name: password for _group, name, password in HOSTS}
+
+    session.import_(FIXTURES / FIXTURE_FILES[export_file], PASSWORD)
+
+    written = saved_sections(session.config)
+    stored = {
+        written.get(each, "name"): written.get(each, "pass")
+        for each in written.sections()
+        if each.startswith("host ")
+    }
+    assert sorted(stored) == sorted(EXPECTED)
+    assert {name for name, text in stored.items() if not crypto.is_marked(text)} == set()
     assert {name: host.password for name, host in started(app_module).items()} == passwords
 
 

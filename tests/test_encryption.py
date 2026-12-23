@@ -8,12 +8,16 @@ whether a stored value is legacy.
 
 from __future__ import annotations
 
+import configparser
 import os
+import sys
 from pathlib import Path
 
 import pytest
 
 from gnome_connection_manager.utils import crypto
+from tests.test_export_import import assert_holds, run_a_gcm
+from tests.test_hosts import CONFIG_OF_1_2_1, KEY_OF_1_2_1, PASSWORDS_OF_1_2_1
 from tests.test_i18n import german_catalog, german_text
 
 
@@ -192,3 +196,55 @@ def test_patching_app_encrypt_intercepts_a_real_caller(app_module, monkeypatch):
     """The same property, exercised rather than inspected."""
     monkeypatch.setattr(app_module, "encrypt", lambda _pwd, value: f"stub:{value}")
     assert app_module.encrypt("pw", "x") == "stub:x"
+
+
+# -- a gcm.conf that GCM 1.2.1 wrote, started by a real GCM (#650) ------------------------------
+
+
+@pytest.mark.skipif(
+    not os.environ.get("DISPLAY"), reason="needs a display for a real GcmApplication"
+)
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="GCM keeps its files in a POSIX home, the key file at mode 0600"
+)
+def test_a_gcm_1_2_1_config_opens_with_its_passwords_against_real_gtk(tmp_path: Path) -> None:
+    """GCM 1.2.1's own gcm.conf and key file, in `~/.gcm` as it kept them, started by a real
+    `GcmApplication` in a process of its own: the five hosts have their passwords, GCM says
+    nothing and keeps no text unread. Quitting saves every password in the newest format, and a
+    second start reads the same.
+
+    The file has `startup-local`, `check-updates` and `confirm-exit` as True, which `loadConfig`
+    applies over what the scenario sets: a console, a request for the tags, and a question at
+    quit. Each is False in the copy.
+    """
+    pytest.importorskip("gi", reason="PyGObject not available")
+    home = tmp_path / "home"
+    folder = home / ".gcm"
+    folder.mkdir(parents=True)
+    key = folder / ".gcm.key"
+    key.write_text(KEY_OF_1_2_1)
+    key.chmod(0o600)
+    config = CONFIG_OF_1_2_1.read_text(encoding="utf-8")
+    for option in ("startup-local", "check-updates", "confirm-exit"):
+        assert config.count(f"{option} = True\n") == 1, option
+        config = config.replace(f"{option} = True\n", f"{option} = False\n")
+    (folder / "gcm.conf").write_text(config, encoding="utf-8")
+    unused = tmp_path / "unused.ini"
+
+    first = run_a_gcm("first start", home, unused, None)
+
+    read = {name: (host["password"], host["unread_pass"]) for name, host in first["hosts"].items()}
+    assert read == {name: (password, "") for name, password in PASSWORDS_OF_1_2_1.items()}
+    assert first["shown"] == []
+    saved = configparser.RawConfigParser()
+    saved.read(folder / "gcm.conf", encoding="utf-8")
+    stored = {
+        saved.get(each, "name"): saved.get(each, "pass")
+        for each in saved.sections()
+        if each.startswith("host ")
+    }
+    assert sorted(stored) == sorted(PASSWORDS_OF_1_2_1)
+    assert {name for name, text in stored.items() if not crypto.is_marked(text)} == set()
+    second = run_a_gcm("second start", home, unused, None)
+    assert second["shown"] == []
+    assert_holds(second["hosts"], first["hosts"], "the second start")
