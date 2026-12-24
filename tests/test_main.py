@@ -19,7 +19,7 @@ from unittest import mock
 import pytest
 
 from gnome_connection_manager import main as gcm_main
-from tests.test_connections import glib_complaints
+from tests.scenario import glib_complaints, run_script
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -170,17 +170,8 @@ def import_app(variable: str | None, packages_in: Path | None, home: Path) -> di
     if packages_in is not None:
         environment["PYTHONPATH"] = str(packages_in)
 
-    result = subprocess.run(
-        [sys.executable, "-c", _BASE_PATH_PROBE],
-        capture_output=True,
-        text=True,
-        cwd=REPO,
-        env=environment,
-        timeout=90,
-        check=False,
-    )
+    result = run_script(_BASE_PATH_PROBE, env=environment, timeout=90, word="BASE-PATH")
 
-    assert result.returncode == 0, result.stderr[-2000:]
     return dict(
         line.split(" ", 1)
         for line in result.stdout.splitlines()
@@ -366,19 +357,11 @@ def test_a_gcm_and_what_it_starts_against_real_gtk(tmp_path: Path, user_set: boo
     environment.update(given)
     environment.update(HOME=str(home), SHELL=str(reporter), GDK_BACKEND="x11")
 
-    result = subprocess.run(
-        [sys.executable, "-c", _SESSION_SCRIPT, str(reports), str(reporter)],
-        capture_output=True,
-        text=True,
-        cwd=REPO,
-        env=environment,
-        timeout=90,
-        check=False,
+    # PyGObject prints what a signal handler raises, and carries on: run_script fails on it.
+    result = run_script(
+        _SESSION_SCRIPT, str(reports), str(reporter), env=environment, timeout=90, word=None
     )
 
-    assert result.returncode == 0, result.stderr[-3000:]
-    # PyGObject prints what a signal handler raises, and carries on.
-    assert "Traceback" not in result.stderr, result.stderr[-3000:]
     assert glib_complaints(result.stderr) == []
     seen = json.loads(result.stdout.strip().splitlines()[-1])
     assert seen["failures"] == [], seen

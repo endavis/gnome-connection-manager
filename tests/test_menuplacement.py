@@ -29,11 +29,8 @@ and the terminal's 821. Each runs on a display of its own, with real clicks thro
 from __future__ import annotations
 
 import io
-import os
 import re
 import shutil
-import subprocess
-import sys
 import types
 from pathlib import Path
 
@@ -48,11 +45,7 @@ from gnome_connection_manager.utils.menuplacement import (
     wheel_extra,
     wheel_row,
 )
-from tests.test_connections import glib_complaints
-from tests.test_console_window import _private_display
-
-REPO = Path(__file__).resolve().parents[1]
-
+from tests.scenario import glib_complaints, own_display, run_script
 
 # -- the decision, with no display -------------------------------------------------------------
 
@@ -2459,28 +2452,15 @@ print("OK")
 '''
 
 
-def run_scenario(scenario, tmp_path, display, dpi="2"):
+def run_scenario(scenario, tmp_path, environment, dpi="2"):
     """Run a scenario at twice the usual text size unless told, as GCM runs, and fail on what it raised or
     GLib complained of."""
-    environment = dict(os.environ, DISPLAY=display, GDK_BACKEND="x11", GDK_DPI_SCALE=dpi)
-    for name in ("WAYLAND_DISPLAY", "GDK_SCALE", "XDG_CONFIG_HOME"):
-        environment.pop(name, None)
+    environment = dict(environment, GDK_DPI_SCALE=dpi)
     # A GCM started from a tab of a GCM up to 2.3.0 inherits where that one found its files,
     # and a worktree's would then run the main checkout's.
     for name in ("GCM_DATA_DIR", "GCM_GLADE_DIR", "GCM_SCRIPTS_DIR"):
         environment.pop(name, None)
-    result = subprocess.run(
-        [sys.executable, "-c", _SCRIPT, scenario, str(tmp_path)],
-        capture_output=True,
-        text=True,
-        cwd=REPO,
-        env=environment,
-        timeout=120,
-    )
-    assert result.returncode == 0, result.stdout[-2000:] + result.stderr[-3000:]
-    assert "OK" in result.stdout
-    # PyGObject prints what a signal handler raises, and carries on.
-    assert "Traceback" not in result.stderr, result.stderr[-3000:]
+    result = run_script(_SCRIPT, scenario, tmp_path, env=environment)
     assert glib_complaints(result.stderr) == []
 
 
@@ -2514,12 +2494,8 @@ def test_menus_stay_on_the_screen_against_real_gtk(scenario, tmp_path):
     """Real clicks, so on a display of its own: on the one the other tests share, another
     test's window can be where the click lands."""
     pytest.importorskip("gi", reason="PyGObject not available")
-    process, display = _private_display()
-    try:
-        run_scenario(scenario, tmp_path, display)
-    finally:
-        process.terminate()
-        process.wait()
+    with own_display() as environment:
+        run_scenario(scenario, tmp_path, environment)
 
 
 @pytest.mark.skipif(shutil.which("Xvfb") is None, reason="needs Xvfb for a display of its own")
@@ -2539,24 +2515,16 @@ def test_a_notch_of_the_wheel_scrolls_a_row_against_real_gtk(scenario, dpi, tmp_
     """Real wheel notches through XTest: each moves a long menu by its row, not by GTK's
     15 pixels (#399)."""
     pytest.importorskip("gi", reason="PyGObject not available")
-    process, display = _private_display()
-    try:
-        run_scenario(scenario, tmp_path, display, dpi)
-    finally:
-        process.terminate()
-        process.wait()
+    with own_display() as environment:
+        run_scenario(scenario, tmp_path, environment, dpi)
 
 
 @pytest.mark.skipif(shutil.which("Xvfb") is None, reason="needs Xvfb for a display of its own")
 def test_a_menu_cut_short_by_a_short_screen_scrolls_a_row_against_real_gtk(tmp_path):
     """The terminal's menu, 821 pixels tall at twice the usual text size, on a screen of 600."""
     pytest.importorskip("gi", reason="PyGObject not available")
-    process, display = _private_display("1920x600x24")
-    try:
-        run_scenario("wheel-the-terminal-menu-on-a-short-screen", tmp_path, display)
-    finally:
-        process.terminate()
-        process.wait()
+    with own_display("1920x600x24") as environment:
+        run_scenario("wheel-the-terminal-menu-on-a-short-screen", tmp_path, environment)
 
 
 # -- GCM_TRACE's menu lines (#507) ---------------------------------------------------------

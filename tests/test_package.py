@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import pwd
-import subprocess
 import sys
 import types
 from pathlib import Path
@@ -13,8 +12,8 @@ import pytest
 
 import gnome_connection_manager
 from gnome_connection_manager import __main__ as gcm_entrypoint
+from tests.scenario import glib_complaints, run_script
 from tests.test_config import RefusalDialog
-from tests.test_connections import glib_complaints
 from tests.test_i18n import german_catalog, german_text
 
 
@@ -182,19 +181,7 @@ def test_importing_the_app_neither_blocks_nor_exits() -> None:
     The timeout here is the assertion. If the import blocks again, this fails rather than
     hanging the suite.
     """
-    import subprocess
-    import sys
-
-    result = subprocess.run(
-        [sys.executable, "-c", _IMPORT_PROBE],
-        capture_output=True,
-        text=True,
-        timeout=60,
-        cwd=Path(__file__).resolve().parents[1],
-    )
-
-    assert result.returncode == 0, result.stderr[-2000:]
-    assert "IMPORT-OK True" in result.stdout
+    run_script(_IMPORT_PROBE, timeout=60, word="IMPORT-OK True")
 
 
 def test_require_expect_reports_on_stderr_when_there_is_no_display(monkeypatch, capsys) -> None:
@@ -426,15 +413,8 @@ def test_the_app_imports_without_shell() -> None:
     """The import stopped with `KeyError: 'SHELL'` where `SHELL` was unset, as under
     `env -i`, and `gnome-connection-manager` exited before any window opened (#544). The
     shell is the passwd entry's now. The import opens no window, so this needs no display."""
-    result = subprocess.run(
-        [sys.executable, "-c", _NO_SHELL_PROBE],
-        capture_output=True,
-        text=True,
-        timeout=60,
-        cwd=Path(__file__).resolve().parents[1],
-    )
+    result = run_script(_NO_SHELL_PROBE, timeout=60, word=None)
 
-    assert result.returncode == 0, result.stderr[-2000:]
     assert f"SHELL-IS {_login_shell()}" in result.stdout.splitlines()
 
 
@@ -503,19 +483,14 @@ def test_a_local_console_runs_the_login_shell_without_shell_against_real_gtk() -
     `env -u VIRTUAL_ENV` has started the shell, is the shell of the user's passwd entry
     (#544). Before, GCM stopped at import and opened no console at all."""
     pytest.importorskip("gi", reason="PyGObject not available")
-    result = subprocess.run(
-        [sys.executable, "-c", _LOCAL_CONSOLE_SCRIPT],
-        capture_output=True,
-        text=True,
-        cwd=Path(__file__).resolve().parents[1],
+    result = run_script(
+        _LOCAL_CONSOLE_SCRIPT,
         env={**os.environ, "GDK_BACKEND": "x11"},
         timeout=90,
+        word="SHELL-RAN",
     )
 
-    assert result.returncode == 0, result.stderr[-2000:]
     assert f"SHELL-RAN {_login_shell()}" in result.stdout.splitlines()
-    # PyGObject prints what a signal handler raises, and carries on.
-    assert "Traceback" not in result.stderr, result.stderr[-2000:]
     assert glib_complaints(result.stderr) == []
 
 
@@ -604,17 +579,12 @@ def test_a_local_consoles_programs_see_shell_without_it_against_real_gtk() -> No
     typed into it prints that shell once `main()`'s first call has been made: bash does not
     export the `SHELL` it sets, so before #559 the programs in the console saw none."""
     pytest.importorskip("gi", reason="PyGObject not available")
-    result = subprocess.run(
-        [sys.executable, "-c", _LOCAL_CONSOLE_PROGRAM_SCRIPT],
-        capture_output=True,
-        text=True,
-        cwd=Path(__file__).resolve().parents[1],
+    result = run_script(
+        _LOCAL_CONSOLE_PROGRAM_SCRIPT,
         env={**os.environ, "GDK_BACKEND": "x11"},
         timeout=90,
+        word="SHELL-SEEN",
     )
 
-    assert result.returncode == 0, result.stderr[-2000:]
     assert f"SHELL-SEEN {_login_shell()}" in result.stdout.splitlines()
-    # PyGObject prints what a signal handler raises, and carries on.
-    assert "Traceback" not in result.stderr, result.stderr[-2000:]
     assert glib_complaints(result.stderr) == []

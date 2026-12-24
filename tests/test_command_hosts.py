@@ -14,17 +14,14 @@ from __future__ import annotations
 import configparser
 import os
 import subprocess
-import sys
-from pathlib import Path
 
 import pytest
 
 from gnome_connection_manager.utils import connections
 from gnome_connection_manager.utils.hosts import Host, HostUtils
-from tests.test_connections import glib_complaints
+from tests.scenario import glib_complaints, run_script
 from tests.test_hosts import make_sample_host, reread
 
-REPO = Path(__file__).resolve().parents[1]
 PROGRAMS = connections.Programs(expect="/gcm/ssh.expect", username="localme")
 COMMAND = connections.COMMAND
 
@@ -440,14 +437,5 @@ print("OK")
 )
 def test_a_command_host_against_real_gtk(scenario):
     pytest.importorskip("gi", reason="PyGObject not available")
-    result = subprocess.run(
-        [sys.executable, "-c", _SCRIPT, scenario],
-        capture_output=True,
-        text=True,
-        cwd=REPO,
-        timeout=120,
-    )
-
-    assert result.returncode == 0, result.stderr[-3000:]
-    assert "OK" in result.stdout
+    result = run_script(_SCRIPT, scenario)
     assert glib_complaints(result.stderr) == []

@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import os
-import subprocess
-import sys
 import types
 from pathlib import Path
 
 import pytest
+
+from tests.scenario import run_script
 
 
 class CheckButtonStub:
@@ -414,16 +414,7 @@ print("OK")
 def test_preferences_closed_at_once_leaves_nothing_pending_against_real_gtk():
     """Destroying Preferences before its first idle ran hung the next new tab."""
     pytest.importorskip("gi", reason="PyGObject not available")
-    result = subprocess.run(
-        [sys.executable, "-c", _CENTERING_SCRIPT],
-        capture_output=True,
-        text=True,
-        cwd=Path(__file__).resolve().parents[1],
-        timeout=120,
-    )
-
-    assert result.returncode == 0, result.stderr[-2000:]
-    assert "OK" in result.stdout
+    run_script(_CENTERING_SCRIPT)
 
 
 def kept(app_module, library):

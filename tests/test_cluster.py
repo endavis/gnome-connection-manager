@@ -16,13 +16,10 @@ consoles is recorded at vte_feed, which the window sends through.
 from __future__ import annotations
 
 import os
-import subprocess
-import sys
-from pathlib import Path
 
 import pytest
 
-from tests.test_connections import glib_complaints
+from tests.scenario import glib_complaints, run_script
 
 _SCRIPT = r'''
 import os, sys, tempfile, time
@@ -279,14 +276,4 @@ def test_the_cluster_windows_snippets_against_real_gtk(scenario):
 
 def _run(scenario):
     pytest.importorskip("gi", reason="PyGObject not available")
-    result = subprocess.run(
-        [sys.executable, "-c", _SCRIPT, scenario],
-        capture_output=True,
-        text=True,
-        cwd=Path(__file__).resolve().parents[1],
-        timeout=120,
-    )
-
-    assert result.returncode == 0, result.stderr[-3000:]
-    assert "OK" in result.stdout
-    return result.stderr
+    return run_script(_SCRIPT, scenario).stderr

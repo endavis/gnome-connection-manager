@@ -7,16 +7,12 @@ from __future__ import annotations
 
 import os
 import shutil
-import subprocess
-import sys
 import types
-from pathlib import Path
 
 import pytest
 
 from gnome_connection_manager.utils import tabnames
-from tests.test_connections import glib_complaints
-from tests.test_console_window import _private_display
+from tests.scenario import glib_complaints, own_display, run_script
 
 
 def at(path, **values):
@@ -1566,16 +1562,7 @@ print("OK")
 @pytest.mark.parametrize("scenario", ["two-hosts-of-one-name", "the-names-follow-the-hosts"])
 def test_tabs_named_with_their_folders_against_real_gtk(scenario):
     pytest.importorskip("gi", reason="PyGObject not available")
-    result = subprocess.run(
-        [sys.executable, "-c", _SCRIPT, scenario],
-        capture_output=True,
-        text=True,
-        cwd=Path(__file__).resolve().parents[1],
-        timeout=120,
-    )
-
-    assert result.returncode == 0, result.stderr[-3000:]
-    assert "OK" in result.stdout
+    result = run_script(_SCRIPT, scenario)
     assert not glib_complaints(result.stderr), result.stderr[-3000:]
 
 
@@ -1588,16 +1575,7 @@ def test_the_tab_name_template_against_real_gtk():
     title and the cluster window's rows at OK, but neither a tab renamed by hand nor the
     Local console, and is saved; a tab opened afterwards logs where its host does (#348)."""
     pytest.importorskip("gi", reason="PyGObject not available")
-    result = subprocess.run(
-        [sys.executable, "-c", _SCRIPT, "the-template-names-the-tabs"],
-        capture_output=True,
-        text=True,
-        cwd=Path(__file__).resolve().parents[1],
-        timeout=120,
-    )
-
-    assert result.returncode == 0, result.stderr[-3000:]
-    assert "OK" in result.stdout
+    result = run_script(_SCRIPT, "the-template-names-the-tabs")
     assert not glib_complaints(result.stderr), result.stderr[-3000:]
 
 
@@ -1611,16 +1589,7 @@ def test_a_hosts_own_tab_name_against_real_gtk():
     tab opened afterwards, which logs where its host does, and is greyed for a web host.
     Emptied, the template names the tabs again (#349)."""
     pytest.importorskip("gi", reason="PyGObject not available")
-    result = subprocess.run(
-        [sys.executable, "-c", _SCRIPT, "a-host-names-its-own-tabs"],
-        capture_output=True,
-        text=True,
-        cwd=Path(__file__).resolve().parents[1],
-        timeout=120,
-    )
-
-    assert result.returncode == 0, result.stderr[-3000:]
-    assert "OK" in result.stdout
+    result = run_script(_SCRIPT, "a-host-names-its-own-tabs")
     assert not glib_complaints(result.stderr), result.stderr[-3000:]
 
 
@@ -1630,23 +1599,6 @@ def test_the_paths_beside_the_names_against_real_gtk():
     display of its own, since the pointer is real: on the one the other tests share,
     another worker's windows could be under it."""
     pytest.importorskip("gi", reason="PyGObject not available")
-    process, display = _private_display()
-    environment = dict(os.environ, DISPLAY=display, GDK_BACKEND="x11")
-    for name in ("WAYLAND_DISPLAY", "GDK_SCALE", "GDK_DPI_SCALE", "XDG_CONFIG_HOME"):
-        environment.pop(name, None)
-    try:
-        result = subprocess.run(
-            [sys.executable, "-c", _SCRIPT, "the-paths-beside-the-names"],
-            capture_output=True,
-            text=True,
-            cwd=Path(__file__).resolve().parents[1],
-            env=environment,
-            timeout=120,
-        )
-    finally:
-        process.terminate()
-        process.wait()
-
-    assert result.returncode == 0, result.stderr[-3000:]
-    assert "OK" in result.stdout
+    with own_display() as environment:
+        result = run_script(_SCRIPT, "the-paths-beside-the-names", env=environment)
     assert not glib_complaints(result.stderr), result.stderr[-3000:]

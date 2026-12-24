@@ -5,8 +5,6 @@ from __future__ import annotations
 
 import os
 import re
-import subprocess
-import sys
 import threading
 import types
 from pathlib import Path
@@ -16,7 +14,7 @@ import pytest
 from gnome_connection_manager.utils import tabcolors
 from gnome_connection_manager.utils.folders import ROOT, Folder, FolderTree
 from gnome_connection_manager.utils.hosts import Host
-from tests.test_connections import glib_complaints
+from tests.scenario import glib_complaints, run_script
 from tests.test_host_files import Cell, Rows
 from tests.test_tabnames import Notebook, configure, host_at, tab_for, window_with
 
@@ -935,17 +933,7 @@ def test_tab_colours_against_real_gtk(scenario, theme):
     environment = dict(os.environ)
     if theme is not None:
         environment["GTK_THEME"] = theme
-    result = subprocess.run(
-        [sys.executable, "-c", _SCRIPT, scenario],
-        capture_output=True,
-        text=True,
-        cwd=Path(__file__).resolve().parents[1],
-        env=environment,
-        timeout=120,
-    )
-
-    assert result.returncode == 0, result.stderr[-3000:]
-    assert "OK" in result.stdout
+    result = run_script(_SCRIPT, scenario, env=environment)
     assert not glib_complaints(result.stderr), result.stderr[-3000:]
 
 
@@ -1277,15 +1265,5 @@ def test_tree_colours_against_real_gtk(scenario, theme):
     environment.pop("GTK_THEME", None)
     if theme is not None:
         environment["GTK_THEME"] = theme
-    result = subprocess.run(
-        [sys.executable, "-c", _TREE_SCRIPT, scenario],
-        capture_output=True,
-        text=True,
-        cwd=Path(__file__).resolve().parents[1],
-        env=environment,
-        timeout=120,
-    )
-
-    assert result.returncode == 0, result.stderr[-3000:]
-    assert "OK" in result.stdout
+    result = run_script(_TREE_SCRIPT, scenario, env=environment)
     assert not glib_complaints(result.stderr), result.stderr[-3000:]

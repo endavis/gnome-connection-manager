@@ -37,7 +37,6 @@ import json
 import logging
 import os
 import signal
-import subprocess
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -46,9 +45,9 @@ import pytest
 
 from gnome_connection_manager.utils import crypto
 from gnome_connection_manager.utils.hosts import HostUtils
+from tests.scenario import glib_complaints, run_script
 from tests.test_config import RefusalDialog, _wmain_that_saves, make_host, saved_sections, started
 from tests.test_configfile import MODE_BITS, UMASKS, mode_of, umask
-from tests.test_connections import glib_complaints
 from tests.test_failed_save import (
     CAUSES,
     FAILED,
@@ -876,8 +875,6 @@ def test_an_export_has_the_mode_a_file_the_user_saves_has(
 
 # -- the same three GCMs, as real GTK in processes of their own -------------------------
 
-REPO = Path(__file__).resolve().parents[1]
-
 # The text of the key file the first GCM is given, and the login name each GCM runs under:
 # `get_password` joins them into what that GCM's stored passwords are encrypted with.
 KEY = "0123456789abcdef0123456789abcdef"
@@ -1033,18 +1030,12 @@ def run_a_gcm(
     job = {"action": action, "export": str(export), "password": PASSWORD, "kill": kill}
     env = {**os.environ, "HOME": str(home), "USER": LOGIN, "LC_ALL": "C.UTF-8"}
     env.pop("XDG_CONFIG_HOME", None)
-    result = subprocess.run(
-        [sys.executable, "-c", _SCENARIO, json.dumps(job)],
-        capture_output=True,
-        encoding="utf-8",
-        errors="replace",
-        cwd=REPO,
-        timeout=120,
-        env=env,
-    )
-    ended = -int(signal.SIGKILL) if kill else 0
-    assert result.returncode == ended, f"{who}: {result.stderr[-3000:]}"
-    assert "Traceback" not in result.stderr, f"{who}: {result.stderr[-3000:]}"
+    try:
+        result = run_script(
+            _SCENARIO, json.dumps(job), env=env, word=None, status=-signal.SIGKILL if kill else 0
+        )
+    except AssertionError as wrong:
+        raise AssertionError(f"{who}: {wrong}") from None
     assert glib_complaints(result.stderr) == [], who
     assert result.stdout.strip(), f"{who} printed nothing: {result.stderr[-3000:]}"
     facts: dict[str, Any] = json.loads(result.stdout.splitlines()[-1])

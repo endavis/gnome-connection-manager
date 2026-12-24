@@ -15,19 +15,12 @@ pointer's position.
 
 from __future__ import annotations
 
-import os
 import re
 import shutil
-import subprocess
-import sys
-from pathlib import Path
 
 import pytest
 
-from tests import xdisplay
-from tests.test_connections import glib_complaints
-
-REPO = Path(__file__).resolve().parents[1]
+from tests.scenario import glib_complaints, own_display, run_script
 
 _SCRIPT = r'''
 import ctypes, faulthandler, os, signal, sys, tempfile, time
@@ -1363,44 +1356,14 @@ print("OK")
 '''
 
 
-def _private_display(size="1920x1080x24"):
-    """An Xvfb of the scenario's own, as (process, display).
-
-    The number is chosen free and then bound, and two workers can choose the same one.
-    The one that loses sees the other's server come up, and its own exits only once it
-    finds the lock taken, which under load took longer than the wait meant for it. Two
-    scenarios then shared a display: each one's keys reached the other's windows, and
-    the first to finish took the server down under the other, which exited with status
-    1 and no word why. So a display counts as its own only once the lock file Xvfb
-    writes names its own process.
-    """
-    started = xdisplay.start(size)
-    if started is None:
-        pytest.fail("no Xvfb of its own came up")
-    return started
-
-
 def _run_scenario(scenario, tmp_path, **extra):
     """Run `scenario` of _SCRIPT on a display of its own; the result, GCM_TRACE as `extra`
     gives it and otherwise unset."""
     pytest.importorskip("gi", reason="PyGObject not available")
-    process, display = _private_display()
-    environment = dict(os.environ, DISPLAY=display, GDK_BACKEND="x11")
-    for name in ("WAYLAND_DISPLAY", "GDK_SCALE", "GDK_DPI_SCALE", "XDG_CONFIG_HOME", "GCM_TRACE"):
-        environment.pop(name, None)
-    environment.update(extra)
-    try:
-        return subprocess.run(
-            [sys.executable, "-c", _SCRIPT, scenario, str(tmp_path)],
-            capture_output=True,
-            text=True,
-            cwd=REPO,
-            env=environment,
-            timeout=120,
-        )
-    finally:
-        process.terminate()
-        process.wait()
+    with own_display() as environment:
+        environment.pop("GCM_TRACE", None)
+        environment.update(extra)
+        return run_script(_SCRIPT, scenario, tmp_path, env=environment)
 
 
 @pytest.mark.skipif(shutil.which("Xvfb") is None, reason="needs Xvfb for a display of its own")
@@ -1434,10 +1397,6 @@ def _run_scenario(scenario, tmp_path, **extra):
 def test_a_console_window_against_real_gtk(scenario, tmp_path):
     result = _run_scenario(scenario, tmp_path)
 
-    assert result.returncode == 0, result.stderr[-3000:]
-    assert "OK" in result.stdout
-    # PyGObject prints what a signal handler raises, and carries on.
-    assert "Traceback" not in result.stderr, result.stderr[-3000:]
     assert glib_complaints(result.stderr) == []
 
 
@@ -1446,9 +1405,6 @@ def test_a_traced_drag_against_real_gtk(tmp_path):
     """GCM_TRACE=drag writes the drag's lines in order, to stderr, and GCM goes on (#507)."""
     result = _run_scenario("a-drag-is-traced", tmp_path, GCM_TRACE="drag")
 
-    assert result.returncode == 0, result.stderr[-3000:]
-    assert "OK" in result.stdout
-    assert "Traceback" not in result.stderr.replace("most recent call first", "")
     assert glib_complaints(result.stderr) == []
     lines = [line for line in result.stderr.splitlines() if " drag: " in line]
     stamp = re.compile(r"^\[\s*\d+\.\d{3}\] drag: ")

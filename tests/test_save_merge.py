@@ -18,23 +18,23 @@ import io
 import json
 import logging
 import os
-import subprocess
 import sys
 import time
 import types
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from gnome_connection_manager.utils import configfile, crypto, merge, store
+from tests.scenario import running_script
 from tests.test_config import _wmain_that_saves
 
 if TYPE_CHECKING:
     import configparser
     from collections.abc import Collection, Iterator
+    from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[1]
+    from tests.scenario import RunningScript
 
 # What `loadConfig` sets and a save reads, besides `conf`: a GCM's own state, which a second GCM
 # in the same process would otherwise share.
@@ -1690,22 +1690,13 @@ def test_two_real_gcms_in_processes_of_their_own_both_keep_their_hosts_against_r
     home.mkdir()
     signals = tmp_path / "signals"
     signals.mkdir()
+    environment = {**os.environ, "LC_ALL": "C.UTF-8"}
 
-    def start(name: str) -> subprocess.Popen[str]:
-        return subprocess.Popen(
-            [sys.executable, "-c", _SCRIPT, str(home), name, str(signals)],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            cwd=REPO,
-            env={**os.environ, "LC_ALL": "C.UTF-8"},
-        )
-
-    def wait_for(signal: str, process: subprocess.Popen[str]) -> None:
+    def wait_for(signal: str, script: RunningScript) -> None:
         """A state, never a time: the file the process writes once it is there, or its end."""
         deadline = time.monotonic() + 80
         while not (signals / signal).exists():
-            assert process.poll() is None, process.communicate()
+            assert script.process.poll() is None, script.written()
             assert time.monotonic() < deadline, f"{signal} never appeared"
             time.sleep(0.02)
 
@@ -1715,36 +1706,23 @@ def test_two_real_gcms_in_processes_of_their_own_both_keep_their_hosts_against_r
             config.get(name, "name") for name in config.sections() if name.startswith("host ")
         )
 
-    processes: list[subprocess.Popen[str]] = []
-    try:
-        first = start("first")
-        processes.append(first)
+    with running_script(_SCRIPT, home, "first", signals, env=environment) as first:
         wait_for("first.loaded", first)
-        second = start("second")
-        processes.append(second)
-        wait_for("second.loaded", second)
+        with running_script(_SCRIPT, home, "second", signals, env=environment) as second:
+            wait_for("second.loaded", second)
 
-        (signals / "first.add").write_text("x")
-        wait_for("first.added", first)
-        assert host_names() == ["first"]
-        (signals / "second.add").write_text("x")
-        wait_for("second.added", second)
-        assert host_names() == ["first", "second"]
+            (signals / "first.add").write_text("x")
+            wait_for("first.added", first)
+            assert host_names() == ["first"]
+            (signals / "second.add").write_text("x")
+            wait_for("second.added", second)
+            assert host_names() == ["first", "second"]
 
-        (signals / "first.quit").write_text("x")
-        out_first, err_first = first.communicate(timeout=60)
-        (signals / "second.quit").write_text("x")
-        out_second, err_second = second.communicate(timeout=60)
-    finally:
-        for process in processes:
-            if process.poll() is None:
-                process.kill()
-                process.communicate()
+            (signals / "first.quit").write_text("x")
+            out_first = first.finish(timeout=60, word=None).stdout
+            (signals / "second.quit").write_text("x")
+            out_second = second.finish(timeout=60, word=None).stdout
 
-    for err in (err_first, err_second):
-        assert "Traceback" not in err, err[-3000:]
-    assert first.returncode == 0, err_first[-3000:]
-    assert second.returncode == 0, err_second[-3000:]
     facts_first, facts_second = (
         json.loads(out.splitlines()[-1]) for out in (out_first, out_second)
     )

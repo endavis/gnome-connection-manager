@@ -272,7 +272,7 @@ flakiness unless asked.
   on the shared one, another worker's windows take them. Two workers can choose the same
   free display number, and measured under load, the loser's server took long enough to
   exit that two scenarios ran on one display, each typing into the other's windows, until
-  one finished and took the server down. So `_private_display` counts a display as its
+  one finished and took the server down. So `own_display` counts a display as its
   own only once the lock file Xvfb writes names its process. A GTK process whose X server
   goes away exits with status 1 and prints nothing, measured.
 - **Wayland is measured on sway, headless.** WSLg takes no synthetic input, and Xvfb
@@ -293,15 +293,14 @@ flakiness unless asked.
   password, so the mount a stored password makes goes through a fake ssh that asks the
   helper. Its GIO scenarios give GIO data folders that link everything of the system's
   but `applications`, so that no folder application the system has can open.
-- **A signal handler's exception does not end a scenario.** PyGObject prints it and
-  carries on, measured: the scenario exits 0 having printed OK. So
-  `tests/test_console_window.py` also fails on a traceback in the scenario's stderr.
-- **A scenario builds GCM with the update check off**, `app.conf.CHECK_UPDATES = False`,
-  and a scenario about the check starts it itself, against an answer of its own: with it
-  on, every scenario longer than 2 s asked GitHub for the tags. On the daemon thread the
-  check had before #369, the registry's open-in-browser scenario exited during its request
-  on every run, measured, and is the one that died of SIGSEGV at exit on CI (#316).
-  `test_no_scenario_runs_the_check` fails on a scenario script that leaves it on.
+- **A script with the real GTK runs through `run_script` in `tests/scenario.py`.** PyGObject
+  prints what a signal handler raises and carries on, so a scenario exits 0 having printed
+  OK: `run_script` fails it on a traceback. `test_every_gtk_script_goes_through_the_helper`
+  fails a test file that starts one itself.
+- **A scenario builds GCM with the update check off**, `app.conf.CHECK_UPDATES = False`, or
+  one longer than 2 s asks GitHub for the tags (#316): `test_no_scenario_runs_the_check`
+  fails on a script that leaves it on. One about the check starts it itself, against an
+  answer of its own.
 - **CI fails on any skipped test.** Its `Run tests` step greps the pytest log for a skip and
   exits 1: everything a test needs is installed there, so a skip means the environment is
   wrong. A test that needs a locale therefore builds it, as

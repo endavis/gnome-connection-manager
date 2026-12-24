@@ -31,8 +31,7 @@ from pathlib import Path
 import pytest
 
 from gnome_connection_manager.utils import placeholders, remotefiles
-from tests.test_connections import glib_complaints
-from tests.test_console_window import _private_display
+from tests.scenario import glib_complaints, own_display, run_script
 from tests.test_wmain import (
     DummyMenuItem,
     make_host,
@@ -2806,30 +2805,19 @@ print("OK")
 '''
 
 
-def run_scenario(scenario, tmp_path, display=None, **extra):
-    """Run a scenario as GCM runs, and fail on what it raised or GLib complained of."""
+def run_scenario(scenario, tmp_path, environment=None, **extra):
+    """Run a scenario as GCM runs, and fail on what it raised or GLib complained of.
+
+    `environment` is the one `own_display` gives for a scenario with a display of its own,
+    and this process's where none is given."""
     # A scenario runs GTK, but mutmut's process has neither the real gi nor a display, so
     # there a scenario exited 1 and printed nothing (#585). It skips there instead.
     pytest.importorskip("gi", reason="PyGObject not available")
-    environment = dict(os.environ)
+    environment = dict(os.environ if environment is None else environment)
     for name in ("XDG_CONFIG_HOME", "GDK_SCALE", "GDK_DPI_SCALE"):
         environment.pop(name, None)
-    if display is not None:
-        environment.pop("WAYLAND_DISPLAY", None)
-        environment.update(DISPLAY=display, GDK_BACKEND="x11")
     environment.update(extra)
-    result = subprocess.run(
-        [sys.executable, "-c", _SCRIPT, scenario, str(tmp_path)],
-        capture_output=True,
-        text=True,
-        cwd=REPO,
-        env=environment,
-        timeout=120,
-    )
-    assert result.returncode == 0, result.stdout[-2000:] + result.stderr[-3000:]
-    assert "OK" in result.stdout
-    # PyGObject prints what a signal handler raises, and carries on.
-    assert "Traceback" not in result.stderr, result.stderr[-3000:]
+    result = run_script(_SCRIPT, scenario, tmp_path, env=environment)
     assert glib_complaints(result.stderr) == []
     return result
 
@@ -2838,12 +2826,8 @@ def run_scenario(scenario, tmp_path, display=None, **extra):
 def test_the_mounted_tab_against_real_gtk(tmp_path):
     """With real clicks, so on a display of its own, as the tree's menu is tested."""
     pytest.importorskip("gi", reason="PyGObject not available")
-    process, display = _private_display()
-    try:
-        run_scenario("the-mounted-tab", tmp_path, display=display)
-    finally:
-        process.terminate()
-        process.wait()
+    with own_display() as environment:
+        run_scenario("the-mounted-tab", tmp_path, environment)
 
 
 @pytest.mark.skipif(shutil.which("Xvfb") is None, reason="needs Xvfb for a display of its own")
@@ -2851,12 +2835,8 @@ def test_the_tree_menu_offers_an_ssh_hosts_files_against_real_gtk(tmp_path):
     """Its own display, since the clicks are real: on the one the other tests share,
     another test's window can be where the click lands."""
     pytest.importorskip("gi", reason="PyGObject not available")
-    process, display = _private_display()
-    try:
-        run_scenario("the-tree-menu", tmp_path, display=display)
-    finally:
-        process.terminate()
-        process.wait()
+    with own_display() as environment:
+        run_scenario("the-tree-menu", tmp_path, environment)
 
 
 def without_applications(tmp_path):

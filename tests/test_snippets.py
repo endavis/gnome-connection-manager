@@ -10,19 +10,14 @@ from __future__ import annotations
 import configparser
 import io
 import os
-import subprocess
-import sys
 import types
-from pathlib import Path
 from textwrap import dedent
 
 import pytest
 
 from gnome_connection_manager.utils import snippets
 from gnome_connection_manager.utils.snippets import Snippet
-from tests.test_connections import glib_complaints
-
-REPO = Path(__file__).resolve().parents[1]
+from tests.scenario import glib_complaints, run_script
 
 
 def through_a_file(config):
@@ -995,17 +990,7 @@ print("OK")
 )
 def test_snippets_against_real_gtk(scenario):
     pytest.importorskip("gi", reason="PyGObject not available")
-    result = subprocess.run(
-        [sys.executable, "-c", _SCRIPT, scenario],
-        capture_output=True,
-        text=True,
-        cwd=REPO,
-        timeout=120,
-    )
-
-    assert result.returncode == 0, result.stderr[-3000:]
-    assert "OK" in result.stdout
-    assert "Traceback" not in result.stderr, result.stderr[-3000:]
+    result = run_script(_SCRIPT, scenario)
     # A key sent to a page not yet shown is dropped with a critical, and passed a test
     # that expected the key to change nothing. So each scenario shows the Snippets page
     # before it types there.

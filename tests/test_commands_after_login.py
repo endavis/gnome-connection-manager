@@ -14,11 +14,10 @@ Keys are typed as key events through the window. Nothing reaches the network.
 from __future__ import annotations
 
 import os
-import subprocess
-import sys
-from pathlib import Path
 
 import pytest
+
+from tests.scenario import run_script
 
 _SCRIPT = r"""
 import json, os, sys, tempfile, time
@@ -428,18 +427,7 @@ print("OK")
 )
 def test_commands_after_login_against_real_gtk(scenario):
     pytest.importorskip("gi", reason="PyGObject not available")
-    result = subprocess.run(
-        [sys.executable, "-c", _SCRIPT, scenario],
-        capture_output=True,
-        text=True,
-        cwd=Path(__file__).resolve().parents[1],
-        timeout=120,
-    )
-
-    assert result.returncode == 0, result.stderr[-3000:]
-    assert "OK" in result.stdout
-    # A signal handler's exception is printed and the scenario carries on.
-    assert "Traceback" not in result.stderr, result.stderr[-3000:]
+    run_script(_SCRIPT, scenario)
 
 
 class Terminal:

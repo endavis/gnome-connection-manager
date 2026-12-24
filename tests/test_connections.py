@@ -18,16 +18,13 @@ from __future__ import annotations
 import configparser
 import functools
 import os
-import subprocess
-import sys
-from pathlib import Path
 
 import pytest
 
 from gnome_connection_manager.utils import connections, crypto
 from gnome_connection_manager.utils.hosts import Host, HostUtils
+from tests.scenario import glib_complaints, run_script
 
-REPO = Path(__file__).resolve().parents[1]
 PROGRAMS = connections.Programs(
     expect="/gcm/ssh.expect", username="localme", ssh="ssh", telnet="telnet"
 )
@@ -1189,25 +1186,6 @@ print("OK")
 )
 def test_the_registry_against_real_gtk(scenario):
     pytest.importorskip("gi", reason="PyGObject not available")
-    result = subprocess.run(
-        [sys.executable, "-c", _SCRIPT, scenario],
-        capture_output=True,
-        text=True,
-        cwd=REPO,
-        timeout=120,
-    )
+    result = run_script(_SCRIPT, scenario)
 
-    assert result.returncode == 0, result.stderr[-3000:]
-    assert "OK" in result.stdout
     assert glib_complaints(result.stderr) == []
-
-
-def glib_complaints(stderr):
-    """The criticals GLib reported, as PyGObject prints them or as GLib does itself.
-
-    Opening a web host once gave two: addTab made a terminal before it knew it needed
-    none, and VTE 0.76 reports criticals as a terminal that never joined a window is
-    dropped. Warnings are left out: on CI, GTK warns that it has no accessibility bus
-    and no icon theme, which says nothing about GCM.
-    """
-    return [line for line in stderr.splitlines() if ": Warning: " in line or "-CRITICAL **" in line]

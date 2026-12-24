@@ -13,11 +13,11 @@ from __future__ import annotations
 
 import os
 import re
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
+
+from tests.scenario import glib_complaints, run_script
 
 _DIALOG_SCRIPT = """
 import os, sys, tempfile
@@ -63,16 +63,7 @@ print("ENTRY-DIALOG-OK")
 )
 def test_the_entry_dialog_can_be_built_at_all():
     pytest.importorskip("gi", reason="PyGObject not available")
-    result = subprocess.run(
-        [sys.executable, "-c", _DIALOG_SCRIPT],
-        capture_output=True,
-        text=True,
-        cwd=Path(__file__).resolve().parents[1],
-        timeout=90,
-    )
-
-    assert result.returncode == 0, result.stderr[-2000:]
-    assert "ENTRY-DIALOG-OK" in result.stdout
+    run_script(_DIALOG_SCRIPT, timeout=90, word="ENTRY-DIALOG-OK")
 
 
 def test_gtk_button_really_has_no_underscore_label_property():
@@ -143,17 +134,6 @@ print("ENTRY-ANSWERS-OK")
 )
 def test_a_password_prompt_leaves_out_a_pasted_line_end():
     pytest.importorskip("gi", reason="PyGObject not available")
-    from tests.test_connections import glib_complaints
+    result = run_script(_ANSWER_SCRIPT, timeout=90, word="ENTRY-ANSWERS-OK")
 
-    result = subprocess.run(
-        [sys.executable, "-c", _ANSWER_SCRIPT],
-        capture_output=True,
-        text=True,
-        cwd=Path(__file__).resolve().parents[1],
-        timeout=90,
-    )
-
-    assert result.returncode == 0, result.stderr[-2000:]
-    assert "Traceback" not in result.stderr, result.stderr[-2000:]
     assert glib_complaints(result.stderr) == []
-    assert "ENTRY-ANSWERS-OK" in result.stdout

@@ -87,6 +87,9 @@ the git log.
   where apt cannot find it, as it does for a package GCM depends on. Without `ssh` GCM does not
   say what is missing: the tab of an SSH host stays empty, or shows
   `couldn't execute "/usr/bin/ssh"` where a password is stored, as the README now says (#626).
+- **A test run no longer leaves its scenarios' folders in `/tmp`.** For developers only. They go
+  when the scenario's script ends (#631). A scenario that raises in a signal handler now fails
+  its test, in every scenario file (#622).
 
 ### Fixed
 - **Editing a host no longer replaces a connection type or a choice this GCM does not know.** A

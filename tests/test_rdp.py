@@ -10,14 +10,12 @@ from __future__ import annotations
 
 import os
 import shutil
-import subprocess
 import sys
 import types
-from pathlib import Path
 
 import pytest
 
-REPO = Path(__file__).resolve().parents[1]
+from tests.scenario import run_script
 
 
 def rdp_host(app_module, **fields):
@@ -483,17 +481,11 @@ def test_an_rdp_host_against_real_gtk(tmp_path, scenario):
     fake = tmp_path / "xfreerdp3"
     fake.write_text(_FAKE_XFREERDP)
     fake.chmod(0o755)
-    result = subprocess.run(
-        [sys.executable, "-c", _SCRIPT, scenario],
-        capture_output=True,
-        text=True,
-        cwd=REPO,
+    run_script(
+        _SCRIPT,
+        scenario,
         env={**os.environ, "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}"},
-        timeout=120,
     )
-
-    assert result.returncode == 0, result.stderr[-3000:]
-    assert "OK" in result.stdout
 
 
 # -- ending FreeRDP before its tab hangs up on it (#371) ----------------------
@@ -683,16 +675,9 @@ def test_freerdp_ends_before_its_tab_hangs_up_against_real_gtk(tmp_path, scenari
     fake = tmp_path / "xfreerdp3"
     fake.write_text(f"#!{sys.executable}\n{_FAKE_FREERDP_3}")
     fake.chmod(0o755)
-    result = subprocess.run(
-        [sys.executable, "-c", _END_SCRIPT, scenario, str(tmp_path)],
-        capture_output=True,
-        text=True,
-        cwd=REPO,
+    run_script(
+        _END_SCRIPT,
+        scenario,
+        str(tmp_path),
         env={**os.environ, "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}"},
-        timeout=120,
     )
-
-    assert result.returncode == 0, result.stderr[-3000:]
-    assert "OK" in result.stdout
-    # PyGObject prints what a signal handler raises, and carries on.
-    assert "Traceback" not in result.stderr, result.stderr[-3000:]

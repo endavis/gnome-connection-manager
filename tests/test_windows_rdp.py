@@ -13,16 +13,13 @@ adds from Windows, and a fake mstsc.exe first.
 from __future__ import annotations
 
 import os
-import subprocess
-import sys
-from pathlib import Path
 
 import pytest
 
 from gnome_connection_manager.utils import connections
 from gnome_connection_manager.utils.hosts import Host
+from tests.scenario import run_script
 
-REPO = Path(__file__).resolve().parents[1]
 FREERDP = connections.Programs(expect="/gcm/ssh.expect", username="localme")
 WINDOWS = connections.Programs(expect="/gcm/ssh.expect", username="localme", rdp_client="mstsc")
 MSTSC = "/mnt/c/WINDOWS/system32/mstsc.exe"
@@ -426,14 +423,8 @@ def test_windows_remote_desktop_against_real_gtk(tmp_path, scenario, programs):
     path = [str(bin_dir)] + [
         folder for folder in os.environ["PATH"].split(os.pathsep) if not folder.startswith("/mnt/")
     ]
-    result = subprocess.run(
-        [sys.executable, "-c", _SCRIPT, scenario],
-        capture_output=True,
-        text=True,
-        cwd=REPO,
+    run_script(
+        _SCRIPT,
+        scenario,
         env={**os.environ, "PATH": os.pathsep.join(path), "GCM_TEST_BIN": str(bin_dir)},
-        timeout=120,
     )
-
-    assert result.returncode == 0, result.stderr[-3000:]
-    assert "OK" in result.stdout

@@ -12,8 +12,6 @@ import json
 import os
 import random
 import re
-import subprocess
-import sys
 import types
 from collections import Counter
 from itertools import pairwise
@@ -35,7 +33,7 @@ from gnome_connection_manager.utils.transcript import (
     split_at_erases,
     unreprinted,
 )
-from tests.test_connections import glib_complaints
+from tests.scenario import glib_complaints, run_script
 
 # -- restoring the writes a recording was made with ---------------------------
 
@@ -1543,16 +1541,13 @@ def replayed(tmp_path, scenarios):
         folder = tmp_path / str(index)
         folder.mkdir()
         recordings.append([name, *write_recording(folder, [(0.05, chunk) for chunk in writes])])
-    result = subprocess.run(
-        [sys.executable, "-c", _REPLAY_SCRIPT, json.dumps(recordings)],
-        capture_output=True,
-        text=True,
-        cwd=Path(__file__).resolve().parents[1],
+    result = run_script(
+        _REPLAY_SCRIPT,
+        json.dumps(recordings),
         env={**os.environ, "HOME": str(tmp_path)},
-        timeout=120,
+        word=None,
     )
 
-    assert result.returncode == 0, result.stderr[-3000:]
     assert not glib_complaints(result.stderr), result.stderr[-3000:]
     return json.loads(result.stdout.splitlines()[-1])
 
@@ -1677,16 +1672,13 @@ def test_the_replayer_keeps_a_grid_larger_than_the_screen(tmp_path, scales):
         for name, value in os.environ.items()
         if name not in ("GDK_SCALE", "GDK_DPI_SCALE")
     }
-    result = subprocess.run(
-        [sys.executable, "-c", _OVERSIZED_SCRIPT, str(tmp_path)],
-        capture_output=True,
-        text=True,
-        cwd=Path(__file__).resolve().parents[1],
+    result = run_script(
+        _OVERSIZED_SCRIPT,
+        str(tmp_path),
         env={**environment, **scales, "HOME": str(tmp_path)},
-        timeout=120,
+        word=None,
     )
 
-    assert result.returncode == 0, result.stderr[-3000:]
     assert not glib_complaints(result.stderr), result.stderr[-3000:]
     replay = json.loads(result.stdout.splitlines()[-1])
     assert replay["grid"] == replay["asked"]

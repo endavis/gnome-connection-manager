@@ -17,17 +17,13 @@ window and with a refresh, and a loop that waits for GTK, as GCM has five, must 
 from __future__ import annotations
 
 import math
-import os
 import shutil
-import subprocess
-import sys
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from tests.test_connections import glib_complaints
-from tests.test_console_window import _private_display
+from tests.scenario import glib_complaints, own_display, run_script
 from tests.test_wmain import (
     ALT_SCREEN_HTML,
     BLANK_ROWS_HTML,
@@ -349,25 +345,7 @@ def test_the_fakes_match_the_real_api() -> None:
 )
 def test_the_viewer_fills_in_steps_against_real_gtk(scenario: str, tmp_path: Path) -> None:
     pytest.importorskip("gi", reason="PyGObject not available")
-    process, display = _private_display()
-    environment = dict(os.environ, DISPLAY=display, GDK_BACKEND="x11")
-    for name in ("WAYLAND_DISPLAY", "GDK_SCALE", "GDK_DPI_SCALE", "XDG_CONFIG_HOME"):
-        environment.pop(name, None)
-    try:
-        result = subprocess.run(
-            [sys.executable, str(HELPER), scenario, str(tmp_path)],
-            capture_output=True,
-            text=True,
-            cwd=REPO,
-            env=environment,
-            timeout=180,
-        )
-    finally:
-        process.terminate()
-        process.wait()
+    with own_display() as environment:
+        result = run_script(HELPER, scenario, tmp_path, env=environment, timeout=180)
 
-    assert result.returncode == 0, result.stderr[-3000:] + result.stdout[-1500:]
-    assert "OK" in result.stdout
-    # PyGObject prints what a signal handler or a timeout raises, and carries on.
-    assert "Traceback" not in result.stderr, result.stderr[-3000:]
     assert glib_complaints(result.stderr) == []

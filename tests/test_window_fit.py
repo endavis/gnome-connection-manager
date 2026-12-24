@@ -3,15 +3,12 @@
 from __future__ import annotations
 
 import os
-import subprocess
-import sys
 import types
-from pathlib import Path
 from typing import Any
 
 import pytest
 
-from tests.test_connections import glib_complaints
+from tests.scenario import glib_complaints, run_script
 
 
 def workarea(width: int, height: int, x: int = 0, y: int = 0):
@@ -601,16 +598,7 @@ print("OK")
 def test_preferences_dialog_fits_a_small_monitor_against_real_gtk():
     """tblGeneral grows a row per option, past the screen, hiding OK and Cancel."""
     pytest.importorskip("gi", reason="PyGObject not available")
-    result = subprocess.run(
-        [sys.executable, "-c", _FIT_SCRIPT],
-        capture_output=True,
-        text=True,
-        cwd=Path(__file__).resolve().parents[1],
-        timeout=90,
-    )
-
-    assert result.returncode == 0, result.stderr[-2000:]
-    assert "OK" in result.stdout
+    run_script(_FIT_SCRIPT, timeout=90)
 
 
 # Under X11 a dialog is fitted once the window manager reports where it placed it (#552),
@@ -743,17 +731,7 @@ def test_preferences_buttons_land_on_screen_against_real_gtk(backend):
     environment = dict(os.environ)
     if backend:
         environment["GDK_BACKEND"] = backend
-    result = subprocess.run(
-        [sys.executable, "-c", _ONSCREEN_SCRIPT],
-        capture_output=True,
-        text=True,
-        cwd=Path(__file__).resolve().parents[1],
-        env=environment,
-        timeout=90,
-    )
-
-    assert result.returncode == 0, result.stderr[-2000:]
-    assert "OK" in result.stdout
+    run_script(_ONSCREEN_SCRIPT, env=environment, timeout=90)
 
 
 # Where the window manager leaves a dialog is its own business and varies with
@@ -816,17 +794,7 @@ print("OK")
 @pytest.mark.skipif(not os.environ.get("DISPLAY"), reason="needs an X server or Xwayland")
 def test_a_dialog_left_below_the_screen_is_brought_back_against_real_gtk():
     pytest.importorskip("gi", reason="PyGObject not available")
-    result = subprocess.run(
-        [sys.executable, "-c", _REPLACE_SCRIPT],
-        capture_output=True,
-        text=True,
-        cwd=Path(__file__).resolve().parents[1],
-        env={**os.environ, "GDK_BACKEND": "x11"},
-        timeout=90,
-    )
-
-    assert result.returncode == 0, result.stderr[-2000:]
-    assert "OK" in result.stdout
+    run_script(_REPLACE_SCRIPT, env={**os.environ, "GDK_BACKEND": "x11"}, timeout=90)
 
 
 # -- a dialog is mapped at the size it keeps (#424) ----------------------------
@@ -944,17 +912,12 @@ print("FIRST-OK")
 def test_a_dialog_is_mapped_at_the_size_it_keeps_against_real_gtk():
     """A dialog was presented empty and grown by new(), so the user saw it jump (#424)."""
     pytest.importorskip("gi", reason="PyGObject not available")
-    result = subprocess.run(
-        [sys.executable, "-c", _FIRST_SIZE_SCRIPT],
-        capture_output=True,
-        text=True,
-        cwd=Path(__file__).resolve().parents[1],
+    run_script(
+        _FIRST_SIZE_SCRIPT,
         env={**os.environ, "GDK_BACKEND": "x11"},
         timeout=120,
+        word="FIRST-OK",
     )
-
-    assert result.returncode == 0, result.stderr[-2000:]
-    assert "FIRST-OK" in result.stdout
 
 
 # -- wrapping the pages must not move the selected tab (#89) ------------------
@@ -1053,16 +1016,7 @@ def test_wrapping_pages_leaves_the_selected_tab_alone_against_real_gtk():
     wrapping at all (#89).
     """
     pytest.importorskip("gi", reason="PyGObject not available")
-    result = subprocess.run(
-        [sys.executable, "-c", _TAB_SCRIPT],
-        capture_output=True,
-        text=True,
-        cwd=Path(__file__).resolve().parents[1],
-        timeout=90,
-    )
-
-    assert result.returncode == 0, result.stderr[-2000:]
-    assert "TABS-OK" in result.stdout
+    run_script(_TAB_SCRIPT, timeout=90, word="TABS-OK")
 
 
 # -- the dialog must be measured against the monitor it is really on (#94) ----
@@ -1244,16 +1198,7 @@ def test_the_dialog_fits_the_monitor_it_is_really_on():
     1080px screen, with OK and Cancel 633px below the bottom edge (#94).
     """
     pytest.importorskip("gi", reason="PyGObject not available")
-    result = subprocess.run(
-        [sys.executable, "-c", _REAL_MONITOR_SCRIPT],
-        capture_output=True,
-        text=True,
-        cwd=Path(__file__).resolve().parents[1],
-        timeout=90,
-    )
-
-    assert result.returncode == 0, result.stderr[-2000:]
-    assert "REAL-MONITOR-OK" in result.stdout
+    run_script(_REAL_MONITOR_SCRIPT, timeout=90, word="REAL-MONITOR-OK")
 
 
 # -- a dialog is fitted once the window manager reports where it is (#552) ------
@@ -1392,17 +1337,10 @@ def test_a_dialog_is_fitted_once_the_manager_reports_its_place_against_real_gtk(
     fit's move is reported too, and the fit moves a dialog on by what that move fell short,
     once (#554)."""
     pytest.importorskip("gi", reason="PyGObject not available")
-    result = subprocess.run(
-        [sys.executable, "-c", _PLACEMENT_SCRIPT],
-        capture_output=True,
-        text=True,
-        cwd=Path(__file__).resolve().parents[1],
+    result = run_script(
+        _PLACEMENT_SCRIPT,
         env={**os.environ, "GDK_BACKEND": "x11"},
         timeout=90,
+        word="PLACED-OK",
     )
-
-    assert result.returncode == 0, result.stderr[-2000:]
-    assert "PLACED-OK" in result.stdout
-    # PyGObject prints what a signal handler raises, and carries on.
-    assert "Traceback" not in result.stderr, result.stderr[-2000:]
     assert glib_complaints(result.stderr) == []

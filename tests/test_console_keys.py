@@ -20,18 +20,11 @@ them. XTest is reached through ctypes, so that python-xlib need not be a depende
 
 from __future__ import annotations
 
-import os
 import shutil
-import subprocess
-import sys
-from pathlib import Path
 
 import pytest
 
-from tests.test_connections import glib_complaints
-from tests.test_console_window import _private_display
-
-REPO = Path(__file__).resolve().parents[1]
+from tests.scenario import glib_complaints, own_display, run_script
 
 # The program in the console: what each read of its terminal returned, in hex, one per line.
 # `start` is the program starting, so a second one is the console starting it again, and
@@ -496,25 +489,7 @@ def test_console_keys_against_real_gtk(scenario, tmp_path):
     logger = tmp_path / "logger"
     logger.write_text(_LOGGER)
     logger.chmod(0o755)
-    process, display = _private_display()
-    environment = dict(os.environ, DISPLAY=display, GDK_BACKEND="x11")
-    for name in ("WAYLAND_DISPLAY", "GDK_SCALE", "GDK_DPI_SCALE", "XDG_CONFIG_HOME"):
-        environment.pop(name, None)
-    try:
-        result = subprocess.run(
-            [sys.executable, "-c", _SCRIPT, scenario, str(tmp_path)],
-            capture_output=True,
-            text=True,
-            cwd=REPO,
-            env=environment,
-            timeout=120,
-        )
-    finally:
-        process.terminate()
-        process.wait()
+    with own_display() as environment:
+        result = run_script(_SCRIPT, scenario, tmp_path, env=environment)
 
-    assert result.returncode == 0, result.stderr[-3000:] + result.stdout[-1500:]
-    assert "OK" in result.stdout
-    # PyGObject prints what a signal handler raises, and carries on.
-    assert "Traceback" not in result.stderr, result.stderr[-3000:]
     assert glib_complaints(result.stderr) == []

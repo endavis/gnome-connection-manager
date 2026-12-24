@@ -6,13 +6,11 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
 
-from tests.test_connections import glib_complaints
+from tests.scenario import glib_complaints, run_script
 from tests.test_i18n import build_private_locale, catalog_entries
 
 REPO = Path(__file__).resolve().parents[1]
@@ -96,16 +94,7 @@ print("OK")
 
 
 def run(script, env=None):
-    result = subprocess.run(
-        [sys.executable, "-c", script],
-        env=env,
-        capture_output=True,
-        text=True,
-        cwd=REPO,
-        timeout=120,
-    )
-    assert result.returncode == 0, result.stderr[-3000:]
-    assert "Traceback" not in result.stderr, result.stderr[-3000:]
+    result = run_script(script, env=env, word=None)
     assert glib_complaints(result.stderr) == []
     return result.stdout.splitlines()[-1]
 

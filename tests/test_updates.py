@@ -11,7 +11,6 @@ import json
 import os
 import re
 import subprocess
-import sys
 import types
 import urllib.error
 import urllib.request
@@ -21,7 +20,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from gnome_connection_manager.utils import childpython, updates
-from tests.test_connections import glib_complaints
+from tests.scenario import glib_complaints, run_script
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -427,18 +426,8 @@ print("OK")
 @pytest.mark.parametrize("scenario", ["a-newer-release-is-shown", "quit-during-the-request"])
 def test_the_check_against_real_gtk(scenario, tmp_path):
     pytest.importorskip("gi", reason="PyGObject not available")
-    result = subprocess.run(
-        [sys.executable, "-c", _SCRIPT, scenario, str(tmp_path)],
-        capture_output=True,
-        text=True,
-        cwd=REPO,
-        timeout=120,
-    )
+    result = run_script(_SCRIPT, scenario, str(tmp_path))
 
-    assert result.returncode == 0, result.stderr[-3000:]
-    assert "OK" in result.stdout
-    # PyGObject prints what a signal handler raises, and carries on.
-    assert "Traceback" not in result.stderr, result.stderr[-3000:]
     assert glib_complaints(result.stderr) == []
 
 

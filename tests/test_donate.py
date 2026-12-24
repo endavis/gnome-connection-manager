@@ -9,16 +9,15 @@ from __future__ import annotations
 
 import os
 import shutil
-import subprocess
-import sys
-from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
-from tests.test_connections import glib_complaints
+from tests.scenario import glib_complaints, run_script
 from tests.test_host_files import without_applications
 
-REPO = Path(__file__).resolve().parents[1]
+if TYPE_CHECKING:
+    from pathlib import Path
 
 _SCRIPT = r'''
 import faulthandler, os, signal, sys, time
@@ -199,17 +198,6 @@ def test_donate_against_real_gtk(tmp_path: Path, scenario: str) -> None:
         TMPDIR=str(folders["tmp"]),
     )
 
-    result = subprocess.run(
-        [sys.executable, "-c", _SCRIPT, scenario, str(folders["scenario"])],
-        capture_output=True,
-        text=True,
-        cwd=REPO,
-        env=environment,
-        timeout=120,
-    )
+    result = run_script(_SCRIPT, scenario, str(folders["scenario"]), env=environment)
 
-    assert result.returncode == 0, result.stdout[-2000:] + result.stderr[-3000:]
-    assert "OK" in result.stdout
-    # PyGObject prints what a signal handler raises, and carries on.
-    assert "Traceback" not in result.stderr, result.stderr[-3000:]
     assert glib_complaints(result.stderr) == []
