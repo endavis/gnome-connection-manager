@@ -88,14 +88,23 @@ the git log.
   `openssh-clients`. It is recommended and not required: GCM starts without one, and no other
   kind of host runs `ssh`, and apt installs a recommendation unless it is set to leave them out.
   `install.sh` installs it with what GCM needs, skips it where it is installed, and ends the run
-  where apt cannot find it, as it does for a package GCM depends on. Without `ssh` GCM does not
-  say what is missing: the tab of an SSH host stays empty, or shows
-  `couldn't execute "/usr/bin/ssh"` where a password is stored, as the README now says (#626).
+  where apt cannot find it, as it does for a package GCM depends on (#626).
 - **A test run no longer leaves its scenarios' folders in `/tmp`.** For developers only. They go
   when the scenario's script ends (#631). A scenario that raises in a signal handler now fails
   its test, in every scenario file (#622).
 
 ### Fixed
+- **An SSH or Telnet host now says that `ssh` or `telnet` is not installed.** The tab stayed
+  empty, with no message. GCM now says `ssh was not found. Install an SSH client to open SSH
+  hosts.`, or the same for `telnet`, before it opens a tab, as it does for a missing RDP, VNC or web
+  program, and the Local button's console still opens. A program that cannot be started all the
+  same, as when **Reconnect** finds that `ssh` has gone since, now shows why in its tab and ends
+  the session: the tab is greyed as ended, the host's command after disconnecting runs, and
+  **Close console** decides as it does for any session that failed. The tab had stayed empty and
+  counted as running. With **Record the raw session** or **Let applications write to the
+  clipboard (OSC 52)** on, the tab names the program and why it could not run. A host with a
+  stored password still goes through `expect`, which runs `/usr/bin/ssh`, so where `ssh` is only
+  in another folder it shows `expect`'s own error (#700).
 - The `.rpm` never started on Fedora. Its commands ended with `ModuleNotFoundError: No module named
   'gnome_connection_manager'`, as GCM's modules were in a folder that only Debian's and Ubuntu's
   Python reads, and on Fedora 44 it also lacked `gobject-introspection`, which it now requires. The

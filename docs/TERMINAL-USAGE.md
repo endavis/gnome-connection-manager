@@ -790,6 +790,10 @@ In `gcm.conf` this is `auto-close-tab`: 0 for Never, 1 for Always and 2 for Only
 exit. A change applies straight away, to sessions already open too, since it is read as a
 session ends.
 
+A program that cannot be started, as when `ssh` has gone by the time of **Reconnect**, ends
+its session at once with status 127, which a shell gives for a command it cannot find, and
+its tab shows why. **Only on clean exit** keeps it, as it does any session that failed.
+
 With **Record the raw session** or **Let applications write to the clipboard (OSC 52)** on,
 sessions run under a small relay process, and **Close console** reads the program's own exit
 status all the same. A program that lets go of its terminal a moment before it exits, as an

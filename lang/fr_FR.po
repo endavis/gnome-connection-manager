@@ -1521,6 +1521,12 @@ msgstr "Ni xfreerdp3 ni xfreerdp n'ont été trouvés. Installez FreeRDP pour ou
 msgid "xdg-open was not found. Install xdg-utils to open web hosts."
 msgstr "xdg-open est introuvable. Installez xdg-utils pour ouvrir les hôtes web."
 
+msgid "ssh was not found. Install an SSH client to open SSH hosts."
+msgstr "ssh est introuvable. Installez un client SSH pour ouvrir les hôtes SSH."
+
+msgid "telnet was not found. Install a Telnet client to open Telnet hosts."
+msgstr "telnet est introuvable. Installez un client Telnet pour ouvrir les hôtes Telnet."
+
 msgid "Could not open"
 msgstr "Impossible d'ouvrir"
 

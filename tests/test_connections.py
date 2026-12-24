@@ -18,12 +18,17 @@ from __future__ import annotations
 import configparser
 import functools
 import os
+import sys
+from typing import TYPE_CHECKING
 
 import pytest
 
 from gnome_connection_manager.utils import connections, crypto
 from gnome_connection_manager.utils.hosts import Host, HostUtils
 from tests.scenario import glib_complaints, run_script
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 PROGRAMS = connections.Programs(
     expect="/gcm/ssh.expect", username="localme", ssh="ssh", telnet="telnet"
@@ -158,14 +163,18 @@ def test_what_the_host_dialog_asks_of_each_type():
     }
 
 
+SSH_MISSING = "ssh was not found. Install an SSH client to open SSH hosts."
+TELNET_MISSING = "telnet was not found. Install a Telnet client to open Telnet hosts."
+
+
 def test_what_a_type_needs_that_gcm_cannot_find(monkeypatch):
     monkeypatch.setattr(connections.shutil, "which", lambda _name: None)
 
     missing = {kind.id: kind.missing(PROGRAMS) for kind in connections.CONNECTION_TYPES}
 
     assert missing == {
-        "ssh": None,
-        "telnet": None,
+        "ssh": SSH_MISSING,
+        "telnet": TELNET_MISSING,
         "rdp": "Neither xfreerdp3 nor xfreerdp was found. Install FreeRDP to open RDP hosts.",
         "local": None,
         "web": "xdg-open was not found. Install xdg-utils to open web hosts.",
@@ -173,6 +182,76 @@ def test_what_a_type_needs_that_gcm_cannot_find(monkeypatch):
         " Install either to open VNC hosts.",
         "command": None,
     }
+
+
+@pytest.mark.parametrize(
+    ("found", "ssh", "telnet"),
+    [
+        ({"ssh"}, None, TELNET_MISSING),
+        ({"telnet"}, SSH_MISSING, None),
+        ({"ssh", "telnet"}, None, None),
+    ],
+    ids=["only ssh", "only telnet", "both"],
+)
+def test_ssh_and_telnet_each_ask_for_their_own_program_and_no_other(
+    monkeypatch: pytest.MonkeyPatch, found: set[str], ssh: str | None, telnet: str | None
+) -> None:
+    """Found by the program's name, as `Programs` gives it, so a type is not refused for the
+    other's (#700)."""
+    monkeypatch.setattr(
+        connections.shutil, "which", lambda name: f"/usr/bin/{name}" if name in found else None
+    )
+
+    assert (SSH.missing(PROGRAMS), TELNET.missing(PROGRAMS)) == (ssh, telnet)
+
+
+def test_no_other_type_is_refused_for_want_of_ssh_or_telnet(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A local console, RDP, a web host, VNC and a command host run other programs. The
+    Local button's host is of type ssh, which `addTab` asks as the local console it opens (#700)."""
+    monkeypatch.setattr(
+        connections.shutil,
+        "which",
+        lambda name: None if name in ("ssh", "telnet") else f"/usr/bin/{name}",
+    )
+
+    missing = {kind.id: kind.missing(PROGRAMS) for kind in connections.CONNECTION_TYPES}
+
+    assert missing == {
+        "ssh": SSH_MISSING,
+        "telnet": TELNET_MISSING,
+        "rdp": None,
+        "local": None,
+        "web": None,
+        "vnc": None,
+        "command": None,
+    }
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="shutil.which finds a file by its executable bit on POSIX"
+)
+def test_a_program_named_by_a_path_is_looked_for_there(tmp_path: Path) -> None:
+    """The tests name the programs by path, as `app.SSH_BIN` and `app.TEL_BIN` allow: `which`
+    answers for one, and not by the name its file has in PATH, where ssh may be installed."""
+    ssh, telnet = tmp_path / "ssh", tmp_path / "telnet"
+    programs = connections.Programs(
+        expect="/gcm/ssh.expect", username="localme", ssh=str(ssh), telnet=str(telnet)
+    )
+
+    def asked() -> tuple[str | None, str | None]:
+        return SSH.missing(programs), TELNET.missing(programs)
+
+    assert asked() == (SSH_MISSING, TELNET_MISSING)
+    for program in (ssh, telnet):
+        program.write_text("#!/bin/sh\n", encoding="utf-8")
+        program.chmod(0o644)
+    assert asked() == (SSH_MISSING, TELNET_MISSING)  # there, and not to be run
+    ssh.chmod(0o755)
+    assert asked() == (None, TELNET_MISSING)
+    telnet.chmod(0o755)
+    assert asked() == (None, None)
 
 
 def test_a_web_host_needs_only_xdg_open(monkeypatch):
@@ -840,6 +919,8 @@ elif scenario == "addtab-opens-each-host-as-its-type-says":
     w.send_data = lambda terminal, data: typed.append(data)
     app.TYPE_PAGES = {}  # as without gtk-vnc, wherever this runs
     found = {
+        "ssh": "/usr/bin/ssh",
+        "telnet": "/usr/bin/telnet",
         "xfreerdp3": "/usr/bin/xfreerdp3",
         "xdg-open": "/usr/bin/xdg-open",
         "xtigervncviewer": "/usr/bin/xtigervncviewer",
@@ -906,6 +987,35 @@ elif scenario == "addtab-opens-each-host-as-its-type-says":
     # a key pressed meanwhile became part of it (#314).
     pump(2.5)
     assert typed == [], typed
+elif scenario == "a-host-whose-program-is-missing-opens-no-tab":
+    # ssh and telnet are named by paths where nothing is, so what is installed here is no part of it.
+    ran, shown = [], []
+    app.vte_run = lambda terminal, command, arg=None, environment=None: ran.append((command, arg))
+    app.msgbox = shown.append
+    app.TYPE_PAGES = {}
+    nothing = os.path.join(tempfile.mkdtemp(), "nothing")
+    app.SSH_BIN, app.TEL_BIN = os.path.join(nothing, "ssh"), os.path.join(nothing, "telnet")
+
+    def open_host(ctype, address, password=""):
+        record = app.Host("Work", ctype, "", address, "me", password)
+        record.type, record.port, record.keep_alive = ctype, "2222", "0"
+        before = w.nbConsole.get_n_pages()
+        w.addTab(w.nbConsole, record)
+        return w.nbConsole.get_n_pages() - before
+
+    ssh = "ssh was not found. Install an SSH client to open SSH hosts."
+    telnet = "telnet was not found. Install a Telnet client to open Telnet hosts."
+    # Said before a tab opens, whether a password is stored or not, and nothing is run.
+    assert open_host("ssh", "example.test") == 0 and shown == [ssh], shown
+    assert open_host("ssh", "example.test", password="pw") == 0 and shown == [ssh] * 2, shown
+    assert open_host("telnet", "example.test") == 0 and shown == [ssh] * 2 + [telnet], shown
+    # A type GCM does not know, with an address, opens as Telnet: it is asked as Telnet.
+    assert open_host("spice", "example.test") == 0 and shown == [ssh] * 2 + [telnet] * 2, shown
+    assert ran == [], ran
+    # The Local button's host is of type ssh and has no address: it opens a shell, which needs neither.
+    assert open_host("ssh", "") == 1 and ran == [(app.SHELL, None)], ran
+    assert open_host("telnet", "") == 1 and len(ran) == 2, ran
+    assert len(shown) == 4, shown
 elif scenario == "a-types-page-opens-in-a-tab":
     ran = []
     app.vte_run = lambda terminal, command, arg=None, environment=None: ran.append((command, arg))
@@ -1177,6 +1287,7 @@ print("OK")
     [
         "the-dialog-lists-the-registry",
         "addtab-opens-each-host-as-its-type-says",
+        "a-host-whose-program-is-missing-opens-no-tab",
         "a-types-page-opens-in-a-tab",
         "open-in-browser",
         "xdg-open-reaches-the-browser",

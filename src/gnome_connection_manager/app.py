@@ -3227,10 +3227,28 @@ def relay_command(args, socket_path=None, raw_path=None):
     return [*command, "--", *args]
 
 
-def note_child_pid(terminal, pid, error, _user_data=None):
+# The wait status of a program that exited with 127, which a shell gives for a command it
+# cannot find. What a tab whose program VTE could not start ends with (#700).
+SPAWN_FAILED_STATUS = 127 << 8
+
+
+def note_child_pid(terminal: Any, pid: int, error: Any, _user_data: Any = None) -> None:
     """Keep the pid of the process a terminal spawned, which a host's commands after
-    login find its session's program from (#312)."""
+    login find its session's program from (#312).
+
+    A start that failed is shown in the tab, whatever the program: the error's message, and
+    then the session ends as a shell's does for a command it cannot find, with status 127
+    (#700). VTE says nothing more of it, so the tab stayed empty and counted as running, and
+    the command after disconnecting never ran. The handlers of a session's end do the rest,
+    as for a session that ran. `terminal` is None where the tab was closed before VTE
+    answered, and there is nothing to show it in.
+    """
+    if terminal is None:
+        return
     terminal.child_pid = pid if error is None and pid > 0 else None
+    if error is not None:
+        terminal.feed(f"{error.message}\r\n".encode())
+        terminal.emit("child-exited", SPAWN_FAILED_STATUS)
 
 
 def end_programs(terminals):
@@ -5621,7 +5639,10 @@ class Wmain(GladeComponent):
                 )
                 return
 
-            problem = connections.named(host.type).missing(connection_programs())
+            # Of the kind the host opens as, not of the type it names: the Local button's host
+            # is of type ssh and has no address, so asked by its type it would be refused
+            # where ssh is missing, though it opens a shell (#700).
+            problem = kind.missing(connection_programs())
             if problem:
                 msgbox(_(problem))
                 return

@@ -1525,6 +1525,12 @@ msgstr "Не найден ни xfreerdp3, ни xfreerdp. Установите Fr
 msgid "xdg-open was not found. Install xdg-utils to open web hosts."
 msgstr "xdg-open не найден. Установите xdg-utils, чтобы открывать веб-хосты."
 
+msgid "ssh was not found. Install an SSH client to open SSH hosts."
+msgstr "ssh не найден. Установите SSH-клиент, чтобы открывать SSH-хосты."
+
+msgid "telnet was not found. Install a Telnet client to open Telnet hosts."
+msgstr "telnet не найден. Установите Telnet-клиент, чтобы открывать Telnet-хосты."
+
 msgid "Could not open"
 msgstr "Не удалось открыть"
 
