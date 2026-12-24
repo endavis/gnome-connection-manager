@@ -1656,6 +1656,15 @@ msgstr "Monter avec SSHFS"
 msgid "Unmount SSHFS"
 msgstr "Démonter SSHFS"
 
+msgid "Open Log Folder"
+msgstr "Ouvrir le dossier des journaux"
+
+msgid "There are no logs in {} yet."
+msgstr "Il n'y a pas encore de journaux dans {}."
+
+msgid "To log this host's sessions, edit it and tick “Enable Logging” on its Terminal tab."
+msgstr "Pour journaliser les sessions de cet hôte, modifiez-le et cochez « Activer la Journalisation » dans son onglet Terminal."
+
 msgid "No file manager was found to open {}. Install one, such as Files (nautilus), Nemo, Thunar or Dolphin, or mount the host with SSHFS."
 msgstr "Aucun gestionnaire de fichiers n'a été trouvé pour ouvrir {}. Installez-en un, comme Fichiers (nautilus), Nemo, Thunar ou Dolphin, ou montez l'hôte avec SSHFS."
 

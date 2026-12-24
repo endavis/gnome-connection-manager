@@ -699,6 +699,36 @@ def test_the_editor_message_names_the_setting_as_preferences_draws_it(po: Path |
         assert message != EDITOR_COMMAND_HELP, f"{po.name} has no translation of it"
 
 
+# What Open Log Folder adds, for a host whose Enable Logging is off, to its message that there
+# are no logs yet (#591): the msgid, as `open_selected_logs` gives it to `_()`, and the two
+# texts it names, as the host dialog's glade file draws them.
+LOG_TIP = "To log this host's sessions, edit it and tick “Enable Logging” on its Terminal tab."
+LOG_TIP_NAMES = ("Enable Logging", "Terminal")
+
+
+def test_the_texts_the_log_tip_names_are_the_host_dialogs() -> None:
+    """Guards the guard: reword either in the glade file and the tip would name a text the
+    dialog no longer draws, with the test below comparing it with the old one."""
+    assert set(LOG_TIP_NAMES) <= glade_strings()
+    assert all(name in LOG_TIP for name in LOG_TIP_NAMES)
+
+
+@pytest.mark.parametrize("po", LANGUAGES, ids=lambda po: "msgids" if po is None else po.stem)
+def test_the_log_tip_names_the_checkbox_and_the_tab_as_the_host_dialog_draws_them(
+    po: Path | None,
+) -> None:
+    """The tip tells where to look, so it holds the label the host dialog draws for Enable
+    Logging and the name of its Terminal tab, as each language gives them (#591)."""
+    entries: dict[str, str] = {} if po is None else catalog_entries(po)
+    tip = entries.get(LOG_TIP) or LOG_TIP
+
+    for name in LOG_TIP_NAMES:
+        label = entries.get(name) or name
+        assert label in tip, f"{language_name(po)}: {label!r} is not in {tip!r}"
+    if po is not None:
+        assert tip != LOG_TIP, f"{po.name} has no translation of it"
+
+
 @pytest.mark.parametrize("po", CATALOGS, ids=lambda po: po.stem)
 def test_no_catalog_keeps_an_entry_nothing_uses(po: Path) -> None:
     """An entry nothing asks for is never shown, and is kept in step with the rest for nothing.

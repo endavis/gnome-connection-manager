@@ -228,6 +228,15 @@ The `-NNN` counter distinguishes repeated sessions on the same day. Each log ope
 header naming the host and where it connected (`user@host:port`), so a file stays
 identifiable after it is moved or renamed.
 
+To see a host's logs, right-click the host in the server tree and choose **Open Log
+Folder**, or select it there and choose the same in the **Servers** menu. The folder opens in
+the file manager that [**Open in File Manager**](HOSTS-AND-FOLDERS.md#a-hosts-files) uses.
+
+A host has no log folder before its first logged or recorded session. GCM then says where it
+looked, and if **Enable Logging** is off for that host, how to turn it on. It looks where the
+host's folder and name put its logs now. Logs made before you renamed or moved the host stay
+where they were, in the folder it had then.
+
 A session log is UTF-8 whatever the locale, as is every text file that **Save Buffer**, the
 buffer viewer's **Save As** and **Save Transcript** write.
 

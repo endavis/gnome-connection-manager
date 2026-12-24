@@ -1722,6 +1722,15 @@ msgstr "Mit SSHFS einhängen"
 msgid "Unmount SSHFS"
 msgstr "SSHFS aushängen"
 
+msgid "Open Log Folder"
+msgstr "Log-Ordner öffnen"
+
+msgid "There are no logs in {} yet."
+msgstr "In {} gibt es noch keine Logs."
+
+msgid "To log this host's sessions, edit it and tick “Enable Logging” on its Terminal tab."
+msgstr "Um die Sitzungen dieses Servers zu protokollieren, bearbeiten Sie ihn und setzen Sie auf seinem Tab „Terminal“ das Häkchen bei „Protokollierung aktivieren“."
+
 msgid "No file manager was found to open {}. Install one, such as Files (nautilus), Nemo, Thunar or Dolphin, or mount the host with SSHFS."
 msgstr "Es wurde keine Dateiverwaltung gefunden, um {} zu öffnen. Installieren Sie eine, etwa Dateien (nautilus), Nemo, Thunar oder Dolphin, oder hängen Sie den Server mit SSHFS ein."
 

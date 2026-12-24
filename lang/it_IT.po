@@ -1728,6 +1728,15 @@ msgstr "Monta con SSHFS"
 msgid "Unmount SSHFS"
 msgstr "Smonta SSHFS"
 
+msgid "Open Log Folder"
+msgstr "Apri la cartella dei log"
+
+msgid "There are no logs in {} yet."
+msgstr "Non ci sono ancora log in {}."
+
+msgid "To log this host's sessions, edit it and tick “Enable Logging” on its Terminal tab."
+msgstr "Per registrare il log delle sessioni di questo host, modificalo e seleziona «Attivare Log» nella sua scheda Terminale."
+
 msgid "No file manager was found to open {}. Install one, such as Files (nautilus), Nemo, Thunar or Dolphin, or mount the host with SSHFS."
 msgstr "Non è stato trovato alcun gestore di file per aprire {}. Installane uno, come File (nautilus), Nemo, Thunar o Dolphin, oppure monta l'host con SSHFS."
 

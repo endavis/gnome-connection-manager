@@ -1656,6 +1656,15 @@ msgstr "Zamontuj przez SSHFS"
 msgid "Unmount SSHFS"
 msgstr "Odmontuj SSHFS"
 
+msgid "Open Log Folder"
+msgstr "Otwórz katalog logów"
+
+msgid "There are no logs in {} yet."
+msgstr "W {} nie ma jeszcze logów."
+
+msgid "To log this host's sessions, edit it and tick “Enable Logging” on its Terminal tab."
+msgstr "Aby zapisywać logi sesji tego hosta, edytuj go i zaznacz „Włącz Log” na zakładce Terminal."
+
 msgid "No file manager was found to open {}. Install one, such as Files (nautilus), Nemo, Thunar or Dolphin, or mount the host with SSHFS."
 msgstr "Nie znaleziono menedżera plików, aby otworzyć {}. Zainstaluj jakiś, np. Pliki (nautilus), Nemo, Thunar lub Dolphin, albo zamontuj hosta przez SSHFS."
 

@@ -276,6 +276,55 @@ def test_session_stem_for_refuses_a_path_that_escapes(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize(
+    ("host", "below"),
+    [
+        pytest.param(
+            LogHost(group="Home Tech/OPNsense", name="OPNA/TS", user="root"),
+            ("Home Tech", "OPNsense", "OPNA_TS"),
+            id="in nested folders, a name with a slash",
+        ),
+        pytest.param(LogHost(group="", name="local"), ("local",), id="in no folder"),
+        pytest.param(None, ("session",), id="no host at all"),
+    ],
+)
+def test_session_folder_is_where_session_stem_for_puts_the_hosts_files(
+    tmp_path: Path, host: LogHost | None, below: tuple[str, ...]
+) -> None:
+    """The folder asked about is the one the session then writes in, and asking makes
+    nothing: the folder is there once a session has made it (#591)."""
+    asked = logpaths.session_folder(host, tmp_path)
+
+    assert asked == tmp_path.joinpath(*below)
+    assert list(tmp_path.iterdir()) == []
+    stem = logpaths.session_stem_for(types.SimpleNamespace(host=host), tmp_path, ".log")
+    assert stem is not None
+    assert Path(stem).parent == asked
+    assert asked.is_dir()
+
+
+def test_session_folder_expands_a_user_relative_log_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As a session's file is: the folder is under the home the `~` stands for."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+
+    assert logpaths.session_folder(LogHost(name="router"), "~/logs") == (
+        tmp_path / "logs" / "router"
+    )
+
+
+def test_session_folder_is_none_where_the_name_would_escape(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As `session_stem_for` refuses it, with the sanitizer patched as the test of
+    `build_log_prefix` does, and nothing made on the way to refusing."""
+    monkeypatch.setattr(logpaths, "sanitize_log_name", lambda title: title)
+
+    assert logpaths.session_folder(LogHost(name="../escaped"), tmp_path / "logs") is None
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(
     ("group", "expected"),
     [
         ("prod/eu-west", ["prod", "eu-west"]),

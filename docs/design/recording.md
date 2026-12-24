@@ -157,6 +157,13 @@ name and a rename are part of the label too (#190). A cut, not a Pango ellipsis:
 an ellipsized label reports the ellipsis as its minimum width and the tab collapses to
 34px, and `set_width_chars` as a floor then pads a `Local` tab out from 66px to 223px.
 
+`session_prefix` names where a session begun now would put its files, before their number.
+`session_stem_for` and `session_folder` both read it, so that the folder **Open Log Folder**
+opens (#591) is the one a session logs in, and is not worked out a second time. It is the
+folder of the host as it is now: GCM keeps no record of where earlier sessions went, so the
+older logs of a host renamed or moved since are elsewhere. Where there is no folder yet, GCM
+says where it looked and makes none, as an empty folder would say less.
+
 ## One number for a session's files
 
 Pure of GTK and of configuration: the log root is an argument, and

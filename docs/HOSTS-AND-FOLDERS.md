@@ -1,6 +1,6 @@
 ---
 title: "Hosts and folders in GCM"
-description: "The server tree: making and moving folders, putting it in the order you want, and what export and import carry; the host dialog, commands on this computer, RDP, VNC, web and command hosts, and a host's files over SFTP and SSHFS"
+description: "The server tree: making and moving folders, putting it in the order you want, and what export and import carry; the host dialog, commands on this computer, RDP, VNC, web and command hosts, a host's files over SFTP and SSHFS, and its log folder"
 audience:
   - gcm-users
 tags:
@@ -709,6 +709,14 @@ messages for the last mount of a host are in `sshfs-<host name>.log`, with any s
 the name as underscores, in the `gcm` folder under `$XDG_RUNTIME_DIR`, usually
 `/run/user/<your uid>`. The question of a jump host that asked for a password is in
 `sshfs-<host name>.asked`, beside it.
+
+## A host's logs
+
+Right-click a host in the server tree and choose **Open Log Folder** to open the folder its
+session logs are in. The **Servers** menu has it too, for the host selected in the tree. Web
+hosts do not have it, nor do VNC hosts that GCM draws itself, as neither is logged.
+[Session logs](TERMINAL-USAGE.md#session-logs) says how to turn logging on, and how the logs
+are named.
 
 ## See also
 

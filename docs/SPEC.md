@@ -152,6 +152,8 @@ A cross-platform tabbed terminal connection manager built with Qt 6 and PySide6.
   not move its log. The user is a path segment rather than part of the filename because
   host names are free text and no separator character is collision-proof.
 - Session header records `user@host:port` so provenance survives the file being moved
+- The host's log folder opens in the file manager, from the host tree's menu and the Servers
+  menu. Where there is none yet, GCM says where it looked and makes none
 - Separate toggle for local shell logging
 - Captures what the terminal receives, so full-screen applications on the alternate screen
   are subject to the same limits as Copy All (see §3 Buffer Management)
@@ -423,6 +425,7 @@ Opened by right-click, or by Ctrl+right-click while right-click pastes (the defa
 ### Host Tree Context Menu
 - Connect
 - Copy address to clipboard
+- Open log folder (a host whose tab is a terminal)
 - Add host to group
 - New folder / Rename folder (`F2`) / Sort by name
 - Edit / Delete / Duplicate host
