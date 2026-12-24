@@ -6,7 +6,9 @@ made that should not be, a distribution is no longer tried, or a step reports a 
 not have. A test that only repeated the file's text would pass for each of those, so each of
 these holds a rule, and its docstring says what the rule is for.
 
-They read the parsed YAML and run nothing. PyYAML reads the key `on` as `True`, as
+Most of them read the parsed YAML and run nothing. The last two sections load the command hook
+(#714), and the first of them has it judge commands: it reads a command and never runs it, so no
+workflow is started and no `gh` is called. PyYAML reads the key `on` as `True`, as
 `tests/test_ci_workflow.py` says. What the workflow's scripts do is that of
 `tests/test_release_check.py`, and of `tests/test_install_test.py` and
 `tests/test_start_installed.py` for the two shell scripts. The trigger on a pushed tag,
@@ -17,17 +19,31 @@ asks for them.
 
 from __future__ import annotations
 
+import io
+import json
 import re
 import shlex
+import sys
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 import yaml
+from hook_loader import (
+    DANGEROUS_HOOK_PATH,
+    load_hook,
+    rebound_globals,
+    reset_rebound,
+    snapshot_rebound,
+)
+
+if TYPE_CHECKING:
+    import types
 
 REPO = Path(__file__).resolve().parents[1]
-WORKFLOW = REPO / ".github" / "workflows" / "release-packages.yml"
-CI = REPO / ".github" / "workflows" / "ci.yml"
+WORKFLOWS = REPO / ".github" / "workflows"
+WORKFLOW = WORKFLOWS / "release-packages.yml"
+CI = WORKFLOWS / "ci.yml"
 
 # The seven install tests the owner decided on, 2026-11-09, as the issue lists them (#563):
 # the .deb on the two Ubuntu LTS releases whose Python GCM can use, the .rpm on the newest two
@@ -379,3 +395,237 @@ def test_the_release_has_the_notes_and_both_packages_attached() -> None:
     assert arguments[arguments.index("--notes-file") + 1] == notes
     assert [a for a in arguments if a.endswith(".deb")] == ["release/*.deb"]
     assert [a for a in arguments if a.endswith(".rpm")] == ["release/*.rpm"]
+
+
+# -- who may start it ------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def _hook_module() -> tuple[types.ModuleType, dict[str, object]]:
+    """The command hook, loaded once for this file, with the globals it rebinds as they were."""
+    module: types.ModuleType = load_hook(DANGEROUS_HOOK_PATH, "block_dangerous_commands_714")
+    return module, snapshot_rebound(module, rebound_globals(DANGEROUS_HOOK_PATH))
+
+
+@pytest.fixture
+def hook(
+    _hook_module: tuple[types.ModuleType, dict[str, object]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> types.ModuleType:
+    """The shared hook, with the globals it rebinds put back, as `tests/hook_loader.py` has it."""
+    module, snapshot = _hook_module
+    reset_rebound(module, snapshot, monkeypatch)
+    return module
+
+
+def judged(
+    hook: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    command: str,
+) -> tuple[int, str]:
+    """The exit status the hook gives an agent's Bash command, and what it prints to stderr: 2
+    refuses the command, as it does for Claude, Gemini and Codex, and 0 lets it through. The
+    hook reads the command and runs none of it. The branch is pinned, as the template's matrix
+    pins it, since the hook asks git for it."""
+    payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}})
+    monkeypatch.setattr(hook, "get_current_branch", lambda: "feature/test")
+    monkeypatch.setattr(sys, "stdin", io.StringIO(payload))
+    status = int(hook.main())
+    return status, capsys.readouterr().err
+
+
+def spelled(template: str) -> str:
+    """A command template with the workflow's own file name, path and `name:` filled in, read
+    from the workflow, so that a rename of it shows here."""
+    return template.format(
+        file=WORKFLOW.name,
+        path=WORKFLOW.relative_to(REPO).as_posix(),
+        name=load(WORKFLOW)["name"],
+    )
+
+
+# The forms of `gh workflow run` that start it: gh takes the workflow by file name, by path or
+# by name, with options before it or after it, and the workflow asks for the tag as an input.
+REFUSED = [
+    pytest.param("gh workflow run {file}", id="by its file name"),
+    pytest.param("gh workflow run {path}", id="by its path"),
+    pytest.param("gh workflow run '{name}'", id="by its name in single quotes"),
+    pytest.param('gh workflow run "{name}"', id="by its name in double quotes"),
+    pytest.param("gh workflow run --ref main {file}", id="with a branch before it"),
+    pytest.param("gh workflow run -f tag=v2.3.0 {file}", id="with a field before it"),
+    pytest.param("gh workflow run {file} -f tag=v2.3.0", id="with the tag after it"),
+]
+
+ALLOWED = [
+    pytest.param("gh workflow run ci.yml", id="another workflow"),
+    pytest.param("gh workflow view {file}", id="looking at it"),
+    pytest.param("gh run list --workflow {file}", id="looking at its runs"),
+]
+
+
+@pytest.mark.parametrize("template", REFUSED)
+def test_the_command_hook_refuses_to_start_it_from_an_agent(
+    hook: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    template: str,
+) -> None:
+    """Run by hand, it makes the GitHub Release of a tag that exists, which is for a person, as
+    `gh release create` is. The hook knows a workflow by its list, `_RELEASE_WORKFLOWS`, which
+    holds each one's file name and `name:`, and `gh` takes a workflow by either, or by its path,
+    with options on both sides of it: a form the list does not cover starts it (#714). The
+    refusal must be the release rule's own, so that no other rule stands in for a missing
+    entry."""
+    command = spelled(template)
+
+    status, message = judged(hook, monkeypatch, capsys, command)
+
+    assert status == 2, command
+    assert "for a person" in message, command
+
+
+@pytest.mark.parametrize("template", ALLOWED)
+def test_the_command_hook_still_allows_the_rest(
+    hook: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    template: str,
+) -> None:
+    """Only starting a release workflow is refused. Another workflow can be started, and this one
+    can be looked at, its runs too: a list that matched too much would keep an agent from
+    starting CI, or from watching a run that a person started."""
+    command = spelled(template)
+
+    assert judged(hook, monkeypatch, capsys, command) == (0, ""), command
+
+
+# -- every workflow that releases is on the hook's list --------------------------------------
+
+# What makes a release or publishes a package: a command in a script, or an action. A release made
+# another way, through the API, is not found: whoever adds one adds it to these.
+PUBLISHING_COMMANDS = re.compile(
+    r"(?<![\w./-])(?:gh\s+release\s+(?:create|new)|uv\s+publish|twine\s+upload)(?![\w-])"
+)
+PUBLISHING_ACTIONS = frozenset(
+    {
+        "pypa/gh-action-pypi-publish",
+        "softprops/action-gh-release",
+        "ncipollo/release-action",
+        "actions/create-release",
+    }
+)
+
+
+def publishes(workflow: dict[Any, Any]) -> bool:
+    """Whether a parsed workflow has a step that makes a release or publishes a package: a
+    script with one of the commands, whose line breaks (`\\`) are read as spaces, or an action
+    that publishes, by its repository, whatever it is pinned to."""
+    for job in (workflow.get("jobs") or {}).values():
+        for step in job.get("steps") or []:
+            script = re.sub(r"\\\n\s*", " ", str(step.get("run", "")))
+            action = str(step.get("uses", "")).split("@")[0].lower()
+            if PUBLISHING_COMMANDS.search(script) or action in PUBLISHING_ACTIONS:
+                return True
+    return False
+
+
+def publishing_workflows(folder: Path) -> dict[str, str | None]:
+    """Each workflow in `folder` that makes a release or publishes a package: its file name, and
+    its `name:`, which is None where it has none."""
+    found: dict[str, str | None] = {}
+    for path in sorted([*folder.glob("*.yml"), *folder.glob("*.yaml")]):
+        workflow = load(path)
+        if publishes(workflow):
+            name = workflow.get("name")
+            found[path.name] = None if name is None else str(name)
+    return found
+
+
+def unlisted(found: dict[str, str | None], listed: frozenset[str]) -> list[str]:
+    """What `listed` lacks of the workflows in `found`, one line each: the file name, and the
+    `name:` where there is one, in lower case, as the hook lower-cases what it is given."""
+    return [
+        f"{file}: {entry.lower()}"
+        for file, name in found.items()
+        for entry in (file, name)
+        if entry is not None and entry.lower() not in listed
+    ]
+
+
+def test_every_workflow_that_makes_a_release_or_publishes_is_on_the_hooks_list(
+    hook: types.ModuleType,
+) -> None:
+    """The hook refuses `gh workflow run` of the workflows on its list and no others, so one that
+    makes a release or publishes a package and is not on it can be started by an agent (#714).
+    The workflows are read, so one added later is held to the list with no change here: by its
+    file name, and by its `name:` where it has one, the two ways `gh` takes it besides its
+    path, which ends in the file name."""
+    assert any(WORKFLOWS.glob("*.yml")), f"no workflow in {WORKFLOWS}: is the path right?"
+
+    assert unlisted(publishing_workflows(WORKFLOWS), hook._RELEASE_WORKFLOWS) == []
+
+
+def made_up(step: str) -> str:
+    """A workflow of one job and the one step, which is YAML that starts with `- `."""
+    head = (
+        "name: Made up\n"
+        "on: workflow_dispatch\n"
+        "jobs:\n"
+        "  only:\n"
+        "    runs-on: ubuntu-24.04\n"
+        "    steps:\n"
+    )
+    return head + "".join(f"      {line}\n" for line in step.splitlines())
+
+
+STEPS = [
+    pytest.param("- run: gh release create v1 --notes x", True, id="gh release create"),
+    pytest.param("- run: gh release new v1", True, id="gh release new"),
+    pytest.param("- run: uv publish", True, id="uv publish"),
+    pytest.param("- run: python3 -m twine upload dist/*", True, id="twine upload"),
+    pytest.param("- run: |\n    gh release \\\n      create v1", True, id="a line break inside"),
+    pytest.param("- uses: pypa/gh-action-pypi-publish@release/v1", True, id="a publishing action"),
+    pytest.param("- uses: softprops/action-gh-release@v2", True, id="an action that releases"),
+    pytest.param("- run: gh release view v1", False, id="gh release view"),
+    pytest.param("- run: gh release list", False, id="gh release list"),
+    pytest.param("- run: uv run pytest", False, id="running the tests"),
+    pytest.param("- uses: actions/checkout@v6", False, id="an action that publishes nothing"),
+]
+
+
+@pytest.mark.parametrize(("step", "publishes_it"), STEPS)
+def test_the_finder_finds_what_publishes_and_passes_over_what_does_not(
+    tmp_path: Path, step: str, publishes_it: bool
+) -> None:
+    """A finder that found nothing would let the check above pass for every workflow there is,
+    and one that found everything would put CI on the list. So it is tried on a workflow made
+    up here, with each way to publish that it reads, and with what only looks like one."""
+    (tmp_path / "made-up.yml").write_text(made_up(step), encoding="utf-8")
+
+    assert publishing_workflows(tmp_path) == ({"made-up.yml": "Made up"} if publishes_it else {})
+
+
+def test_the_finder_reads_a_workflow_with_no_name_and_the_other_extension(tmp_path: Path) -> None:
+    """GitHub takes `.yaml` as it takes `.yml`, and a workflow with no `name:` has only its file."""
+    nameless = made_up("- run: uv publish").replace("name: Made up\n", "")
+    (tmp_path / "nameless.yaml").write_text(nameless, encoding="utf-8")
+
+    assert publishing_workflows(tmp_path) == {"nameless.yaml": None}
+
+
+def test_a_workflow_that_releases_and_is_not_on_the_list_is_reported(
+    hook: types.ModuleType, tmp_path: Path
+) -> None:
+    """The check fails on what the list lacks: a made-up workflow is not on the hook's list, and
+    each of its two entries is named. Lists with one entry or both, in any case, lack nothing."""
+    (tmp_path / "Made-Up.yml").write_text(made_up("- run: uv publish"), encoding="utf-8")
+    found = publishing_workflows(tmp_path)
+
+    assert unlisted(found, hook._RELEASE_WORKFLOWS) == [
+        "Made-Up.yml: made-up.yml",
+        "Made-Up.yml: made up",
+    ]
+    assert unlisted(found, frozenset({"made-up.yml"})) == ["Made-Up.yml: made up"]
+    assert unlisted(found, frozenset({"made up"})) == ["Made-Up.yml: made-up.yml"]
+    assert unlisted(found, frozenset({"made-up.yml", "made up"})) == []

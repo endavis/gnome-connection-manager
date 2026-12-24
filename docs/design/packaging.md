@@ -445,7 +445,10 @@ the check of the tag, of the workflow's run and of the release's page is recorde
 ## The release workflow
 
 `.github/workflows/release-packages.yml` runs when a `vX.Y.Z` tag is pushed, or by hand for a tag
-that exists (#563). It makes no tag. Its three jobs each need the ones before to pass:
+that exists (#563). A person starts it by hand, and the command hook refuses `gh workflow run` of
+it from an agent, as it does `cz bump`: `_RELEASE_WORKFLOWS` in
+`tools/hooks/ai/command_hook/github_rules.py` names it (#714). It makes no tag. Its three jobs each
+need the ones before to pass:
 
 1. **`build`** holds the tag to the four files that carry the version, takes the version's section
    of `CHANGELOG.md` for the release's text, both with `tools/release_check.py`, and builds the two
