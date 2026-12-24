@@ -540,23 +540,24 @@ def test_the_record_holds_to_the_tree() -> None:
     assert_the_record_holds(REPO, load_sync_excludes(REPO))
 
 
-def test_the_security_address_of_the_configured_copy_is_pinned_and_not_read_off_the_page() -> None:
+def test_the_contact_address_of_the_configured_copy_is_the_one_the_code_of_conduct_names() -> None:
     """`manage.py check` reads `maintainer_email` off `.github/SECURITY.md`, which has no address
     since #627. Measured on a scratch copy, the value then falls to pyproject.toml's first
-    maintainer, a noreply address, and `doit template_record` rewrites the ids of
-    `.github/SECURITY.md` and `.github/CODE_OF_CONDUCT.md`: the pin keeps them as they were."""
+    maintainer, a noreply address, so `configured.toml` gives the one the code of conduct names
+    (#694), and that page is the template's, configured, with nothing to record."""
     configured = REPO / ".config" / "pyproject_template" / "configured.toml"
-    assert configured.is_file(), f"{configured.name} is gone, and with it the pin (#627)"
+    assert configured.is_file(), f"{configured.name} is gone, and with it the address (#627)"
 
-    pinned = tomllib.loads(configured.read_text(encoding="utf-8"))
-    page = (REPO / ".github" / "SECURITY.md").read_text(encoding="utf-8")
+    address = tomllib.loads(configured.read_text(encoding="utf-8")).get("maintainer_email")
+    pages = REPO / ".github"
+    conduct = (pages / "CODE_OF_CONDUCT.md").read_text(encoding="utf-8")
 
-    assert pinned.get("maintainer_email") == "security@example.com", (
-        f"{configured.name} must pin maintainer_email to the template's own placeholder"
+    assert address, f"{configured.name} gives no maintainer_email"
+    assert f"responsible for enforcement at\n{address}.\n" in conduct, (
+        f"{configured.name} gives {address}, which is not the contact the code of conduct names"
     )
-    assert "security@example.com" not in page, (
-        ".github/SECURITY.md has the template's placeholder address again, where the pin is "
-        "meant to stand in for an address the page does not have (#627)"
+    assert address not in (pages / "SECURITY.md").read_text(encoding="utf-8"), (
+        ".github/SECURITY.md names the address, where a vulnerability is reported on GitHub (#627)"
     )
 
 

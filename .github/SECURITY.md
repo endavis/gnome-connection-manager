@@ -35,9 +35,8 @@ version, no steps.
 
 ### What to Expect
 
-- **Acknowledgment:** We will acknowledge receipt within 48 hours
-- **Assessment:** We will assess the vulnerability and determine severity
-- **Updates:** We will keep you informed of progress every 7 days
+- **First reply:** We aim to answer within 7 days
+- **Updates:** We tell you when there is news, such as how serious the problem is, or a fix
 - **Resolution:** We aim to release a fix within 90 days for high-severity issues
 - **Credit:** We will credit you in the security advisory (unless you prefer to remain anonymous)
 
@@ -47,7 +46,8 @@ A finding takes one of two tracks, depending on the code it is in.
 
 ### The package
 
-This track covers `src/`, the code released to users.
+This track covers what a release installs, `src/` and `data/`, and `install.sh`, which
+installs it. The install line takes `install.sh` from `main`, so a fix to it needs no release.
 
 1. **Assessment:** Verify and assess the reported vulnerability
 2. **Fix Development:** Develop and test a fix in a private repository, such as the security advisory's temporary private fork
@@ -62,12 +62,16 @@ This track covers `tools/`, the AI agent hooks and the `doit` tasks. That code r
 1. **Report:** Reproduce the finding, keeping the command and its output, and file it as a private draft security advisory.
 2. **Fix in the open, worded neutrally:** The fix takes the normal Issue → Branch → PR → Merge flow, so CI runs on it. The issue, PR and commit messages describe the change, such as "compare the example to HEAD by content". They never describe the bypass, include reproduction commands or name the advisory.
 3. **Close:** After the merge, close the advisory without publishing it:
-   `gh api -X PATCH repos/{owner}/{repo}/security-advisories/<ghsa_id> -f state=closed`.
+   `gh api -X PATCH repos/endavis/gnome-connection-manager/security-advisories/<ghsa_id> -f state=closed`.
    No CVE is requested.
 
 The fix diff is public between push and merge. That is accepted for development tooling, whose exposure is an agent working in the repository, not users of a release. Temporary private forks would keep it private, but CI does not run in them and a fork PR can be merged only from the advisory page.
 
-Projects created from the template pick up these fixes by syncing with it. The session-start update notice tells them when they are behind ([Update notice at session start](../docs/template/updates.md#update-notice-at-session-start)).
+Much of this code comes from
+[pyproject-template](https://github.com/endavis/pyproject-template). A finding in a file of the
+template's goes there too, by
+[its own security policy](https://github.com/endavis/pyproject-template/security/policy), and
+the fix comes back with a sync.
 
 ## Vulnerability Disclosure Policy
 
@@ -77,31 +81,46 @@ Projects created from the template pick up these fixes by syncing with it. The s
 - We request a 90-day embargo period for critical vulnerabilities
 - Reporters are credited in published security advisories
 
-## Security Best Practices
+## Using GCM Safely
 
-When using this package:
-
-1. **Keep Updated:** Always use the latest version
-2. **Review Dependencies:** Regularly audit dependencies for known vulnerabilities
-3. **Secure Configuration:** Follow security best practices in configuration
-4. **Environment Variables:** Never commit secrets to version control
-5. **Access Control:** Limit access to production systems
+1. **Keep GCM up to date.** Only the latest release gets security fixes. With **Check updates**
+   on in Preferences, the default, GCM says when there is a newer one.
+2. **Keep `.gcm.key` to yourself.** GCM encrypts a stored password with your login name and the
+   key in that file, which is beside `gcm.conf`. Whoever has both files can read your passwords,
+   so keep the key out of any repository, shared folder or backup that others can read.
+3. **Use an SSH key where you can**, and store no password for the host: then there is none to lose.
+4. **Import hosts only from people you trust.** A host can hold commands that run on your
+   computer, as [the guide](../docs/HOSTS-AND-FOLDERS.md#commands-on-this-computer) says.
+5. **Check a server's key the first time you connect.** GCM leaves ssh's question to you, and
+   sends the stored password to whichever server you trust. See
+   [A host's first connection](../docs/TERMINAL-USAGE.md#a-hosts-first-connection).
+6. **Know what is written down.** A session log and a raw recording hold what a console showed.
+   Both are off until you turn them on.
 
 ## Known Security Considerations
 
-### Environment Variables
+### Stored Passwords
 
-This package may read sensitive data from environment variables. Always:
-- Use `.envrc.local` for secrets (git-ignored)
-- Never commit `.env` files with real credentials
-- Use secrets management in production (e.g., AWS Secrets Manager, HashiCorp Vault)
+The encryption protects a `gcm.conf` that gets out on its own, as in a backup without the key. It
+does not protect the passwords from somebody who can read your files, or from a program that runs
+as you: GCM needs the key to connect, so the key is there to read. More on it is in
+[The key file](../docs/TERMINAL-USAGE.md#the-key-file).
+
+### The Clipboard
+
+**Let applications write to the clipboard (OSC 52)** is off by default. With it on, a program in a
+console can put text on your clipboard, and so can one on the server you are connected to. No
+program can read the clipboard this way, as GCM never answers that request.
 
 ### Dependencies
 
-We use automated tools to monitor dependencies:
-- Dependabot for dependency updates
-- GitHub Security Advisories for known vulnerabilities
-- Regular security audits with `doit deps_audit` (pip-audit)
+GCM runs with GTK, VTE, `expect`, `ssh` and the other
+[packages it needs](../README.md#runtime-dependencies), which come from your distribution, and so
+do the security updates for them.
+
+The Python packages GCM is developed with are locked in `uv.lock`. CI looks for known
+vulnerabilities in them on every pull request and once a day, with `uv run doit deps_audit`, and
+GitHub's Dependabot alerts report new ones.
 
 ### Untrusted Branches
 
@@ -111,33 +130,14 @@ working tree (`pre-commit`, `doit`, `uv`) read whatever is checked out, so check
 is already enough to run its code if the tool fires automatically; see
 endavis/pyproject-template#1033 for the case that prompted this.
 
-## Security Audit
-
-Run a security audit of dependencies:
-
-```bash
-# Install the security extra with the other development tools
-doit install_dev
-
-# Run security audit
-doit deps_audit
-```
-
 ## Bug Bounty Program
 
 We currently do not have a bug bounty program.
 
-## Hall of Fame
-
-We recognize security researchers who help us keep this project secure:
-
-<!-- Add contributors here as vulnerabilities are reported and fixed -->
-
-- *Your name could be here!*
-
 ## Questions?
 
-If you have questions about this security policy, please open a GitHub issue with the "security" label.
+If you have questions about this security policy, please
+[open an issue](https://github.com/endavis/gnome-connection-manager/issues/new/choose).
 
 ---
 

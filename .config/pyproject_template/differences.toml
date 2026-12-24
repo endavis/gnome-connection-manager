@@ -65,14 +65,9 @@ differs = "The template's placeholders stand in the text (consumer-notes.md: `{o
 why = "No reason found: the sync took the template's text as it is, which is a cause, not a reason (#602 merged both pages, GCM's own lines kept). The two configured lines came in with #602's sync (cad496b)."
 
 [[own]]
-files = [".github/CODE_OF_CONDUCT.md"]
-differs = "The enforcement contact reads `[INSERT CONTACT EMAIL]`, where the configured template has `security@example.com`."
-why = "No reason found: the file came in with the template's text (64a8af3 brought in the code of conduct, with configure.py deliberately not run), and no issue says whether to fill the contact in."
-
-[[own]]
 files = [".github/ISSUE_TEMPLATE/config.yml"]
-differs = "The links to the discussions and to the README keep `{owner}/{repo}`, where the configured template has GCM's repository."
-why = "No reason found: the file came in so (64a8af3 brought in the issue templates), and no issue says whether to fill the links in."
+differs = "The link to the discussions is gone."
+why = "GCM's repository has its discussions switched off (`has_discussions` in repo-settings.toml), so the link led nowhere (#694)."
 
 [[own]]
 files = [
@@ -205,8 +200,8 @@ why = "The setup follows docs/DEVELOPING.md, as GCM's environment is built from 
 
 [[own]]
 files = [".github/SECURITY.md"]
-differs = "Only the latest release is supported, said in a sentence with no table of versions. The one way to report is the Security tab's \"Report a vulnerability\", with an issue that asks for a private way to talk where the button is missing; the email alternative and the address in Questions are gone, and the date of the last update is later. One `gh api -X PATCH` command keeps `{owner}/{repo}`, where the configured template has GCM's repository, and an issue of the template's is written `endavis/pyproject-template#1033`."
-why = "The template's page had `security@example.com`, its placeholder, and a table for `0.1.x`, which is no release of GCM's (its tags start at v2.0.0), so a reader had no private way to reach the maintainer. A test fails on a placeholder address and on a version GCM lacks (#627). `configured.toml` pins `maintainer_email` to the template's placeholder, so that the configured template and the ids stay as they were while the page held it. A bare #1033 would mean an issue of GCM's, which does not exist (#385). No reason found for the placeholder in the command: the sync took the template's text as it is, which is a cause, not a reason."
+differs = "Only the latest release is supported, said in a sentence with no table of versions. The one way to report is the Security tab's \"Report a vulnerability\", with an issue that asks for a private way to talk where the button is missing; the email alternative and the address in Questions are gone, and the date of the last update is later. What to Expect promises a first reply within 7 days and news when there is some. The package's track covers `data/` and `install.sh` too, and the paragraph on projects made from the template says where a finding in the template's files goes. Using GCM Safely, Stored Passwords, The Clipboard and Dependencies stand where the template advises on a package in production; Security Audit and Hall of Fame are gone. An issue of the template's is written `endavis/pyproject-template#1033`."
+why = "The template's page had `security@example.com`, its placeholder, and a table for `0.1.x`, which is no release of GCM's (its tags start at v2.0.0), so a reader had no private way to reach the maintainer. A test fails on a placeholder and on a version GCM lacks (#627, #694). The template's text sent people to AWS Secrets Manager and told them to limit access to production systems, and its times, 48 hours and 7 days, were nobody's choice: the maintainer set the first reply to 7 days (#694). A bare #1033 would mean an issue of GCM's, which does not exist (#385)."
 
 [[own]]
 files = [".github/pull_request_template.md"]

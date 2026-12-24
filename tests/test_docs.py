@@ -1399,13 +1399,16 @@ def test_documented_doit_tasks_all_exist():
     assert not unknown, f"docs name doit tasks that do not exist: {unknown}"
 
 
-# -- the security policy holds no placeholder (#627) ------------------------
+# -- the pages GitHub shows hold no placeholder (#627, #694) -----------------
 
 # `.github/SECURITY.md` came in with the template's text (64a8af3), and from then on it told a
 # reader to write to `security@example.com`, a placeholder, and listed `0.1.x` as the supported
 # version, a series GCM has no release of. Nothing read the page, so nothing failed. The checks
-# take the page's text, so that they can be tried on that old text.
+# take the page's text, so that they can be tried on that old text. The code of conduct and the
+# page GitHub shows for a new issue came in the same way (#694).
 SECURITY_POLICY = REPO / ".github" / "SECURITY.md"
+CODE_OF_CONDUCT = REPO / ".github" / "CODE_OF_CONDUCT.md"
+NEW_ISSUE_PAGE = REPO / ".github" / "ISSUE_TEMPLATE" / "config.yml"
 CHANGELOG = REPO / "CHANGELOG.md"
 
 # An address at a domain RFC 2606 keeps for documentation, or at a subdomain of one. A name that
@@ -1413,6 +1416,10 @@ CHANGELOG = REPO / "CHANGELOG.md"
 _EXAMPLE_ADDRESS = re.compile(
     r"[\w.+-]+@(?:[\w-]+\.)*example\.(?:com|org|net)(?![\w-])", re.IGNORECASE
 )
+
+# What else the template leaves for a project to fill in: its repository, as `{owner}/{repo}`,
+# and a note in brackets, as `[INSERT CONTACT EMAIL]`.
+_UNFILLED = re.compile(r"\{(?:owner|repo)\}|\[INSERT\b[^\]\n]*\]")
 
 # A version in prose or in a table: two or more numbers joined by dots, the last one perhaps an
 # `x` for a series, as in `2.3.0`, `2.3` and `0.1.x`. A number on its own is none, and nor is
@@ -1423,6 +1430,11 @@ _VERSION = re.compile(r"(?<![\w.])v?(\d+(?:\.(?:\d+|x))+)(?!\w)", re.IGNORECASE)
 def _example_addresses(page: str) -> list[str]:
     """Each address in `page` at example.com, example.org or example.net, or at a subdomain."""
     return [found.group(0) for found in _EXAMPLE_ADDRESS.finditer(page)]
+
+
+def _placeholders(page: str) -> list[str]:
+    """What `page` still holds of the template's: an example address, or a gap left to fill in."""
+    return [*_example_addresses(page), *_UNFILLED.findall(page)]
 
 
 def _released_versions(changelog: str, current: str) -> list[str]:
@@ -1462,14 +1474,46 @@ def _project_version() -> str:
 RELEASES = ["2.0.0", "2.1.0", "2.1.1", "2.2.0", "2.2.1", "2.3.0"]
 
 
-def test_the_security_policy_holds_no_placeholder_address() -> None:
-    """The template's page sent a vulnerability to `security@example.com` in two places, and
-    GCM shipped it so from 64a8af3 until #627, with no private way left to reach the maintainer."""
-    page = SECURITY_POLICY.read_text(encoding="utf-8")
+@pytest.mark.parametrize(
+    "page", [SECURITY_POLICY, CODE_OF_CONDUCT, NEW_ISSUE_PAGE], ids=lambda page: page.name
+)
+def test_a_page_github_shows_holds_no_placeholder(page: Path) -> None:
+    """The template's policy sent a vulnerability to `security@example.com` in two places, and
+    GCM shipped it so from 64a8af3 until #627, with no private way left to reach the maintainer.
+    Until #694 the code of conduct had people write to `[INSERT CONTACT EMAIL]`, and both links of
+    the new issue page went to `{owner}/{repo}`."""
+    text = page.read_text(encoding="utf-8")
 
-    assert page.strip(), "the security policy is empty, so there is nothing to check"
-    found = _example_addresses(page)
-    assert not found, f".github/SECURITY.md names a placeholder address: {found}"
+    assert text.strip(), f"{page.name} is empty, so there is nothing to check"
+    found = _placeholders(text)
+    assert not found, f"{page.relative_to(REPO)} holds a placeholder: {found}"
+
+
+def test_each_link_of_the_new_issue_page_is_a_file_of_this_repository() -> None:
+    """One link went to the discussions, which are off for GCM's repository, so it led nowhere
+    even with the name filled in (#694). A file in the tree is what can be checked here: a link
+    to anything else needs a check of its own."""
+    project = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    files = f"{project['urls']['Homepage']}/blob/main/"
+    links = yaml.safe_load(NEW_ISSUE_PAGE.read_text(encoding="utf-8"))["contact_links"]
+
+    assert links, "the new issue page has no link to check"
+    for url in [link["url"] for link in links]:
+        assert url.startswith(files), f"{url} is no file on main of GCM's repository"
+        assert (REPO / url.removeprefix(files)).is_file(), f"{url} names a file that is not here"
+
+
+def test_each_link_of_the_security_policy_to_a_page_here_lands_on_a_heading() -> None:
+    """The policy sends a reader to the guides for the key file and the rest, by their headings."""
+    links = re.findall(r"\]\((\.\./[^)#]+)(?:#([^)]+))?\)", SECURITY_POLICY.read_text("utf-8"))
+
+    assert links, "the security policy links to no page here, so there is nothing to check"
+    for target, anchor in links:
+        page = SECURITY_POLICY.parent / target
+        assert page.is_file(), f"the security policy links to {target}, which is not here"
+        lines = page.read_text(encoding="utf-8").splitlines()
+        slugs = {_heading_slug(line) for line in lines if line.startswith("#")}
+        assert not anchor or anchor in slugs, f"{target} has no heading for #{anchor}"
 
 
 def test_the_security_policy_names_no_version_gcm_lacks() -> None:
@@ -1536,6 +1580,38 @@ def test_the_address_check_flags_the_templates_placeholder_and_no_other(
     text: str, found: list[str]
 ) -> None:
     assert _example_addresses(text) == found
+    assert _placeholders(text) == found
+
+
+@pytest.mark.parametrize(
+    ("text", "found"),
+    [
+        pytest.param(
+            "responsible for enforcement at\n[INSERT CONTACT EMAIL].",
+            ["[INSERT CONTACT EMAIL]"],
+            id="the-code-of-conducts-own-line",
+        ),
+        pytest.param(
+            "url: https://github.com/{owner}/{repo}/discussions",
+            ["{owner}", "{repo}"],
+            id="the-new-issue-pages-own-link",
+        ),
+        pytest.param(
+            "Write to reports@example.org, or see {repo}.",
+            ["reports@example.org", "{repo}"],
+            id="each-kind-is-named",
+        ),
+        pytest.param(
+            "[Insert](../README.md#insert) a {name}, see [the guide](x.md).",
+            [],
+            id="a-link-and-a-placeholder-of-gcms-are-none",
+        ),
+    ],
+)
+def test_the_placeholder_check_flags_what_the_template_left_to_fill_in(
+    text: str, found: list[str]
+) -> None:
+    assert _placeholders(text) == found
 
 
 @pytest.mark.parametrize(
