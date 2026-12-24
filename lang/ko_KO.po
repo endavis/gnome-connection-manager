@@ -1658,6 +1658,12 @@ msgstr "xfreerdp3도 xfreerdp도 찾을 수 없습니다. RDP 호스트를 열�
 msgid "xdg-open was not found. Install xdg-utils to open web hosts."
 msgstr "xdg-open을 찾을 수 없습니다. 웹 호스트를 열려면 xdg-utils를 설치하십시오."
 
+msgid "ssh was not found. Install an SSH client to open SSH hosts."
+msgstr "ssh를 찾을 수 없습니다. SSH 호스트를 열려면 SSH 클라이언트를 설치하십시오."
+
+msgid "telnet was not found. Install a Telnet client to open Telnet hosts."
+msgstr "telnet을 찾을 수 없습니다. Telnet 호스트를 열려면 Telnet 클라이언트를 설치하십시오."
+
 msgid "Could not open"
 msgstr "열 수 없음"
 

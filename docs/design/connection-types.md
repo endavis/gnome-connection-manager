@@ -33,7 +33,9 @@ of those. `named` finds a type by name, and gives Telnet for a name GCM does not
 unless its type has `runs_without_address`, since the Local button's host is of type
 ssh. Both keep what `addTab`
 did before the registry, checked by recording its command for a matrix of hosts before
-and after. Pure: what a command needs from outside comes in as `Programs`, which
+and after. `addTab` asks that kind for `missing` too, and not the type the host names, so
+that the Local button's console is not refused where `ssh` is missing (#700). Pure: what a
+command needs from outside comes in as `Programs`, which
 `connection_programs` in `app.py` builds at each spawn, so a test that swaps
 `SSH_COMMAND` for a copy of the script is heard. A type's message, such as the one its
 `missing` gives for RDP, is marked with `N_` and translated in `app.py`, and

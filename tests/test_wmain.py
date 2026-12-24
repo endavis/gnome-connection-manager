@@ -4358,6 +4358,9 @@ script = Path(tempfile.mkdtemp()) / "ssh.expect"
 script.write_text(text.replace('"/usr/bin/ssh"', '"%s"' % fake))
 script.chmod(0o755)
 app.SSH_COMMAND = str(script)
+# GCM looks for ssh before it opens a tab (#700): the fake stands in for it, so that the
+# test needs none on the machine.
+app.SSH_BIN = fake
 app.conf.AUTO_CLOSE_TAB = 0
 
 def pump(until, what, limit=30):

@@ -545,8 +545,30 @@ installed, as it does any package, and one apt cannot find ends the run after ap
 message, as a dependency does: `test_a_failing_apt_get_install_still_ends_the_run` holds that
 for a dependency and for the client.
 
-Without `ssh` GCM says nothing of what is missing. Measured in Ubuntu 24.04 with
-`/usr/bin/ssh` moved away and hosts opened in a real GCM: the tab of one with no stored
-password stays empty, as `note_child_pid` drops the spawn's error, and the
-tab of one with a stored password shows Tcl's `couldn't execute "/usr/bin/ssh"`, from
-`data/scripts/ssh.expect`. The README says so until GCM does (#700).
+Without `ssh` GCM says what is missing (#700). It said nothing. Measured in Ubuntu 24.04 with
+`/usr/bin/ssh` moved away and hosts opened in a real GCM: the tab of an SSH host with no stored
+password stayed empty, as `note_child_pid` dropped the spawn's error, and the tab of one with a
+stored password showed Tcl's `couldn't execute "/usr/bin/ssh"`, from `data/scripts/ssh.expect`.
+Now:
+
+- `Ssh.missing` and `Telnet.missing` look for `programs.ssh` and `programs.telnet`, as the other
+  types' look for their programs, and `addTab` says what is missing before it opens a tab. It asks
+  the kind the host opens as, which `for_host` gives, and not the type the host names: the Local
+  button's host is of type ssh and has no address, and opens a shell that needs no `ssh`.
+- A host with a stored password runs `data/scripts/ssh.expect`, which runs `/usr/bin/ssh` and
+  nothing else, or `/usr/bin/telnet` for Telnet. Where the program is only in another folder,
+  `missing` finds it and that host still shows Expect's own error.
+- A start that fails all the same, as Reconnect's does once `ssh` has gone, shows in its tab. VTE
+  gives `note_child_pid` the error and sends no `child-exited`, so the tab stayed empty and
+  counted as running, and the command after disconnecting never ran. `note_child_pid` now feeds
+  the tab the error's message and emits `child-exited` with the wait status of an exit with 127,
+  which a shell gives for a command it cannot find. The handlers of a session's end do the rest:
+  the tab is shown as ended, the commands after login stop waiting, the command after
+  disconnecting runs, and Close console decides on the status. The command before connecting,
+  which runs in the tab through `sh`, then connects nothing, as it does for any status but 0.
+  Where the tab was closed before VTE answered, the callback is given no terminal, whether the
+  start worked or failed, and `note_child_pid` does nothing. VTE 0.84 and VTE 0.76 were measured
+  to give the same in all of this, and `tests/test_local_commands.py` holds the failed start.
+- The relay starts the program in a child of its own, so VTE has started something whatever the
+  program, and reports no error. Its child now writes `<program>: <reason>` on its standard
+  error before it exits with 127, which it did in silence.

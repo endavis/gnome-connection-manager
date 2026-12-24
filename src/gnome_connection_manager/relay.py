@@ -230,7 +230,14 @@ def relay(command, clipboard_socket=None, raw_log=None, timing_log=None):
             os.close(master_fd)
             os.login_tty(slave_fd)
             os.execvp(command[0], command)
-        except OSError:
+        except OSError as error:
+            # Say what a shell does of a command it cannot run: its name and the reason. On
+            # the standard error, which is the program's pty by now, whose output the loop
+            # below forwards, or the relay's own where login_tty failed. The tab then shows
+            # why it ended with 127, where it showed nothing (#700). Nothing may be raised
+            # here: this is still the relay's code, in a child that has no program to run.
+            with contextlib.suppress(OSError):
+                os.write(2, f"{command[0]}: {error.strerror}\n".encode(errors="replace"))
             os._exit(127)
     os.close(slave_fd)
 

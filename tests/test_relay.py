@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import errno
 import fcntl
 import json
 import os
@@ -337,6 +338,55 @@ def test_what_is_typed_reaches_the_program_and_its_end_ends_only_input(monkeypat
 def test_a_program_that_cannot_be_run_ends_with_127(monkeypatch, fds):
     """As a shell reports a command it cannot find."""
     _, out_write = fds.pipe()
+
+    status = run_relay(monkeypatch, ["/nonexistent/gcm-test"], input_of(fds, b""), out_write)
+
+    assert status == 127
+
+
+def test_a_program_that_cannot_be_run_says_which_and_why_on_the_terminal(monkeypatch, fds):
+    """As a shell does, its name and the reason. The relay exited with 127 and printed
+    nothing, so the tab of a session that could not start was empty (#700). The line goes
+    through the program's own pty, whose output the relay forwards, so it ends with a
+    carriage return and a line feed as the program's would."""
+    out_read, out_write = fds.pipe()
+
+    status = run_relay(
+        monkeypatch, ["/nonexistent/gcm-test", "an", "argument"], input_of(fds, b""), out_write
+    )
+
+    fds.close(out_write)
+    assert status == 127
+    reason = os.strerror(errno.ENOENT).encode()
+    assert read_all(out_read) == b"/nonexistent/gcm-test: " + reason + b"\r\n"
+
+
+def test_a_name_that_is_not_text_is_shown_with_a_question_mark_and_raises_nothing(monkeypatch, fds):
+    """A name the system hands over as bytes that are not UTF-8 reaches the relay with a lone
+    surrogate for each, which UTF-8 cannot write. The message is the relay's code still, where
+    nothing may be raised (#700)."""
+    out_read, out_write = fds.pipe()
+
+    status = run_relay(monkeypatch, ["/nonexistent/\udcff"], input_of(fds, b""), out_write)
+
+    fds.close(out_write)
+    assert status == 127
+    reason = os.strerror(errno.ENOENT).encode()
+    assert read_all(out_read) == b"/nonexistent/?: " + reason + b"\r\n"
+
+
+def test_a_message_that_cannot_be_written_does_not_change_the_status(monkeypatch, fds):
+    """The child that found no program is still the relay's code. A message it cannot write
+    must raise nothing there, or the child would go on as a second relay (#700)."""
+    _, out_write = fds.pipe()
+    real_write, own = os.write, os.getpid()
+
+    def failing_in_the_child(fd, data):
+        if os.getpid() != own and fd == 2:
+            raise OSError(errno.EIO, "the terminal has gone")
+        return real_write(fd, data)
+
+    monkeypatch.setattr(os, "write", failing_in_the_child)
 
     status = run_relay(monkeypatch, ["/nonexistent/gcm-test"], input_of(fds, b""), out_write)
 

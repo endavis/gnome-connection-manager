@@ -4,6 +4,9 @@ Each scenario runs against real GTK and real terminals, in a process of its own.
 session is a fake `ssh`, which marks a file as it starts and ends when a status is typed
 into its tab, and the commands mark the same file, so the order they ran in is read back
 from it. Nothing reaches the network.
+
+A session whose program cannot be started ends as one that ran does (#700): the tab shows
+why, counts as ended, and the command after disconnecting runs.
 """
 
 from __future__ import annotations
@@ -62,12 +65,43 @@ def script(name, body):
 # The session: marks the file, and ends with the status typed into its tab.
 app.SSH_BIN = script("ssh", f'echo session >> {MARKS}\necho "session up"\nread code\nexit "$code"')
 
-def open_host(before="", after="", name="db-01", kind="ssh", address="10.9.9.9", port="22"):
+def open_host(before="", after="", name="db-01", kind="ssh", address="10.9.9.9", port="22", commands=""):
     host = app.Host("prod", name, "", address, "ops", "", "", port, "", kind)
     host.before_command = before
     host.after_command = after
+    if commands:
+        host.commands, host.commands_enabled = commands, True
     w.addTab(w.nbConsole, host)
     return host
+
+def unrunnable(name):
+    # Found and executable, so `missing` has nothing to say of it, but its interpreter is not
+    # there: exec fails with ENOENT, as for a program that went between the look and the start.
+    path = os.path.join(root, name)
+    with open(path, "w") as out:
+        out.write("#!/nonexistent/gcm-test-interpreter\n")
+    os.chmod(path, 0o755)
+    return path
+
+def watch_starts():
+    # What VTE answered each spawn with, and the exit status each session's end was given.
+    errors, ends = [], []
+    real_note, real_exited = app.note_child_pid, w.on_terminal_child_exited
+
+    def note(terminal, pid, error, data=None):
+        errors.append(error)
+        real_note(terminal, pid, error, data)
+
+    def exited(terminal, tab, status):
+        ends.append(os.waitstatus_to_exitcode(status))
+        real_exited(terminal, tab, status)
+
+    app.note_child_pid, w.on_terminal_child_exited = note, exited
+    return errors, ends
+
+def squeezed(text):
+    # Without the spaces and line ends, which a terminal's width may put elsewhere.
+    return "".join(text.split())
 
 def pages():
     notebook = w.nbConsole
@@ -243,6 +277,81 @@ elif scenario == "a-host-without-them-connects-at-once":
     [page] = pages()
     assert not hasattr(terminal(page), "before_then") or terminal(page).before_then is None
 
+elif scenario == "a-program-that-cannot-be-started-ends-the-session":
+    # VTE reports the error and nothing more: no child-exited, so the tab stayed empty, was
+    # shown as running, and the command after disconnecting never ran (#700).
+    app.SSH_BIN = unrunnable("ssh")
+    app.conf.AUTO_CLOSE_TAB = 2  # Only on clean exit: a start that failed is not one
+    errors, ends = watch_starts()
+    open_host(after=f"echo after >> {MARKS}", commands="hello")
+    [page] = pages()
+    until(lambda: ends, 5)
+    pump(1.0)
+    assert len(errors) == 1 and errors[0] is not None, errors
+    assert ends == [127], ends  # as a shell reports a command it cannot find
+    assert not label(page).is_active
+    assert pages() == [page], pages()  # kept, as a session that failed is
+    assert squeezed(errors[0].message) in squeezed(screen(page)), (errors[0].message, screen(page))
+    assert terminal(page).child_pid is None
+    # Nothing waits any more to type the commands after login of a session that never began.
+    assert terminal(page).commands_gate is None and terminal(page).commands_timer is None
+    assert marks() == ["after"], marks()  # once
+    assert shown == [], shown
+
+elif scenario == "reconnect-finds-the-program-gone":
+    # ssh was there when the session began, and has gone since, as when it is uninstalled.
+    errors, ends = watch_starts()
+    open_host(after=f"echo after >> {MARKS}")
+    [page] = pages()
+    until(lambda: marks() == ["session"])
+    end_session(page, 0)
+    until(lambda: marks() == ["session", "after"])
+    assert errors == [None] and ends == [0], (errors, ends)
+    os.rename(app.SSH_BIN, app.SSH_BIN + ".gone")
+    application._on_action_console_reconnect(None, None)
+    until(lambda: len(ends) == 2, 5)
+    pump(1.0)
+    assert len(errors) == 2 and errors[1] is not None, errors
+    assert ends == [0, 127], ends
+    assert not label(page).is_active
+    assert squeezed(errors[1].message) in squeezed(screen(page)), (errors[1].message, screen(page))
+    assert marks() == ["session", "after", "after"], marks()  # the session's end, each time
+    assert shown == [], shown
+
+elif scenario == "a-command-before-that-cannot-be-started-connects-nothing":
+    # The command runs in the tab through sh, which is not found here: nothing may go on to
+    # connect, as after a command that failed (#238, #700).
+    nowhere = os.path.join(root, "nowhere")
+    os.mkdir(nowhere)
+    os.environ["PATH"] = nowhere
+    errors, ends = watch_starts()
+    open_host(before=f"echo before >> {MARKS}", after=f"echo after >> {MARKS}")
+    [page] = pages()
+    until(lambda: ends, 5)
+    pump(1.0)
+    assert len(errors) == 1 and errors[0] is not None and ends == [127], (errors, ends)
+    assert not label(page).is_active
+    assert squeezed(errors[0].message) in squeezed(screen(page)), (errors[0].message, screen(page))
+    assert marks() == [], marks()  # not the command, not the session, not the command after
+
+elif scenario == "a-program-the-relay-cannot-run-ends-the-session":
+    # With raw recording on the relay starts the program, so VTE has started something and
+    # reports no error. The relay says what it could not run, and ends with 127 (#700).
+    app.conf.RAW_SESSION_LOG = True
+    app.SSH_BIN = unrunnable("ssh")
+    errors, ends = watch_starts()
+    open_host(after=f"echo after >> {MARKS}")
+    [page] = pages()
+    until(lambda: ends, 10)
+    pump(1.0)
+    assert errors == [None], errors
+    assert terminal(page).raw_path is not None, "the program did not run under the relay"
+    assert ends == [127], ends
+    assert not label(page).is_active
+    said = f"{app.SSH_BIN}: {os.strerror(2)}"
+    assert squeezed(said) in squeezed(screen(page)), (said, screen(page))
+    assert marks() == ["after"], marks()
+
 elif scenario in ("a-page-waits-for-the-command-before", "a-page-that-cannot-be-prepared"):
     # A type drawn by a page of its own, as VNC's is, without needing gtk-vnc.
     opened = []
@@ -358,6 +467,10 @@ print("OK")
         "reconnect-sends-no-commands-after-login",
         "clone-runs-the-command-before-again",
         "a-host-without-them-connects-at-once",
+        "a-program-that-cannot-be-started-ends-the-session",
+        "reconnect-finds-the-program-gone",
+        "a-command-before-that-cannot-be-started-connects-nothing",
+        "a-program-the-relay-cannot-run-ends-the-session",
         "a-page-waits-for-the-command-before",
         "a-page-that-cannot-be-prepared",
         "closing-a-pages-tab-runs-the-command-after",

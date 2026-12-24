@@ -275,6 +275,14 @@ class Ssh(ConnectionType):
     def refused(self, status: int, tail: str) -> bool:
         return status == 255 and SSH_REFUSED.search(tail) is not None
 
+    def missing(self, programs: Programs) -> str | None:
+        # The program an SSH host without a stored password runs. With one, ssh.expect runs
+        # /usr/bin/ssh and nothing else, so where ssh is only in another folder that host
+        # still shows Expect's own error (#700).
+        if shutil.which(programs.ssh) is None:
+            return N_("ssh was not found. Install an SSH client to open SSH hosts.")
+        return None
+
     def command(self, host, programs: Programs) -> Command:
         if len(host.user) == 0:
             # Into the host itself, as addTab always has.
@@ -316,6 +324,12 @@ class Ssh(ConnectionType):
 
 class Telnet(ConnectionType):
     id = "telnet"
+
+    def missing(self, programs: Programs) -> str | None:
+        # As Ssh's: ssh.expect runs /usr/bin/telnet for a host with a stored password (#700).
+        if shutil.which(programs.telnet) is None:
+            return N_("telnet was not found. Install a Telnet client to open Telnet hosts.")
+        return None
 
     def command(self, host, programs: Programs) -> Command:
         if (

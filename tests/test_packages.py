@@ -196,19 +196,19 @@ def test_the_readme_says_which_optional_programs_are_installed_without_asking() 
 
 
 def test_the_readme_says_what_gcm_does_without_an_ssh_client() -> None:
-    """Without `ssh` the tab of an SSH host with no stored password stays empty, as
-    `note_child_pid` drops the spawn's error, and one with a stored password runs
-    `ssh.expect`, whose `spawn` of `/usr/bin/ssh` fails with Tcl's message (#626). The
-    sentence names that path, which is the script's."""
+    """GCM says what is missing when it is needed, and the README says that of every optional
+    program, the ssh client included (#700). It excepted the client until then (#626): the tab
+    of an SSH host stayed empty, as `note_child_pid` dropped the spawn's error. A host with a
+    stored password still runs `/usr/bin/ssh` through `ssh.expect`, and nothing else, so where
+    ssh is only in another folder it shows Expect's own error. The README leaves that to
+    docs/design/packaging.md, and this holds the path it names."""
     readme = " ".join(README.split())
     script = (REPO / "data" / "scripts" / "ssh.expect").read_text(encoding="utf-8")
 
     assert 'set cmd "/usr/bin/ssh"' in script
-    assert (
-        "GCM says what is missing when it is needed, except for the ssh client: without it "
-        "the tab of an SSH host stays empty, or shows `couldn't execute "
-        '"/usr/bin/ssh"` where a password is stored.'
-    ) in readme
+    assert "GCM says what is missing when it is needed. Only" in readme
+    for exception in ("except for the ssh client", "stays empty", "couldn't execute"):
+        assert exception not in readme
 
 
 def test_the_install_tests_expect_what_the_deb_declares() -> None:

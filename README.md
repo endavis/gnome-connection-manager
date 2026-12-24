@@ -215,10 +215,9 @@ another package gets it. The `.rpm` requires the same, under Fedora's names.
 ### Optional programs
 
 Each is used by one kind of host or one feature, and GCM says what is missing when it is
-needed, except for the ssh client: without it the tab of an SSH host stays empty, or shows
-`couldn't execute "/usr/bin/ssh"` where a password is stored. Only `gir1.2-gtk-vnc-2.0` and
-`openssh-client` are installed with GCM without asking: the install line names them, and the
-`.deb` recommends them, which apt installs unless it is set to leave recommendations out.
+needed. Only `gir1.2-gtk-vnc-2.0` and `openssh-client` are installed with GCM without asking:
+the install line names them, and the `.deb` recommends them, which apt installs unless it is
+set to leave recommendations out.
 
 The install line offers `freerdp3-x11`, unless `freerdp2-x11` is installed, `xdg-utils`,
 `sshfs`, `nautilus` and `gvfs-backends`. It asks once, for all of them, whether to install

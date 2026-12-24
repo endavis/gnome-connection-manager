@@ -14,6 +14,8 @@ from __future__ import annotations
 import configparser
 import os
 import subprocess
+from types import SimpleNamespace
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -21,6 +23,9 @@ from gnome_connection_manager.utils import connections
 from gnome_connection_manager.utils.hosts import Host, HostUtils
 from tests.scenario import glib_complaints, run_script
 from tests.test_hosts import make_sample_host, reread
+
+if TYPE_CHECKING:
+    from types import ModuleType
 
 PROGRAMS = connections.Programs(expect="/gcm/ssh.expect", username="localme")
 COMMAND = connections.COMMAND
@@ -213,6 +218,20 @@ def test_vte_is_given_the_commands_environment(app_module, monkeypatch, spawn_as
 def test_a_command_without_one_gives_vte_none(app_module, monkeypatch, spawn_async):
     """None is what every spawn passed before, so every other host spawns as it did."""
     assert spawned(app_module, monkeypatch, None, spawn_async)["envv"] is None
+
+
+@pytest.mark.parametrize(
+    ("pid", "error"),
+    [(4321, None), (-1, SimpleNamespace(message="Failed to execute child process"))],
+    ids=["a start that worked", "a start that failed"],
+)
+def test_vtes_answer_to_a_spawn_for_a_tab_that_closed_meanwhile_raises_nothing(
+    app_module: ModuleType, pid: int, error: SimpleNamespace | None
+) -> None:
+    """VTE gives the callback no terminal, only None, where the tab closed before it answered,
+    whether the start worked or failed, measured with VTE 0.84 and 0.76. `note_child_pid` took
+    it for a terminal (#700). There is nothing to show an error in."""
+    assert app_module.note_child_pid(None, pid, error) is None
 
 
 class Session:
