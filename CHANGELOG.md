@@ -11,6 +11,13 @@ the git log.
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-12-24
+
+**Before you update, if you reach hosts through a jump host:** GCM no longer answers a jump host's
+password question with the host's stored password, so you are asked for it at each login. Mounting
+files through a jump host that asks for a password needs a key. A key for the jump host, in
+`~/.ssh` or in an agent, settles both (#677, #687).
+
 ### Added
 - **Open Log Folder** opens the folder a host's session logs are in, in the file manager.
   Right-click the host in the server tree, or select it and use the **Servers** menu. Where the
