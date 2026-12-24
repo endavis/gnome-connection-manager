@@ -37,7 +37,17 @@ _RELEASE_ADVICE = (
 )
 
 # Release and TestPyPI workflows, by file name and by workflow name (the `name:` key).
-_RELEASE_WORKFLOWS = frozenset({"release.yml", "testpypi.yml", "release", "publish to testpypi"})
+_RELEASE_WORKFLOWS = frozenset(
+    {
+        "release.yml",
+        "testpypi.yml",
+        "release",
+        "publish to testpypi",
+        # GCM's own (#714): release-packages.yml, named Release packages, creates a GitHub Release.
+        "release-packages.yml",
+        "release packages",
+    }
+)
 
 # `gh workflow run` options that take a separate value.
 _GH_WORKFLOW_RUN_VALUE_OPTS = frozenset(

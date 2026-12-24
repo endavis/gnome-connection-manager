@@ -194,6 +194,11 @@ differs = "`task_release_tag` has a third ending, an `elif` between the template
 why = "GCM's workflow has a name of its own, because the template's `release.yml` is about TestPyPI and PyPI, where GCM publishes nothing, and the task looks for that name (#563). The ending for no workflow stays: #306 is why the task names no build that does not run, and the new branch follows that rule, naming only what runs."
 
 [[own]]
+files = ["tools/hooks/ai/command_hook/github_rules.py"]
+differs = "`_RELEASE_WORKFLOWS` has two entries more, `release-packages.yml` and `release packages`, the file name and the name of GCM's own release workflow, with a comment that says so. The template's four are as the template has them."
+why = "The list holds each workflow that makes a release or publishes a package, by file name and by name, as starting one is for a person. The template's names its own two, `release.yml` and `testpypi.yml`, which GCM does not have, and GCM's workflow has a name of its own and creates the tag's GitHub Release (#563, #714). tests/test_release_packages_workflow.py fails on a workflow that does either and is not in the list."
+
+[[own]]
 files = ["src/gnome_connection_manager/__init__.py"]
 differs = "It is GCM's own: its docstring, `__version__`, `__author__`, `__email__` and `run`, from `gnome_connection_manager.main`. The template's imports `__version__` from a generated `_version`, and `greet`, `get_logger` and `setup_logging` from its placeholder package."
 why = "The template's file belongs to its placeholder package, which GCM does not take, and a version written at build time, where GCM's is static (#291). #324 lists it under 'Keep GCM's own', and #468 repeats it."

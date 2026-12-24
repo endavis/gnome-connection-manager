@@ -630,7 +630,9 @@ it: `tools/hooks/ai/block-dangerous-commands.py` refuses it from an agent. See
 `release.yml` and `testpypi.yml` stay deliberately absent; see
 [#115](https://github.com/endavis/gnome-connection-manager/issues/115) for what was
 skipped and why. GCM's own workflow has another name, since `doit release_tag` and the
-template's tests take a `release.yml` for one that publishes to PyPI.
+template's tests take a `release.yml` for one that publishes to PyPI. A person starts that
+workflow by hand, and `tools/hooks/ai/block-dangerous-commands.py` refuses
+`gh workflow run` of it from an agent.
 
 ## Reporting Bugs
 
