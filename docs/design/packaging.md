@@ -1,6 +1,6 @@
 ---
 title: "Packaging, the Installer and Releases"
-description: "Why the .deb and the .rpm declare what they do and run no script, how install.sh installs and updates GCM, and what a release is, with what was measured of each"
+description: "Why the .deb and the .rpm declare what they do and run no script, how install.sh installs and updates GCM, what a release is, and how its packages are tested, with what was measured of each"
 audience:
   - contributors
 tags:
@@ -31,13 +31,18 @@ either recipe.
 
 ## The rpm's names
 
-The `rpm` recipe names the `.deb`'s packages by Fedora's names, checked in Fedora 43's
-and 44's repositories: `python3-gobject` holds the cairo integration, `freerdp` installs
+The `rpm` recipe names the `.deb`'s packages by Fedora's names, and each release installs
+them on Fedora 44 and 45: `python3-gobject` holds the cairo integration, `freerdp` installs
 FreeRDP 3 as `xfreerdp`, `fuse-sshfs` is sshfs, `gvfs` holds the sftp backend, and
 `openssh-clients` is the ssh client (#626). fpm has no option for an rpm's weak
 dependencies, so they are `--rpm-tag 'Recommends: …'` and `'Suggests: …'`, which rpm
-4.18.2 reads back, measured. The `.rpm` has been built and read on Ubuntu, never installed
-on Fedora. Neither package names a VNC viewer, which
+4.18.2 reads back, measured.
+
+The `.rpm` requires `gobject-introspection` for one file, `cairo-1.0.typelib`, which GTK's
+own typelib needs (#563). Debian's `gir1.2-gtk-3.0` brings its counterpart in, and Fedora's
+packages do not: installed on Fedora 44 without it, GCM exited with status 1, saying
+`Typelib file for namespace 'cairo', version '1.0' not found`. On Fedora 45 it started, as
+something else the install brought in had it. Neither package names a VNC viewer, which
 GCM runs only where gtk-vnc, which both install, is missing (#302, #273). A package
 added to a recipe goes in the README's tables, under both names, and
 `tests/test_packages.py` fails until it is.
@@ -105,9 +110,8 @@ What a package must hold is computed from `git ls-files -s -z`, and not from a s
 hand, so a file added to the tree is asked for at once. Every file git tracks under `data/`
 goes to `/usr/share/gnome-connection-manager`, where `BASE_PATH` and `LANG_DIR` in
 `src/gnome_connection_manager/app.py` look for them. Every module under
-`src/gnome_connection_manager/` goes to `/usr/lib/python3/dist-packages`, where
-`pip3 install --prefix=/usr` puts it with Debian's layout, in the `.rpm` too, as both recipes
-run one `install`. Each locale source in `lang/`, `de_DE.po` for German, has its compiled
+`src/gnome_connection_manager/` goes to `/usr/share/gnome-connection-manager/python`, a folder
+of GCM's own: see the next section. Each locale source in `lang/`, `de_DE.po` for German, has its compiled
 catalog, `lang/de/LC_MESSAGES/gcm-lang.mo` under the data folder, named by the part before the
 first `_` as the Makefile's `translate` cuts it. Each command of `pyproject.toml`, in
 `project.scripts` and `project.gui-scripts`, is in `/usr/bin`, and the desktop entry is in
@@ -132,7 +136,7 @@ none. The fourth is the `.pyc` pip compiles as it installs,
 `__pycache__/<module>.cpython-312.pyc`: the packages ship them, as the recipes do not exclude
 them, and `explained` takes one only where the module beside it is asked for. So a
 `__pycache__` in the data folder, a `.pyc` whose module is gone, another package's files in
-`/usr/lib/python3/dist-packages` and a file in `/usr/local` are each reported, and so is the
+GCM's `python` folder and a file in `/usr/local` are each reported, and so is the
 `.deb`'s `changelog.gz` in the `.rpm`.
 
 A file the packages leave out on purpose goes in `LEFT_OUT`, with its reason. Its path is then
@@ -140,9 +144,7 @@ not asked for, so a package that holds it anyway is reported. It is empty, as no
 under `data/` or `src/gnome_connection_manager/` is left out, and a test holds each entry to a
 tracked path. Directories are not judged: a stray file in one is reported by itself, and a
 package holds folders the tree knows nothing of. Names, modes and types are read, and not
-contents, so a package holding an old or an empty copy of a file passes. The `.rpm` holds its
-modules where the `.deb` does, and the check holds it to that. Whether a Fedora Python looks
-there was not measured.
+contents, so a package holding an old or an empty copy of a file passes.
 
 Each list is read as the tool gives it, measured in Ubuntu 24.04 with dpkg 1.22.6, rpm 4.18.2
 and Python 3.12. `held_by_deb` runs `dpkg-deb --fsys-tarfile` and reads it with `tarfile`. Its
@@ -167,6 +169,27 @@ With the `chmod +x` of `data/scripts/ssh.expect` made `chmod -x`, it names that 
 both, with `mode 0664 is not executable by all`. With a `__pycache__/x.cpython-312.pyc` staged
 under the data folder's `scripts/` and a file under `usr/local/bin/`, it reports those two for
 each package and nothing else.
+
+## Where the packages put the modules
+
+In `/usr/share/gnome-connection-manager/python`, a folder of GCM's own, in both packages (#563).
+They were in `/usr/lib/python3/dist-packages`, where Debian's pip puts them, in the `.rpm` too, as
+both recipes run one `install`. Fedora's Python does not look there, so the `.rpm` never started:
+measured on Fedora 44 and 45, `gnome-connection-manager` ended with `ModuleNotFoundError: No module
+named 'gnome_connection_manager'`.
+
+Fedora's own folder has the version of Python in its name, so a package built for one release would
+not start on the next. A folder of GCM's own works on every release. A layout for each package was
+rejected: with one, there is one `install` recipe, and one list of files to check.
+
+`pip3 install --target` fills the folder. The commands pip writes would not find it, so each
+command of `pyproject.toml` in `/usr/bin` is a copy of `tools/packaged_command.py` instead, which puts
+the folder first on the path. The relay and the update check need nothing for it:
+`childpython.module_command` gives them the folder the running GCM came from. Measured with OSC 52
+on, the installed GCM's console ran under the relay, with bash as its child.
+
+The `.pyc` files in the packages are of the Python they were built with, 3.12, and of no use to
+another. On Fedora 45, whose Python is 3.15, GCM's window still showed 0.4 s after it was started.
 
 ## The installer
 
@@ -398,25 +421,100 @@ set and once with the three a user set, and each program must hold exactly what 
 ## Releases
 
 A release is a `vX.Y.Z` tag on `main`, made through a `release/vX.Y.Z` PR as
-`.github/CONTRIBUTING.md` (Release Process) describes (#291). `cz bump --files-only`
-writes the version into the four files `tests/test_package.py` keeps equal, which
+`.github/CONTRIBUTING.md` (Release Process) describes (#291). The tag starts the workflow that
+tests the packages and publishes them, which is the next section. `cz bump --files-only`
+writes the version into the four files `tests/test_release_check.py` keeps equal, which
 `[tool.commitizen]` in `pyproject.toml` names, and the test fails if the two lists part.
 The same section's `update_changelog_on_bump = false` keeps `CHANGELOG.md` hand-written
 (#311). Measured, `true` has `cz bump --files-only` write the changelog too, from commit
 subjects. False is commitizen's default, and the template's `doit release_create` reads a
-missing key so since pyproject-template#992, so only `tests/test_package.py` would
+missing key so since pyproject-template#992, so only `tests/test_release_check.py` would
 notice the key go. Not `doit release_create`, as yet. Before #324 it wrote no version, and its
 `cz changelog --incremental`, tried on a copy, replaced `CHANGELOG.md`'s hand-written
 `## [Unreleased]` with commit subjects. `--dry-run` showed only the new section, which
 hid that. The version #324 synced is meant to bump a static version with
 `cz bump --files-only` and to keep a hand-written changelog (pyproject-template#992),
-which is GCM's case, but it has not been tried here. `doit release_tag` tags the tip of
-`main`, not the release PR's merge commit (pyproject-template#1192), so run it straight
-after the release PR merges, and check the tag with `git ls-remote`. A person runs it:
+which is GCM's case, but it has not been tried here. `doit release_tag` tags the release PR's
+merge commit, even if `main` has moved past it since (pyproject-template#1192), and the tag is
+checked with `git ls-remote`. A person runs it:
 `tools/hooks/ai/block-dangerous-commands.py` refuses it from an agent. GCM files an issue
 for each release though the PR checks no longer need one, and keeps it open through the
-merge, with no closing keyword in the PR, to close it by hand once the tag is checked:
-the check, and the install line run with a scratch home, are recorded on it.
+merge, with no closing keyword in the PR, to close it by hand once the release is checked:
+the check of the tag, of the workflow's run and of the release's page is recorded on it.
+
+## The release workflow
+
+`.github/workflows/release-packages.yml` runs when a `vX.Y.Z` tag is pushed, or by hand for a tag
+that exists (#563). It makes no tag. Its three jobs each need the ones before to pass:
+
+1. **`build`** holds the tag to the four files that carry the version, takes the version's section
+   of `CHANGELOG.md` for the release's text, both with `tools/release_check.py`, and builds the two
+   packages with the commands of CI's `package` job.
+2. **`install`** runs `tools/install_test.sh` in seven clean containers at once: one for each package
+   and distribution, two for the install line, and one where the install line must refuse.
+3. **`release`** creates the GitHub Release with both packages attached. It alone may write to the
+   repository, and `--verify-tag` stops it where the tag is not there, as `gh` would then make one.
+
+The owner decided these on 2026-11-09:
+
+- **It runs for a tag, not for a PR.** CI's `package` job goes on building the packages and reading
+  them, and installs none.
+- **The versions:** Ubuntu 24.04 and 26.04, the two LTS releases whose Python GCM can use, and
+  Fedora 44 and 45, the newest two. Not Ubuntu's interim releases, which have an LTS on either
+  side, and not Debian, which GCM does not claim to support.
+- **They are written out, never `latest`,** so that a release's test can be run again and a new
+  distribution release comes in on purpose.
+
+**When to move the versions:** with each Fedora release, about twice a year, and with each Ubuntu
+LTS. They are in the workflow's matrix, in `tests/test_release_packages_workflow.py` and in the
+README's section on installing a package. When GCM needs a newer Python, the oldest Ubuntu moves
+from the installs to the refusal.
+
+### What a container shows
+
+The containers are started with `docker run` on the runner, and not as a job's `container:`, which
+adds node and wants git. So each is the image as it comes, and what GCM needs has to come from the
+package or from `install.sh`, with one gap: the start needs Xvfb and `xwininfo`, and a requirement
+that a package forgot and one of those brings in goes unnoticed. The header of
+`tools/install_test.sh` has the command that runs one by hand. The script refuses to run outside a
+container, as it installs packages and adds a user. It ends an install that hangs after 10 minutes,
+since the job's own limit would take the container away, and what the install had printed with it.
+
+An installed package's GCM is started by an ordinary user, since a file only root can read would
+pass otherwise. The install line runs as root, with the workflow's checkout for its repository, as
+a clean container has no `sudo`.
+
+`tools/start_installed.sh` starts GCM on an Xvfb with a scratch HOME. It fails on a traceback, on a
+warning or a critical in GLib's format, on GCM ending by itself, and where after 60 seconds no main
+window shows or no login shell runs on a terminal under GCM. GCM itself passes over the first two,
+measured: without its glade file it printed a traceback and exited with 0, and without
+`data/ui/icon.png` it went on after `Gtk-WARNING **: Could not load image 'icon.png'`. The
+`.deb` of the commit before #545's fix, 1157243, fails on that warning.
+
+Two lines are no failure. GCM prints `System doesn't support transparency` on an Xvfb. And on Ubuntu
+26.04 and both Fedoras, the image loaders print `WARNING: Glycin running without sandbox.`, as they
+cannot make their sandbox inside a container. Those loaders are children of GCM's too, so the console
+is told from them by its shell and its terminal.
+
+**The refusal is run twice in a row,** since `check_python` asks for the Python's version twice.
+`ubuntu:22.04` has no `python3`, so the first run refuses only after apt has installed one. The second
+finds it there, as on anybody's machine, and has to refuse before it asks apt for anything.
+`DEBIAN_FRONTEND` is `noninteractive`, as that image's `tzdata` asks for a time zone: with nobody to
+answer, both jobs that ran without it waited until they were cancelled.
+
+What none of this shows is GCM on Wayland, in a real desktop's session or started from its menu, nor a
+session with a host.
+
+### When it was tried
+
+On 2026-12-24 the whole workflow ran on this change's own tree, as v2.3.0, with a draft in the
+release's place, deleted afterwards. It passed in 3 minutes and 5 seconds
+([its run](https://github.com/endavis/gnome-connection-manager/actions/runs/51567845229)). Before
+that, the packages of `main` and of v2.3.0 were installed the same way, which is how the `.rpm`'s
+two faults were found
+([that run](https://github.com/endavis/gnome-connection-manager/actions/runs/51564031340)).
+v2.3.0 itself cannot pass: its `.rpm` does not start on Fedora, and its `install.sh` came before
+the refusal.
 
 ## What the installer installs
 

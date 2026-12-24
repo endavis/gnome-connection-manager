@@ -104,6 +104,9 @@ Notes for future coding agents working on Gnome Connection Manager (GCM).
 - `tools/packages.py` – what the `.deb` and the `.rpm` declare, read from the Makefile's
   `deb` and `rpm` recipes, the one list of what GCM needs and can use (#273). CI's
   `package` job holds the built packages to it. Notes: `docs/design/packaging.md`.
+- `.github/workflows/release-packages.yml` – what a release's tag starts (#563): `tools/release_check.py`
+  checks the tag, `tools/install_test.sh` installs GCM in clean containers, and only then are both
+  packages published, their commands from `tools/packaged_command.py`. Notes: `docs/design/packaging.md`.
 - `data/ui/gnome-connection-manager.glade` – GTK Builder UI definition. Keep widget
   names/signals aligned with handler names in `app.py`.
 - `data/scripts/ssh.expect` – the Expect script that runs a host with a stored password, and

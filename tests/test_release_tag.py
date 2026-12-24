@@ -7,6 +7,10 @@ name. The steps now print only where the workflow they describe exists. GCM chan
 in its copy, and the template has carried the change itself since pyproject-template#993,
 in its own words, which #324 took. These fail if a sync brings the old ending back.
 
+Since #563 GCM has a workflow that a release's tag starts, `release-packages.yml`, under a name
+of its own because `release.yml`'s steps are about TestPyPI and PyPI. Where it exists the task
+names it, and the GitHub Release it makes, instead of either ending above.
+
 The task's action runs here as `doit release_tag` runs it, in a project folder of its own,
 with `git` and `gh` faked.
 """
@@ -15,10 +19,14 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
 from tools.doit.release import task_release_tag
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 # Answers what the task asks of git, and refuses anything else.
 FAKE_GIT = """\
@@ -86,3 +94,29 @@ def test_with_a_release_workflow_it_gives_the_publishing_steps(tag_release):
     assert "Check TestPyPI:" in printed
     assert "Check PyPI:" in printed
     assert "the tag is the release" not in printed
+
+
+def test_with_the_release_packages_workflow_it_names_the_workflow_and_the_release(
+    tag_release: Callable[[], str],
+) -> None:
+    """The workflow of #563 is not `release.yml`, so the task would end with "the tag is the
+    release" while a build runs, installs the packages and makes the Release. It must send the
+    developer to that run and to the Release's page, and name no PyPI, which GCM never
+    publishes to."""
+    workflows = Path(".github", "workflows")
+    workflows.mkdir(parents=True)
+    (workflows / "release-packages.yml").write_text("name: Release packages\n", encoding="utf-8")
+
+    printed = tag_release()
+
+    assert "Release v9.9.9 tagged!" in printed
+    assert (
+        "1. Watch the Release packages workflow on GitHub Actions. It installs the .deb and "
+        "the .rpm in clean containers and starts GCM there."
+    ) in printed
+    assert (
+        "2. Once it passes, check that the GitHub Release v9.9.9 has both packages attached."
+    ) in printed
+    assert "PyPI" not in printed
+    assert "the tag is the release" not in printed
+    assert "Nothing builds or publishes" not in printed

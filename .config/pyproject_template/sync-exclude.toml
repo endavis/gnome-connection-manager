@@ -41,9 +41,10 @@ exclude = [
     "tests/test_mutmut_config.py",
 
     # Releasing to PyPI and TestPyPI, a test matrix (on a label or nightly), API diffing and
-    # benchmarks: GCM releases by tag alone, as a wheel cannot supply GTK, and tests on the one
-    # Ubuntu whose PyGObject it is built for. Then GitHub's release-notes categories, for
-    # releases GCM does not make; the devcontainer, whose Python image has no GTK; and the shell
+    # benchmarks: a wheel cannot supply GTK, so GCM publishes a .deb and an .rpm with a workflow
+    # of its own, release-packages.yml, and tests on the one Ubuntu whose PyGObject it is built
+    # for. Then GitHub's release-notes categories, as a GCM release's notes are its section of
+    # CHANGELOG.md; the devcontainer, whose Python image has no GTK; and the shell
     # completions, generated from the template's own task list, where `doit shell_completions` writes
     # GCM's.
     ".github/workflows/release.yml",

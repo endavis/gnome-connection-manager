@@ -150,8 +150,9 @@ git pull
 uv sync
 ```
 
-The README's [Building a .deb instead](../README.md#building-a-deb-instead) makes a
-package, which needs Ruby and `fpm`. That route was not measured for this guide.
+A release also has a `.deb`, which the README's
+[Installing a .deb or an .rpm instead](../README.md#installing-a-deb-or-an-rpm-instead) has
+apt install. That route was not measured for this guide.
 
 ## Starting GCM from Windows
 

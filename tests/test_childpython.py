@@ -163,8 +163,8 @@ def test_the_bootstrap_puts_the_folder_first_on_a_path_that_lacks_it(holder: Pat
 def test_the_bootstrap_leaves_the_path_alone_where_the_folder_is_on_it_already(
     holder: Path,
 ) -> None:
-    """A checkout's `.venv` and the `.deb` find the package themselves, and keep the order
-    they import in: the folder is neither added again nor moved."""
+    """A checkout's `.venv` finds the package itself, and keeps the order it imports in: the
+    folder is neither added again nor moved."""
     env = {**os.environ, "PYTHONPATH": str(holder)}
     before = python_path("-S", env=env)
 

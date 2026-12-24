@@ -1165,6 +1165,17 @@ def task_release_tag() -> dict[str, Any]:
             console.print(
                 f"3. Check PyPI: [link=https://pypi.org/project/{pypi_name}/]https://pypi.org/project/{pypi_name}/[/link]"
             )
+        elif Path(".github/workflows/release-packages.yml").exists():
+            # GCM's own workflow (#563), under a name of its own: release.yml's steps above are
+            # about TestPyPI and PyPI. Same rule as for them (#306): say only what runs.
+            console.print(
+                "1. Watch the Release packages workflow on GitHub Actions. It installs the "
+                ".deb and the .rpm in clean containers and starts GCM there."
+            )
+            console.print(
+                f"2. Once it passes, check that the GitHub Release {tag_name} has both "
+                "packages attached."
+            )
         else:
             console.print("Nothing builds or publishes from this tag — the tag is the release.")
 

@@ -10,12 +10,14 @@ tags:
   - automation
 ---
 
-!!! warning "This project releases by tag alone"
+!!! warning "This project does not release this way"
 
-    A GCM release is a `vX.Y.Z` tag on `main`. Nothing is published to PyPI — a wheel
+    A GCM release is a `vX.Y.Z` tag on `main`, which starts a workflow of GCM's own,
+    `release-packages.yml`: it tests a `.deb` and an `.rpm`, and attaches them to a GitHub
+    Release. Nothing is published to PyPI — a wheel
     cannot supply GTK 3, VTE or PyGObject — and there is no `release.yml`, no
     `testpypi.yml` and no `hatch-vcs`. The version is static, in four files that
-    `tests/test_package.py` keeps equal, and `CHANGELOG.md` is written by hand. GCM
+    `tests/test_release_check.py` keeps equal, and `CHANGELOG.md` is written by hand. GCM
     releases as Contributing describes, not with `doit release_create`: the version synced in
     #324 is meant to handle a static version and a hand-written changelog, but it has not
     been tried here.

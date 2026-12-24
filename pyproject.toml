@@ -331,8 +331,9 @@ addopts = [
     # ci.yml has no `setup` job that builds a test matrix: GCM tests on the one Ubuntu its
     # PyGObject is built for.
     "--deselect=tests/test_workflow_scripts.py::test_matrix",
-    # breaking-change-detection.yml, release.yml and testpypi.yml are not GCM's: it releases by
-    # tag alone, as a wheel cannot supply GTK (.config/pyproject_template/sync-exclude.toml). A
+    # breaking-change-detection.yml, release.yml and testpypi.yml are not GCM's: it publishes a
+    # .deb and an .rpm with a workflow of its own, as a wheel cannot supply GTK
+    # (.config/pyproject_template/sync-exclude.toml). A
     # test that reads one finds no file, and the three that run griffe skip where it is not
     # installed.
     "--deselect=tests/test_workflow_scripts.py::test_griffe",
@@ -376,10 +377,10 @@ source_paths = ["src/"]
 # tests call directly, is in utils/ (#326).
 do_not_mutate = ["src/gnome_connection_manager/app.py"]
 # What the selected tests read beside the code, measured: the scripts and the glade file
-# under data/, a catalog under lang/, the Makefile's recipes, the README, which must not
-# spell out the version, and docs/ for the WSL guide, which must spell WSLg's notice as GCM
-# does (#585). mutmut 3.10.0 copies a file only into a folder that exists, so not the file alone.
-also_copy = ["data", "lang", "Makefile", "README.md", "docs"]
+# under data/, a catalog under lang/, the Makefile's recipes, and docs/ for the WSL guide,
+# which must spell WSLg's notice as GCM does (#585). mutmut 3.10.0 copies a file only into a
+# folder that exists, so not the file alone.
+also_copy = ["data", "lang", "Makefile", "docs"]
 # Every test file that imports the package or takes `app_module`, bar those
 # tests/test_mutmut_config.py excuses. That test keeps this list complete.
 pytest_add_cli_args_test_selection = [
@@ -461,7 +462,7 @@ pytest_add_cli_args = [
 ]
 
 # Releases (#291). `cz bump --files-only --yes <version>` writes the version into
-# pyproject.toml and the three files below, the four tests/test_package.py keeps equal.
+# pyproject.toml and the three files below, the four tests/test_release_check.py keeps equal.
 # CHANGELOG.md is written by hand, so no release step generates it.
 [tool.commitizen]
 version_provider = "pep621"

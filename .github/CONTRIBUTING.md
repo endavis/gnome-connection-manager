@@ -544,27 +544,31 @@ The label and approval are independent checks - both must pass. The label serves
 
 ## Release Process
 
-GCM is released by tag. A release is a `vX.Y.Z` tag on `main`, and nothing more: no
-workflow runs on a tag, and nothing goes to PyPI. The template this project is built on
-publishes there, but a wheel cannot supply GTK 3, VTE or PyGObject — those come from the
-distribution — so a PyPI install would not produce a working application.
+GCM is released by tag. A release is a `vX.Y.Z` tag on `main`. Pushing it starts the
+workflow **Release packages**, `.github/workflows/release-packages.yml` (#563). It builds the
+`.deb` and the `.rpm`, installs GCM in clean Ubuntu and Fedora containers and starts it there,
+and if all of that passes, creates the tag's GitHub Release with both packages attached.
+
+Nothing goes to PyPI. The template this project is built on publishes there, but a wheel
+cannot supply GTK 3, VTE or PyGObject — those come from the distribution — so a PyPI install
+would not produce a working application.
 
 - **The version is static.** Four files carry it: `pyproject.toml`, `__version__` in
   `src/gnome_connection_manager/__init__.py`, `app_version` in
   `src/gnome_connection_manager/app.py` and `PKG_VERSION` in the `Makefile`. There is no
   `hatch-vcs` and no `dynamic = ["version"]`. `[tool.commitizen]` in `pyproject.toml`
-  names the four, and `tests/test_package.py` fails if they disagree, or if commitizen's
+  names the four, and `tests/test_release_check.py` fails if they disagree, or if commitizen's
   list and the test's part.
 - **`CHANGELOG.md` is written by hand.** A release turns its `## [Unreleased]` into the
   release's own section, and never generates one. `[tool.commitizen]` says so with
-  `update_changelog_on_bump = false`, which `tests/test_package.py` requires. Set to
+  `update_changelog_on_bump = false`, which `tests/test_release_check.py` requires. Set to
   `true`, it would have step 2's `cz bump --files-only` write the changelog as well,
   from commit subjects. `false` is commitizen's default, and the template's
   `doit release_create` reads a missing key the same way since
   [pyproject-template#992](https://github.com/endavis/pyproject-template/pull/992), so
   the key changes nothing today: it records the decision where both read it (#311).
-- **Packaging is a `.deb`**, built by the `Makefile` with `fpm`. See the installation
-  section of the README.
+- **The packages are a `.deb` and an `.rpm`**, built by the `Makefile` with `fpm`. See the
+  installation section of the README.
 
 To cut a release, from an up-to-date `main`:
 
@@ -590,18 +594,24 @@ tag is written on it.
    finds the merged `release/v*` PR, takes the version from its title, and tags the PR's
    merge commit, even if `main` has moved past it since
    ([pyproject-template#1192](https://github.com/endavis/pyproject-template/issues/1192)).
-   It ends by saying that nothing is built or published, as there is no release
-   workflow: the tag is the release.
-6. Check the tag, and say what was seen in a comment on the release's issue:
+   It ends by naming the workflow the tag has started.
+6. Check the release, and say what was seen in a comment on the release's issue:
    - `git ls-remote origin refs/tags/vX.Y.Z` should print the release PR's merge commit.
      If it prints another, something was merged between the PR and the tag.
-   - The README's install line, run with a scratch home, should install the new release,
-     with `current` linking `versions/vX.Y.Z`. Run it under `env -i` with a scratch
-     `HOME`, under `setsid -w` (with no terminal, the script asks nothing) and
-     `set -o pipefail`, with fake `sudo` and `apt-get` first on `PATH` that only log what
-     they were asked, so that nothing outside the scratch home changes.
+   - The tag's run of **Release packages** should pass. It has installed both packages, and run
+     the install line, on each distribution it names, so none of that is left to do by hand.
+   - The release's page should have the version's section of `CHANGELOG.md` and both packages.
 7. Close the release's issue by hand. Nothing else closes it: step 4 kept every closing
    keyword out of the PR.
+
+**If the run fails,** there is a tag and no GitHub Release. The install line already installs
+the new version, as it reads tags. What to do depends on where the fault is:
+
+- **The network, or a distribution's mirror:** choose **Re-run failed jobs** on the run's page.
+- **The workflow or its scripts:** fix them on `main`. Then choose **Run workflow** on the
+  workflow's page and give it the tag: it takes the scripts from `main`, and GCM from the tag.
+- **GCM or its packages:** fix it on `main` and make a new release. Don't move the tag:
+  `install.sh` refuses a version whose tag has moved since it was installed.
 
 `uv run cz bump --get-next --yes` prints the version commitizen proposes from the commits
 since the last tag. Step 2 takes whichever version is chosen.
@@ -619,7 +629,8 @@ it: `tools/hooks/ai/block-dangerous-commands.py` refuses it from an agent. See
 `docs/design/packaging.md` (Releases).
 `release.yml` and `testpypi.yml` stay deliberately absent; see
 [#115](https://github.com/endavis/gnome-connection-manager/issues/115) for what was
-skipped and why.
+skipped and why. GCM's own workflow has another name, since `doit release_tag` and the
+template's tests take a `release.yml` for one that publishes to PyPI.
 
 ## Reporting Bugs
 

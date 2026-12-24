@@ -3,10 +3,10 @@
 GCM runs two of its own modules as programs: the relay, which wraps a console while OSC 52
 or raw recording is on, and the update check (#369). They ran as `python -m
 gnome_connection_manager.<module>`, which finds the package only where a fresh interpreter
-can import it. It can in a checkout's `.venv`, which has the package installed, and, as the
-Makefile's `install` recipe reads, from the `.deb`, which installs it under `/usr`. It
+can import it. It can in a checkout's `.venv`, which has the package installed. It
 cannot under `install.sh`: its launcher makes the package importable in GCM's own process
-alone, with `sys.path.insert`. There the relay exited with `No module named
+alone, with `sys.path.insert`, as the commands of the `.deb` and the `.rpm` do since #563.
+Under `install.sh` the relay exited with `No module named
 'gnome_connection_manager'`, so no console opened with either setting on, and the update
 check failed with no word at all.
 
@@ -32,8 +32,8 @@ from pathlib import Path
 # then the module's own arguments. It takes the two out of `sys.argv`, so that the module
 # sees the arguments after it and nothing else, as `-m` leaves them.
 #
-# The folder goes first only if it is not on `sys.path` already: a checkout's `.venv` and
-# the `.deb` find the package without it, and keep the order they imported in. `run_module`
+# The folder goes first only if it is not on `sys.path` already: a checkout's `.venv` finds
+# the package without it, and keeps the order it imported in. `run_module`
 # gives the module `-m`'s `__name__`, `__package__` and `sys.argv[0]`, its file. A
 # SystemExit carries the module's exit status out, as it does from `-m`.
 BOOTSTRAP = """\

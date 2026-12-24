@@ -72,7 +72,7 @@ gnome-connection-manager/
 │   └── icon.png
 ├── docs/                  # The guides, this page, the design notes and decision records
 ├── tests/                 # The pytest suite
-├── tools/                 # build_mo.py, packages.py, sandbox.py, screenshot.py, template_record.py, wslg_windows.py, generate_doc_toc.py, junit_summary.py, mutation_issue.py, the doit tasks
+├── tools/                 # build_mo.py, packages.py, packaged_command.py, release_check.py, install_test.sh, start_installed.sh, sandbox.py, screenshot.py, template_record.py, wslg_windows.py, generate_doc_toc.py, junit_summary.py, mutation_issue.py, the doit tasks
 │                          # (GCM's in doit/gcm.py), and the vendored hooks and template tooling
 └── lang/                  # Translations
 ```
