@@ -12,6 +12,10 @@ the git log.
 ## [Unreleased]
 
 ### Added
+- **Each release now comes with a `.deb` and an `.rpm`,** on the repository's Releases page, so
+  neither has to be built any more. They are published only after both have been installed, and
+  GCM started from them, on Ubuntu 24.04 and 26.04 and on Fedora 44 and 45. The install line is
+  tested the same way (#563).
 - **`doit docs_screenshot`** writes the README's screenshot, `docs/images/screenshot.png`, from the
   checkout: GCM on an Xvfb of its own, under a scratch HOME in English, with a seeded tree of
   hosts and four tabs, whose consoles show the checkout's `git log` and `git status -sb`. The
@@ -92,6 +96,10 @@ the git log.
   its test, in every scenario file (#622).
 
 ### Fixed
+- The `.rpm` never started on Fedora. Its commands ended with `ModuleNotFoundError: No module named
+  'gnome_connection_manager'`, as GCM's modules were in a folder that only Debian's and Ubuntu's
+  Python reads, and on Fedora 44 it also lacked `gobject-introspection`, which it now requires. The
+  modules are in `/usr/share/gnome-connection-manager/python` now, in the `.deb` too (#563).
 - **Editing a host no longer replaces a connection type or a choice this GCM does not know.** A
   newer GCM may write either, and OK saved the host as SSH, or the choice as the default. The dialog
   now shows the value as `gcm.conf` has it, and OK keeps it until you choose another (#669).

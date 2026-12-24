@@ -64,11 +64,12 @@ RELATIONS = ("depends", "recommends", "suggests")
 DEB_OPTIONS = {"-d": "depends", "--deb-recommends": "recommends", "--deb-suggests": "suggests"}
 RPM_TAGS = {"Recommends": "recommends", "Suggests": "suggests"}
 
-# Where the packages put GCM's files, the same in both. `BASE_PATH` and `LANG_DIR` in
-# `src/gnome_connection_manager/app.py` name DATA, and `pip3 install --prefix=/usr` under
-# Debian's layout puts the modules in MODULES, in the .rpm too: the recipes run one `install`.
+# Where the packages put GCM's files, the same in both, as the recipes run one `install`.
+# `BASE_PATH` and `LANG_DIR` in `src/gnome_connection_manager/app.py` name DATA. MODULES is a
+# folder of GCM's own, which `tools/packaged_command.py` puts on the path: Fedora's Python does
+# not look in Debian's folder, so the .rpm could not start there (#563).
 DATA = "/usr/share/gnome-connection-manager"
-MODULES = "/usr/lib/python3/dist-packages"
+MODULES = f"{DATA}/python"
 # The desktop entry the Makefile copies, tracked in the repository's folder.
 DESKTOP_ENTRY = "gnome-connection-manager.desktop"
 

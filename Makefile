@@ -49,10 +49,16 @@ translate:
 install: translate
 	rm -rf $(TMPINSTALLDIR)
 
-	# Install the Python package into staging tree (pyaes provided by system python3-pyaes)
-	# DEB_PYTHON_INSTALL_LAYOUT: Debian's pip defaults to /usr/local and ignores
-	# --prefix without it, and policy forbids a package installing there.
-	DEB_PYTHON_INSTALL_LAYOUT=deb pip3 install --no-deps --prefix=/usr --root=$(TMPINSTALLDIR) .
+	# The Python package, in a folder of GCM's own: no folder is on the path of every
+	# distribution's Python, and Fedora's does not look in Debian's (#563). pip puts the
+	# commands of pyproject.toml beside it, and tools/packaged_command.py takes their place,
+	# since they must add the folder to the path. python3-pyaes comes from the distribution.
+	pip3 install --no-deps --target=$(DATADIR)/python .
+	rm -rf $(DATADIR)/python/bin
+	mkdir -p $(TMPINSTALLDIR)/usr/bin
+	for command in gnome-connection-manager gcm gnome-connection-manager-gui; do \
+		install -m 755 tools/packaged_command.py $(TMPINSTALLDIR)/usr/bin/$$command || exit 1; \
+	done
 
 	# Data files: Glade UI, expect script, icon, stylesheet
 	mkdir -p $(DATADIR)/ui
@@ -115,9 +121,10 @@ deb: install
 		usr
 	@echo "\033[92mOK: $(PKG_DEB)\033[0m"
 
-# Build the .rpm package using fpm (Fedora). Fedora's names for the .deb's packages,
-# checked in Fedora 43's and 44's repositories: python3-gobject holds the cairo
-# integration, freerdp installs FreeRDP 3 as xfreerdp, and gvfs holds the sftp backend.
+# Build the .rpm package using fpm (Fedora). Fedora's names for the .deb's packages, which
+# a release installs on Fedora 44 and 45: python3-gobject holds the cairo integration,
+# gobject-introspection the cairo typelib that GTK's needs, freerdp installs FreeRDP 3 as
+# xfreerdp, and gvfs holds the sftp backend.
 # fpm has no option for weak dependencies, so they are spec tags. As for the .deb, no
 # script: desktop-file-utils' file trigger updates the desktop database (#273).
 rpm: install
@@ -127,6 +134,7 @@ rpm: install
 		-d 'python3 >= 3.12' \
 		-d python3-gobject \
 		-d gtk3 \
+		-d gobject-introspection \
 		-d vte291 \
 		-d expect \
 		-d python3-pyaes \

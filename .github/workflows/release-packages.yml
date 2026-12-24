@@ -1,0 +1,152 @@
+name: Release packages
+
+# Builds the .deb and the .rpm of a release's tag, installs GCM each way it is meant to be
+# installed, in clean containers of the distributions it is meant for, starts it there, and only
+# if all of that passes creates the tag's GitHub Release, with both packages attached (#563).
+#
+# It makes no tag: a person does, with `doit release_tag`, and pushing it starts this. By hand it
+# runs for a tag that exists already, with the scripts of the branch it is run from. It is not
+# named release.yml, which `doit release_tag` and the template's tests take for a workflow that
+# publishes to PyPI. Nothing here runs for a pull request, as #563 decided.
+#
+# The versions of the distributions are written out, never `latest`, so that a release's test can
+# be run again. docs/design/packaging.md (The release workflow) says when to move them.
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The release's tag, vX.Y.Z, which must exist
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  build:
+    name: Build the packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out this workflow's scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: workflow
+
+      - name: Check out the tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          path: source
+
+      - name: Check the tag against the version files, and take its notes
+        run: |
+          mkdir release
+          python3 workflow/tools/release_check.py "$TAG" source release/notes.md
+
+      # The next three steps are those of ci.yml's package job, which says what each is for.
+      - name: Install fpm and the tools it builds with
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ruby rpm binutils gettext \
+            python3-pip make desktop-file-utils
+          sudo gem install --no-document fpm -v 1.18.0
+
+      - name: Build the .deb and the .rpm
+        working-directory: source
+        run: make deb rpm
+
+      - name: Check what the packages declare and hold
+        working-directory: source
+        run: python3 tools/packages.py gnome-connection-manager_*_all.deb gnome-connection-manager-*.noarch.rpm
+
+      - name: Put them beside the notes
+        run: mv source/gnome-connection-manager_*_all.deb source/gnome-connection-manager-*.noarch.rpm release/
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: release/
+          if-no-files-found: error
+          retention-days: 14
+
+  install:
+    name: ${{ matrix.what }} on ${{ matrix.image }}
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { image: "ubuntu:24.04", kind: deb, what: "The .deb" }
+          - { image: "ubuntu:26.04", kind: deb, what: "The .deb" }
+          - { image: "fedora:44", kind: rpm, what: "The .rpm" }
+          - { image: "fedora:45", kind: rpm, what: "The .rpm" }
+          - { image: "ubuntu:24.04", kind: line, what: install.sh }
+          - { image: "ubuntu:26.04", kind: line, what: install.sh }
+          # Its Python is older than GCM needs, so there install.sh must refuse.
+          - { image: "ubuntu:22.04", kind: refused, what: install.sh refusing }
+    steps:
+      - name: Check out this workflow's scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: workflow
+
+      - name: Check out the tag, with the history install.sh clones
+        if: matrix.kind == 'line' || matrix.kind == 'refused'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          path: source
+          fetch-depth: 0
+
+      - name: Download the packages
+        if: matrix.kind == 'deb' || matrix.kind == 'rpm'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+
+      - name: Install GCM in a clean container, and start it
+        env:
+          IMAGE: ${{ matrix.image }}
+          KIND: ${{ matrix.kind }}
+        run: |
+          case $KIND in
+            deb | rpm) what=(./release/*."$KIND") ;;
+            *) what=(source "$TAG") ;;
+          esac
+          docker run --rm --volume "$PWD:/gcm:ro" --workdir /gcm "$IMAGE" \
+            workflow/tools/install_test.sh "$KIND" "${what[@]}"
+
+  release:
+    name: Create the GitHub Release
+    needs: [build, install]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Download the packages and the notes
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+
+      - name: Create the release
+        # --verify-tag stops it where the tag is not in the repository, and gh would make one.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release create "$TAG" --verify-tag --title "$TAG" --notes-file release/notes.md release/*.deb release/*.rpm

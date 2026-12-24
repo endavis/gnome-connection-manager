@@ -16,11 +16,19 @@ given made-up lists of what git tracks and what a package holds, so they need no
 dpkg-deb or rpm, and `held_by_deb` and `held_by_rpm` are given what those print, written out.
 Only the tests that name the real tree run git, in this checkout. Each case of the check is
 one a test fails without: the stray files, the modes and the links that it must report.
+
+The modules are in a folder of GCM's own, `MODULES`, and each command in `/usr/bin` is a copy of
+`tools/packaged_command.py`, which puts that folder on the path (#563). Three files must agree on
+the folder, and three on the commands: the tests of that hold each to the others, and run the
+file with a made-up folder, as nothing else starts a package's command before a release's tag.
 """
 
 from __future__ import annotations
 
+import ast
 import io
+import json
+import os
 import re
 import shutil
 import stat
@@ -143,9 +151,13 @@ def test_the_readme_names_what_the_deb_depends_on() -> None:
 
 
 def test_the_readme_names_what_the_rpm_requires() -> None:
+    """A cell may name more than one package: the GTK row names `gtk3` and
+    `gobject-introspection`, which holds the cairo typelib GTK's needs (#563). Each name of the
+    column counts, once, as `python3-gobject` is in two rows: a name left out of the README, or
+    one the recipe lacks, is a difference."""
     rows = table("Runtime dependencies")
 
-    assert sorted({packages(row[1])[0] for row in rows}) == sorted(
+    assert sorted({name for row in rows for name in packages(row[1])}) == sorted(
         unversioned(package) for package in declared(MAKEFILE, "rpm")["depends"]
     )
 
@@ -388,6 +400,132 @@ def test_ci_checks_the_two_packages_it_builds() -> None:
         "gnome-connection-manager-*.noarch.rpm"
     )
     assert build < check
+
+
+def expand_make(text: str) -> str:
+    """`text` with each `$(NAME)` in it replaced by the Makefile's `NAME`, as `make` does."""
+    for _ in range(10):
+        found = re.search(r"\$\((\w+)\)", text)
+        if found is None:
+            return text
+        text = text.replace(found[0], variable(MAKEFILE, found[1]))
+    raise AssertionError(f"{text} does not settle")
+
+
+def install_recipe() -> str:
+    """The text of the Makefile's `install` target, which both package recipes run first."""
+    found = re.search(r"^install:.*?(?=^[\w.-]+:|\Z)", MAKEFILE, re.MULTILINE | re.DOTALL)
+    assert found, "the Makefile has no install target"
+    return found.group()
+
+
+def paths_added_to_sys_path(source: str) -> list[str]:
+    """Each string `source` gives to `sys.path.insert` or `sys.path.append`, in the order of the
+    calls, read from its syntax tree."""
+    added: list[str] = []
+    for node in ast.walk(ast.parse(source)):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr in ("insert", "append")
+            and ast.unparse(node.func.value) == "sys.path"
+        ):
+            added.extend(
+                argument.value
+                for argument in node.args
+                if isinstance(argument, ast.Constant) and isinstance(argument.value, str)
+            )
+    return added
+
+
+PACKAGED_COMMAND = REPO / "tools" / "packaged_command.py"
+
+
+def test_the_modules_are_where_the_recipe_puts_them_and_the_commands_look() -> None:
+    """Three files name the folder of GCM's modules, and each must say the same one:
+    `MODULES`, which CI's check of a built package wants the modules under; the `install`
+    recipe, where pip puts them; and `tools/packaged_command.py`, the file each command in
+    `/usr/bin` is a copy of, which puts that folder on the path. Where the recipe and
+    `MODULES` agree and the command looks elsewhere, CI's `package` job passes, as it reads
+    what the packages hold and starts nothing, and GCM ends with a `ModuleNotFoundError` the
+    first time it is started: by a release's install tests, or by a user. The recipe's
+    folder is read with the Makefile's own variables filled in, so that a renamed variable
+    is a difference too."""
+    staging = expand_make("$(TMPINSTALLDIR)")
+    target = re.search(r"^\tpip3 install .*--target=(\S+)", install_recipe(), re.MULTILINE)
+    assert target, "the install recipe has no `pip3 install --target=`"
+    in_package = expand_make(target[1]).removeprefix(staging)
+
+    assert expand_make("$(DATADIR)") == f"{staging}{DATA}"
+    assert MODULES.startswith(f"{DATA}/")
+    assert in_package == MODULES
+    assert paths_added_to_sys_path(PACKAGED_COMMAND.read_text(encoding="utf-8")) == [MODULES]
+
+
+def test_each_command_of_pyproject_is_a_copy_of_the_one_file_that_runs_main() -> None:
+    """Every command in `/usr/bin` is a copy of `tools/packaged_command.py`, so the recipe's
+    list must be the commands of `pyproject.toml`, scripts and gui-scripts, and no other: a
+    command added there and not here is not installed, and one named here and not there has no
+    entry point. Each must name `gnome_connection_manager.__main__:main`, the function that
+    file runs: a command naming another would be installed, and run `main` all the same."""
+    pyproject = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    declared_commands = {**pyproject["scripts"], **pyproject["gui-scripts"]}
+    loop = re.search(r"for command in ([^;]+);\s*do\b(.*?)\bdone", install_recipe(), re.DOTALL)
+    assert loop, "the install recipe has no `for command in ...; do ... done`"
+    copied = re.search(
+        r"\binstall -m 755 tools/packaged_command\.py \$\(TMPINSTALLDIR\)/usr/bin/\$\$command\b",
+        loop[2],
+    )
+    imported = [
+        f"{node.module}:{alias.name}"
+        for node in ast.walk(ast.parse(PACKAGED_COMMAND.read_text(encoding="utf-8")))
+        if isinstance(node, ast.ImportFrom)
+        for alias in node.names
+        if node.module and node.module.startswith("gnome_connection_manager")
+    ]
+
+    assert sorted(loop[1].split()) == sorted(declared_commands)
+    assert copied, "the loop does not install tools/packaged_command.py as each command"
+    assert imported == ["gnome_connection_manager.__main__:main"]
+    assert set(declared_commands.values()) == set(imported)
+
+
+def test_a_packaged_command_runs_main_from_its_own_folder_before_any_other(
+    tmp_path: Path,
+) -> None:
+    """The file is run by a real Python, a copy whose folder is a made-up one: its `main` returns
+    7, and the command must exit with that. The same package, whose `main` returns 9, is on
+    `PYTHONPATH`, as another copy of GCM would be on the path of whoever has one installed:
+    appended instead of put in front, the folder would lose to it, and a package would start
+    some other GCM, or none. Nothing else starts a package's command before a release's tag."""
+    folders: dict[str, Path] = {}
+    for name, status in (("modules", 7), ("other", 9)):
+        package = tmp_path / name / "gnome_connection_manager"
+        package.mkdir(parents=True)
+        (package / "__init__.py").write_text("", encoding="utf-8")
+        (package / "__main__.py").write_text(
+            f"def main() -> int:\n    return {status}\n", encoding="utf-8"
+        )
+        folders[name] = tmp_path / name
+    source = PACKAGED_COMMAND.read_text(encoding="utf-8")
+    assert source.count(json.dumps(MODULES)) == 1
+    command = tmp_path / "bin" / "gcm"
+    command.parent.mkdir()
+    command.write_text(
+        source.replace(json.dumps(MODULES), json.dumps(str(folders["modules"]))),
+        encoding="utf-8",
+    )
+
+    ran = subprocess.run(
+        [sys.executable, str(command)],
+        env={**os.environ, "PYTHONPATH": str(folders["other"])},
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+
+    assert (ran.returncode, ran.stderr) == (7, "")
 
 
 # What a package must hold (#626). A small tree, as `git ls-files -s -z` has it: one file of

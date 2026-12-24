@@ -165,35 +165,49 @@ installed, it cannot tell whether GCM is running, or whether another run is inst
 it says so and asks whether to remove GCM now, and goes on only if you answer `y` or `yes`.
 With no terminal to ask on, it removes nothing.
 
-### Building a .deb instead
+### Installing a .deb or an .rpm instead
 
-A `.deb` installs GCM for every user of the computer, and does not update itself.
+A package installs GCM for every user of the computer. Download it from the newest release on the
+[Releases page](https://github.com/endavis/gnome-connection-manager/releases), then install it
+from the folder it is in:
+
+| On | Run |
+|---|---|
+| Ubuntu 24.04 or newer | `sudo apt install ./gnome-connection-manager_*_all.deb` |
+| Fedora 44 or newer | `sudo dnf install ./gnome-connection-manager-*.noarch.rpm` |
+
+Releases up to November 2026 have no packages. Each one since is published only after both have
+been installed, and GCM started from them, on Ubuntu 24.04 and 26.04 and on Fedora 44 and 45.
+
+A package does not update itself. GCM says when a newer release exists, as
+[Update check](#update-check) describes, and installing that release's package replaces the old one.
+
+### Building the packages
 
 ```bash
-sudo apt install git ruby ruby-dev build-essential gettext python3-pip -y
+sudo apt install git ruby ruby-dev build-essential gettext python3-pip rpm -y
 sudo gem install fpm
 git clone https://github.com/endavis/gnome-connection-manager.git
 cd gnome-connection-manager
-make deb
-sudo apt install ./gnome-connection-manager_*_all.deb
+make deb rpm
 ```
 
-`make deb` prints the name of the package it wrote to the current directory.
+`make` prints the name of each package it wrote to the current directory. `make deb` builds the
+`.deb` alone, and does not need `rpm`.
 
 ### Runtime dependencies
 
 The `.deb` depends on these, and the install line has apt install them, with
 `gir1.2-gtk-vnc-2.0`, `openssh-client` and `git`. It reads the list, and the optional
 programs it offers, from the `Makefile` of the version it installs, so a version that needs
-another package gets it. The `.rpm` that `make rpm` builds requires the same, under
-Fedora's names.
+another package gets it. The `.rpm` requires the same, under Fedora's names.
 
 | Package | Fedora | Purpose |
 |---|---|---|
 | `python3` | `python3` | Python 3 runtime |
 | `python3-gi` | `python3-gobject` | GTK 3 Python bindings |
 | `python3-gi-cairo` | `python3-gobject` | Cairo integration |
-| `gir1.2-gtk-3.0` | `gtk3` | GTK 3 typelib |
+| `gir1.2-gtk-3.0` | `gtk3` and `gobject-introspection` | GTK 3 typelib, and cairo's, which it needs |
 | `gir1.2-vte-2.91` | `vte291` | VTE terminal widget |
 | `python3-pyaes` | `python3-pyaes` | AES encryption for stored passwords |
 | `expect` | `expect` | SSH password injection |
