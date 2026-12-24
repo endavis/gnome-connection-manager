@@ -71,6 +71,7 @@ import shlex
 import shutil
 import signal
 import socket
+import stat
 import string
 import subprocess  # nosec B404  # runs expect and the user's editor, as argument lists, never a shell
 import sys
@@ -4845,6 +4846,13 @@ class Wmain(GladeComponent):
         menuItem.set_action_name("app.unmount-files")
         menuItem.show()
 
+        # The folder a host's session logs go in (#591), for a host whose tab is a terminal:
+        # prepare_files_items shows it for those and hides it for the rest.
+        self.popupMenuFolder.mnuOpenLogs = menuItem = Gtk.MenuItem(label=_("Open Log Folder"))
+        self.popupMenuFolder.append(menuItem)
+        menuItem.set_action_name("app.open-logs")
+        menuItem.show()
+
         self.popupMenuFolder.mnuAdd = menuItem = Gtk.MenuItem(label=_("Add Host"))
         self.popupMenuFolder.append(menuItem)
         menuItem.set_action_name("app.add-host")
@@ -8282,13 +8290,18 @@ class Wmain(GladeComponent):
 
     def prepare_files_items(self, host):
         """Offer a host's files in the tree's menu only for a type that opens them over
-        SFTP, with Unmount SSHFS in place of Mount with SSHFS while it is mounted."""
+        SFTP, with Unmount SSHFS in place of Mount with SSHFS while it is mounted. Open Log
+        Folder (#591) is offered for a host whose tab is a terminal, the only kind that is
+        logged. A folder and the space below the rows give `host` as None, and are offered
+        none of the four."""
         menu = self.popupMenuFolder
         offered = host is not None and connections.for_host(host).sftp
         mounted = offered and self.files_mount(host) is not None
+        loggable = host is not None and opens_terminal(connections.for_host(host))
         menu.mnuOpenFiles.set_visible(offered)
         menu.mnuMount.set_visible(offered and not mounted)
         menu.mnuUnmount.set_visible(mounted)
+        menu.mnuOpenLogs.set_visible(loggable)
 
     def files_user(self, host):
         """Who a host's files are opened as: its user, or the local one, as its console
@@ -8464,6 +8477,44 @@ class Wmain(GladeComponent):
             open_in_file_manager(
                 remotefiles.sftp_address(host.host, self.files_user(host), host.port)
             )
+
+    def open_selected_logs(self) -> None:
+        """Open Log Folder (#591): the folder the selected host's session logs go in, in the
+        file manager. Only a host whose tab is a terminal has one, as no other is logged.
+
+        A session makes the folder, so a host may have none yet. GCM then says where it looked,
+        and makes none: an empty folder would say less. Only a host that is not logged is told
+        how to turn that on. One that is has no folder either before its first session, or
+        once it was renamed or moved, when its older logs stay where they were.
+        """
+        host = self.get_selected_host()
+        if host is None or not opens_terminal(connections.for_host(host)):
+            return
+        folder = logpaths.session_folder(host, conf.LOG_PATH)
+        if folder is None:
+            # The message a session shows for it, which names the log folder, not the host.
+            msgbox("{}\n{}".format(_("Invalid log path"), Path(conf.LOG_PATH).expanduser()))
+            return
+        # By stat() and not Path.is_dir(): measured, below a folder GCM may not enter,
+        # is_dir() raises PermissionError on Python 3.12 and answers False on 3.14, which is
+        # the answer for a folder that is not there.
+        try:
+            there = stat.S_ISDIR(folder.stat().st_mode)
+        except (FileNotFoundError, NotADirectoryError):
+            # Not there, or below a file. A file of its name is no folder either: S_ISDIR.
+            there = False
+        except OSError:
+            # GCM cannot look, which does not mean there is none: the file manager is given it.
+            there = True
+        if there:
+            open_in_file_manager(Gio.File.new_for_path(str(folder)).get_uri())
+            return
+        message = _("There are no logs in {} yet.").format(folder)
+        if not host.log:
+            message += "\n\n" + _(
+                "To log this host's sessions, edit it and tick “Enable Logging” on its Terminal tab."
+            )
+        msginfo(message)
 
     def mount_selected_files(self):
         """Mount with SSHFS: the host at ~/mnt/<its name>, where nothing is mounted yet.
@@ -13083,6 +13134,7 @@ class GcmApplication(Gtk.Application):
             parameter_type=GLib.VariantType.new("s"),
         )
         self._create_action("unmount-all", self._on_action_unmount_all)
+        self._create_action("open-logs", self._on_action_open_logs)
         self._create_action("duplicate-host", self._on_action_duplicate_host)
         self._create_action("new-folder", self._on_action_new_folder)
         self._create_action("rename-folder", self._on_action_rename_folder)
@@ -13256,6 +13308,10 @@ class GcmApplication(Gtk.Application):
         mounted_menu.append_section(None, all_section)
         files_section.append_submenu(_("Mounted"), mounted_menu)
         servers_menu.append_section(None, files_section)
+        # The folder the selected host's session logs go in (#591).
+        logs_section = Gio.Menu()
+        logs_section.append(_("Open Log Folder"), "app.open-logs")
+        servers_menu.append_section(None, logs_section)
         tree_section = Gio.Menu()
         tree_section.append(_("Expand All Groups"), "app.expand-groups")
         tree_section.append(_("Collapse All Groups"), "app.collapse-groups")
@@ -13577,6 +13633,11 @@ class GcmApplication(Gtk.Application):
     def _on_action_unmount_all(self, action, _param):
         if self._controller is not None:
             self._controller.unmount_all_files()
+
+    def _on_action_open_logs(self, action: Any, _param: Any) -> None:
+        if self._controller is not None:
+            self._controller.open_selected_logs()
+            self._controller.clear_context_tree_path()
 
     def _on_action_duplicate_host(self, action, _param):
         if self._controller is not None:

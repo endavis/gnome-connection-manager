@@ -1660,6 +1660,15 @@ msgstr "Смонтировать через SSHFS"
 msgid "Unmount SSHFS"
 msgstr "Размонтировать SSHFS"
 
+msgid "Open Log Folder"
+msgstr "Открыть папку журналов"
+
+msgid "There are no logs in {} yet."
+msgstr "В {} пока нет журналов."
+
+msgid "To log this host's sessions, edit it and tick “Enable Logging” on its Terminal tab."
+msgstr "Чтобы вести журнал сеансов этого хоста, отредактируйте его и установите флажок «Включить журнал» на его вкладке «Терминал»."
+
 msgid "No file manager was found to open {}. Install one, such as Files (nautilus), Nemo, Thunar or Dolphin, or mount the host with SSHFS."
 msgstr "Не найден файловый менеджер для открытия {}. Установите файловый менеджер, например Файлы (nautilus), Nemo, Thunar или Dolphin, или смонтируйте хост через SSHFS."
 

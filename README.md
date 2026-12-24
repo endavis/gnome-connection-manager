@@ -237,7 +237,7 @@ and names no VNC viewer either.
 | `tigervnc-viewer` or `xtightvncviewer` | `tigervnc` | VNC hosts without gtk-vnc, through `vncviewer`, `xtigervncviewer` or `xtightvncviewer` |
 | `xdg-utils` | `xdg-utils` | Web hosts and links, opened in your browser through `xdg-open` |
 | `sshfs` | `fuse-sshfs` | **Mount with SSHFS** |
-| `nautilus` and `gvfs-backends`, or another file manager that opens `sftp:` addresses | `nautilus` and `gvfs` | **Open in File Manager**, and **Open Folder** and **Open over SFTP** in the **Mounted** tab |
+| `nautilus` and `gvfs-backends`, or another file manager that opens `sftp:` addresses | `nautilus` and `gvfs` | **Open in File Manager** and **Open Log Folder**, and **Open Folder** and **Open over SFTP** in the **Mounted** tab |
 
 ---
 

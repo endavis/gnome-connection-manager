@@ -1793,6 +1793,15 @@ msgstr "SSHFS로 마운트"
 msgid "Unmount SSHFS"
 msgstr "SSHFS 마운트 해제"
 
+msgid "Open Log Folder"
+msgstr "로그 폴더 열기"
+
+msgid "There are no logs in {} yet."
+msgstr "{}에 아직 로그가 없습니다."
+
+msgid "To log this host's sessions, edit it and tick “Enable Logging” on its Terminal tab."
+msgstr "이 호스트의 세션을 로그로 기록하려면 호스트를 편집하여 터미널 탭에서 “로그 기록 활성화”를 선택하십시오."
+
 msgid "No file manager was found to open {}. Install one, such as Files (nautilus), Nemo, Thunar or Dolphin, or mount the host with SSHFS."
 msgstr "{}을(를) 열 파일 관리자를 찾을 수 없습니다. 파일(nautilus), Nemo, Thunar, Dolphin 같은 파일 관리자를 설치하거나, SSHFS로 호스트를 마운트하십시오."
 

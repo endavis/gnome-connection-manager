@@ -12,6 +12,9 @@ the git log.
 ## [Unreleased]
 
 ### Added
+- **Open Log Folder** opens the folder a host's session logs are in, in the file manager.
+  Right-click the host in the server tree, or select it and use the **Servers** menu. Where the
+  host has no logs yet, GCM says where it looked, and how to turn logging on if it is off (#591).
 - **Each release now comes with a `.deb` and an `.rpm`,** on the repository's Releases page, so
   neither has to be built any more. They are published only after both have been installed, and
   GCM started from them, on Ubuntu 24.04 and 26.04 and on Fedora 44 and 45. The install line is

@@ -101,7 +101,9 @@ def sanitize_log_segments(group):
     return segments
 
 
-def build_log_prefix(log_dir, group, name, user, stamp):
+def build_log_prefix(
+    log_dir: str | Path, group: str, name: str, user: str, stamp: str
+) -> Path | None:
     """Path prefix for a session log, or None if it would escape `log_dir`.
 
     Sessions are laid out as <log_dir>/<group>/<name>/<user>-<stamp> so the log tree
@@ -113,7 +115,8 @@ def build_log_prefix(log_dir, group, name, user, stamp):
     so that a gap in it cannot put the log somewhere the user did not ask for.
     """
     root = Path(log_dir).expanduser()
-    directory = root
+    # Declared: the sanitizers return Any, and a Path divided by one is Any to mypy.
+    directory: Path = root
     for segment in sanitize_log_segments(group):
         directory = directory / segment
     directory = directory / sanitize_log_name(name)
@@ -176,6 +179,34 @@ def next_session_stem(prefix, claim):
     return f"{prefix}-999"
 
 
+def session_prefix(host: object, log_path: str | Path) -> Path | None:
+    """Where a session of `host` begun now would put its files, before their number.
+
+    `<log_path>/<group>/<name>/<user>-<YYYYMMDD>`, or None when the host's name would take
+    it outside `log_path`. A host that lacks an attribute reads as one that has it empty,
+    and so does `None`: a terminal can be asked about before it has a host. Nothing is
+    made on disk.
+    """
+    return build_log_prefix(
+        Path(log_path).expanduser(),
+        getattr(host, "group", "") or "",
+        getattr(host, "name", "") or "",
+        getattr(host, "user", "") or "",
+        time.strftime("%Y%m%d"),
+    )
+
+
+def session_folder(host: object, log_path: str | Path) -> Path | None:
+    """The folder a session of `host` writes its files in, or None where it would refuse to.
+
+    The parent of `session_prefix`, so that it is taken from the code that names the files
+    and the two cannot part (#591). Nothing is made on disk: the folder is there once a
+    session has been logged or recorded (`session_stem_for` makes it), and not before.
+    """
+    prefix = session_prefix(host, log_path)
+    return None if prefix is None else prefix.parent
+
+
 def session_stem_for(terminal, log_path, claim):
     """A new session's files, as one path without a suffix, sharing the text log's layout.
 
@@ -183,14 +214,7 @@ def session_stem_for(terminal, log_path, claim):
     the path would escape `log_path`. That is the caller's to supply -- it
     was `conf.LOG_PATH`, the one thing in this module that read configuration (#139).
     """
-    host = getattr(terminal, "host", None)
-    prefix = build_log_prefix(
-        Path(log_path).expanduser(),
-        getattr(host, "group", "") or "",
-        getattr(host, "name", "") or "",
-        getattr(host, "user", "") or "",
-        time.strftime("%Y%m%d"),
-    )
+    prefix = session_prefix(getattr(terminal, "host", None), log_path)
     if prefix is None:
         return None
     prefix.parent.mkdir(parents=True, exist_ok=True)

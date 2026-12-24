@@ -2,7 +2,8 @@
 
 The server tree's menu offers an SSH host's files. Open in File Manager reaches the
 application GIO names for folders, or a file manager on PATH, and never a browser. Mount with
-SSHFS mounts a host under ~/mnt, and Unmount SSHFS unmounts it.
+SSHFS mounts a host under ~/mnt, and Unmount SSHFS unmounts it. Open Log Folder opens the folder
+a host's session logs go in (#591), in the same file manager, and is tested here with them.
 
 The decisions are tested in tests/test_remotefiles.py. Here GCM's side runs, first with the
 toolkit stubbed, then against real GTK and GIO, and real sshfs mounts through a real ssh and
@@ -27,6 +28,7 @@ import sys
 import time
 import types
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -68,9 +70,10 @@ def test_the_menu_item_fake_matches_real_gtk():
 
 def offered(wmain, host):
     """Which of Open in File Manager, Mount with SSHFS and Unmount SSHFS the tree's menu
-    shows for `host`."""
+    shows for `host`. Open Log Folder's item is in the menu too, as prepare_files_items
+    sets it (#591)."""
     menu = wmain.popupMenuFolder = types.SimpleNamespace(
-        mnuOpenFiles=Item(), mnuMount=Item(), mnuUnmount=Item()
+        mnuOpenFiles=Item(), mnuMount=Item(), mnuUnmount=Item(), mnuOpenLogs=Item()
     )
     wmain.prepare_files_items(host)
     return menu.mnuOpenFiles.visible, menu.mnuMount.visible, menu.mnuUnmount.visible
@@ -1946,6 +1949,248 @@ def test_a_double_click_shows_or_hides_the_server_pane_on_the_divider_alone(
     assert toggled == [False, True] and wmain.row_activated is False
 
 
+# -- Open Log Folder (#591) ---------------------------------------------------------------
+
+# What the second message adds to the first, for a host that is not logged, as the code gives
+# it to `_()`.
+LOG_TIP = "To log this host's sessions, edit it and tick “Enable Logging” on its Terminal tab."
+
+SHOWN_OR_HIDDEN = pytest.mark.parametrize("before", [True, False], ids=["was shown", "was hidden"])
+
+
+def log_item(wmain: Any, host: Any, before: bool) -> bool:
+    """Whether the tree's menu shows Open Log Folder for `host`, its item having been `before`.
+
+    One menu serves every row, so each right-click sets the item again, from where the row
+    before it left it."""
+    offered(wmain, host)
+    wmain.popupMenuFolder.mnuOpenLogs.visible = before
+    wmain.prepare_files_items(host)
+    shown: bool = wmain.popupMenuFolder.mnuOpenLogs.visible
+    return shown
+
+
+@SHOWN_OR_HIDDEN
+@pytest.mark.parametrize(
+    "changes",
+    [
+        pytest.param({}, id="ssh"),
+        pytest.param({"host": ""}, id="ssh with no address"),
+        *(
+            pytest.param({"type": kind}, id=kind)
+            for kind in ("telnet", "rdp", "command", "local", "vnc")
+        ),
+    ],
+)
+def test_a_host_whose_tab_is_a_terminal_is_offered_its_log_folder(
+    app_module: Any, monkeypatch: pytest.MonkeyPatch, changes: dict[str, str], before: bool
+) -> None:
+    """Every type that opens in a terminal, and so can be logged. A VNC host does where
+    gtk-vnc is missing, as its command then runs in one."""
+    monkeypatch.setattr(app_module, "TYPE_PAGES", {})
+    mount_table(app_module, monkeypatch)
+    host = make_host(app_module)
+    for name, value in changes.items():
+        setattr(host, name, value)
+    wmain, _iter = make_wmain_with_host(app_module, host)
+
+    assert log_item(wmain, host, before) is True
+
+
+@SHOWN_OR_HIDDEN
+@pytest.mark.parametrize(
+    ("kind", "pages"),
+    [("web", {}), ("vnc", {"vnc": object})],
+    ids=["web", "vnc drawn by gtk-vnc"],
+)
+def test_a_host_with_no_terminal_is_not_offered_its_log_folder(
+    app_module: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    pages: dict[str, object],
+    before: bool,
+) -> None:
+    """A web host opens no tab, and one that gtk-vnc draws is not a terminal: neither is logged."""
+    monkeypatch.setattr(app_module, "TYPE_PAGES", pages)
+    mount_table(app_module, monkeypatch)
+    host = make_host(app_module)
+    host.type = kind
+    wmain, _iter = make_wmain_with_host(app_module, host)
+
+    assert log_item(wmain, host, before) is False
+
+
+@SHOWN_OR_HIDDEN
+def test_a_folder_or_blank_space_is_not_offered_the_log_folder(
+    app_module: Any, monkeypatch: pytest.MonkeyPatch, before: bool
+) -> None:
+    host = make_host(app_module)
+    wmain, _iter = make_wmain_with_host(app_module, host)
+
+    assert log_item(wmain, None, before) is False
+
+
+def logs_of(
+    app_module: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    has_child: bool = False,
+    **changes: Any,
+) -> tuple[Any, Path, list[tuple[str, str]], list[str]]:
+    """GCM with a host selected, `changes` set on it, whose logs go under tmp_path / "logs".
+
+    What comes back is the window, the folder the host's sessions write in, what GCM says,
+    and what it opens, as the file manager is given it. `has_child` selects a folder's row."""
+    monkeypatch.setattr(app_module.conf, "LOG_PATH", str(tmp_path / "logs"))
+    shown = said(app_module, monkeypatch)
+    opened = opening(app_module, monkeypatch)
+    host = make_host(app_module)
+    for name, value in changes.items():
+        setattr(host, name, value)
+    wmain, _iter = make_wmain_with_host(app_module, host, has_child=has_child)
+    return wmain, tmp_path / "logs" / "ops" / "prod" / "router", shown, opened
+
+
+def test_open_log_folder_opens_the_folder_the_hosts_sessions_log_in(
+    app_module: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    wmain, folder, shown, opened = logs_of(app_module, monkeypatch, tmp_path)
+    folder.mkdir(parents=True)
+
+    wmain.open_selected_logs()
+
+    assert opened == ["file://" + str(folder).replace(" ", "%20")]
+    assert shown == []
+
+
+def test_open_log_folder_opens_the_folder_a_session_wrote_in(
+    app_module: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Not a folder worked out twice: one of the session's own files, chosen as a tab's is,
+    is in the folder that is opened."""
+    wmain, _folder, shown, opened = logs_of(app_module, monkeypatch, tmp_path)
+    host = wmain.get_selected_host()
+    log = Path(app_module.session_file_for(types.SimpleNamespace(host=host), ".log"))
+
+    wmain.open_selected_logs()
+
+    assert log.is_file()
+    assert opened == ["file://" + str(log.parent).replace(" ", "%20")]
+    assert shown == []
+
+
+@pytest.mark.parametrize(
+    ("log", "tip"),
+    [(True, ""), (False, "\n\n" + LOG_TIP)],
+    ids=["logging on", "logging off, so the tip"],
+)
+def test_a_folder_that_is_not_there_is_named_and_not_made(
+    app_module: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, log: bool, tip: str
+) -> None:
+    """One message, the tip after a blank line and only where the host's Enable Logging is
+    off: a host that is logged has no folder before its first session, or once it was
+    renamed or moved, and is not told to tick a box that is ticked."""
+    wmain, folder, shown, opened = logs_of(app_module, monkeypatch, tmp_path, log=log)
+
+    wmain.open_selected_logs()
+
+    assert shown == [("info", f"There are no logs in {folder} yet." + tip)]
+    assert opened == []
+    assert not (tmp_path / "logs").exists()
+
+
+@pytest.mark.parametrize(
+    "blocked",
+    [("logs", "ops"), ("logs", "ops", "prod", "router")],
+    ids=["below a file", "a file of its name"],
+)
+def test_a_file_where_the_folder_would_be_is_no_folder(
+    app_module: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, blocked: tuple[str, ...]
+) -> None:
+    wmain, folder, shown, opened = logs_of(app_module, monkeypatch, tmp_path, log=True)
+    in_the_way = tmp_path.joinpath(*blocked)
+    in_the_way.parent.mkdir(parents=True, exist_ok=True)
+    in_the_way.write_text("not a folder")
+
+    wmain.open_selected_logs()
+
+    assert shown == [("info", f"There are no logs in {folder} yet.")]
+    assert opened == []
+    assert in_the_way.read_text() == "not a folder"
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or os.geteuid() == 0,
+    reason="a folder's mode bits are POSIX behaviour, and root is not bound by them",
+)
+def test_a_folder_gcm_cannot_look_into_is_given_to_the_file_manager(
+    app_module: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Below a folder it may not enter, GCM cannot tell whether there is one, so it does not say
+    there is none. Measured, `Path.is_dir()` raises PermissionError there on Python 3.12 and
+    answers False on 3.14, where `stat` raises on both."""
+    wmain, folder, shown, opened = logs_of(app_module, monkeypatch, tmp_path, log=False)
+    folder.mkdir(parents=True)
+    closed = tmp_path / "logs" / "ops"
+    closed.chmod(0)
+    try:
+        wmain.open_selected_logs()
+    finally:
+        closed.chmod(0o700)
+
+    assert opened == ["file://" + str(folder).replace(" ", "%20")]
+    assert shown == []
+
+
+def test_a_host_whose_logs_would_leave_the_log_folder_is_refused_as_a_session_is(
+    app_module: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The message a session shows for it, the log folder under it, and nothing opened."""
+    monkeypatch.setattr(app_module.logpaths, "sanitize_log_name", lambda title: title)
+    wmain, _folder, shown, opened = logs_of(
+        app_module, monkeypatch, tmp_path, group="", name="../escaped"
+    )
+
+    wmain.open_selected_logs()
+
+    assert shown == [("error", f"Invalid log path\n{tmp_path / 'logs'}")]
+    assert opened == []
+
+
+@pytest.mark.parametrize(
+    ("kind", "pages"),
+    [("web", {}), ("vnc", {"vnc": object})],
+    ids=["web", "vnc drawn by gtk-vnc"],
+)
+def test_a_host_with_no_terminal_has_no_log_folder_to_open(
+    app_module: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    kind: str,
+    pages: dict[str, object],
+) -> None:
+    """The Servers menu cannot hide the item for the host selected, so it does nothing,
+    as its neighbours do. With a folder there, so that an open would show."""
+    monkeypatch.setattr(app_module, "TYPE_PAGES", pages)
+    wmain, folder, shown, opened = logs_of(app_module, monkeypatch, tmp_path, type=kind)
+    folder.mkdir(parents=True)
+
+    wmain.open_selected_logs()
+
+    assert opened == [] and shown == []
+
+
+def test_a_folders_row_has_no_log_folder_to_open(
+    app_module: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    wmain, folder, shown, opened = logs_of(app_module, monkeypatch, tmp_path, has_child=True)
+    folder.mkdir(parents=True)
+
+    wmain.open_selected_logs()
+
+    assert opened == [] and shown == []
+
+
 # -- against real GTK, GIO, sshfs and sshd ------------------------------------------------
 
 _SCRIPT = r'''
@@ -2059,7 +2304,11 @@ if scenario == "the-tree-menu":
         _, x, y = w.treeServers.get_bin_window().get_origin()
         if name is None:
             last = w.treeServers.get_cell_area(rows[-1][1], column)
-            return x + last.x + last.width // 2, y + last.y + last.height + 40
+            # In the part of the pane in sight, as for a row below: a column is as wide as
+            # its widest row, and once one is renamed to a long name that is past the pane's
+            # edge, where the click would miss the tree.
+            middle = min(last.x + last.width // 2, w.treeServers.get_allocated_width() // 2)
+            return x + middle, y + last.y + last.height + 40
         found = [path for row, path in rows if row == name]
         assert found, [row for row, path in rows]
         area = w.treeServers.get_cell_area(found[0], column)
@@ -2315,6 +2564,51 @@ if scenario == "the-tree-menu":
     w.menubar.deactivate()
     assert until(lambda: not listed.get_visible())
     assert shown == [], shown
+
+    # Open Log Folder (#591), last: the steps above compare each whole `opened` and `shown`.
+    from gi.repository import Gio
+
+    opened.clear()
+    shown.clear()
+    logs = app.conf.LOG_PATH = os.path.join(scratch, "logs")
+    tip = "To log this host's sessions, edit it and tick “Enable Logging” on its Terminal tab."
+
+    # A host's row offers it, whichever its type, and a folder and the space below the rows
+    # do not. Each row after one that left the item the other way, so that a menu left as
+    # that one was shows.
+    for name, wanted in (("Lab", False), ("switch", True), (None, False), ("box renamed", True)):
+        right_click(name)
+        assert menu.mnuOpenLogs.get_visible() is wanted, (name, menu.mnuOpenLogs.get_visible())
+        dismiss()
+
+    # The ssh host, renamed above, with a log in its folder: the folder is opened, its space
+    # quoted in the address.
+    box_logs = os.path.join(logs, "Lab", "box renamed")
+    os.makedirs(box_logs)
+    with open(os.path.join(box_logs, "eric-20260101-001.log"), "w") as session:
+        session.write("a session\n")
+    right_click("box renamed")
+    choose(menu.mnuOpenLogs)
+    [address] = opened
+    assert address.startswith("file:///") and address.endswith("/Lab/box%20renamed"), address
+    assert Gio.File.new_for_uri(address).get_path() == box_logs, address
+    assert shown == [], shown
+
+    # The telnet host, which has no folder: GCM names it, with the tip, as the host is not
+    # logged, and makes none.
+    right_click("switch")
+    choose(menu.mnuOpenLogs)
+    switch_logs = os.path.join(logs, "Lab", "switch")
+    assert shown == [f"There are no logs in {switch_logs} yet.\n\n{tip}"], shown
+    assert not os.path.exists(switch_logs) and opened == [address], opened
+
+    # The Servers menu opens the folder of the host selected in the tree.
+    click(1, *row_point("box renamed"))
+    assert until(lambda: getattr(w.get_selected_host(), "name", None) == "box renamed")
+    pump(0.3)
+    from_servers_menu("Open Log Folder")
+    assert opened == [address, address], opened
+    assert len(shown) == 1, shown
 
 elif scenario == "the-mounted-tab":
     from gi.repository import Gio
