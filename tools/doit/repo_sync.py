@@ -41,6 +41,7 @@ from tools.doit.repo_settings_file import (
 )
 
 _REPO = "repos/{owner}/{repo}"
+_FORK_PR_APPROVAL = f"{_REPO}/actions/permissions/fork-pr-contributor-approval"
 SAME = "same"
 DIFFERENT = "different"
 UNKNOWN = "unknown"
@@ -202,6 +203,15 @@ def _pages_findings(settings: RepoSettings) -> list[Finding]:
     return compare(settings.pages, source, "pages")
 
 
+def _actions_findings(settings: RepoSettings) -> list[Finding]:
+    if not settings.actions:
+        return []
+    reply = _get(_FORK_PR_APPROVAL)
+    # ``{}`` rather than ``None``, so an unknown finding names the key, not only the table.
+    live = {"fork_pr_approval": reply.get("approval_policy")} if isinstance(reply, dict) else {}
+    return compare(settings.actions, live, "actions")
+
+
 def _covers_default_branch(ruleset: dict[str, Any]) -> bool:
     include = (ruleset.get("conditions") or {}).get("ref_name", {}).get("include", [])
     return "~DEFAULT_BRANCH" in include
@@ -309,6 +319,7 @@ def check_repo_settings(settings: RepoSettings, *, root: Path, console: Console)
         findings += _security_findings(settings, repo)
         findings += _code_scanning_findings(settings)
         findings += _pages_findings(settings)
+        findings += _actions_findings(settings)
         findings += _ruleset_findings(settings)
         label_findings, extra_labels = _label_findings(root, console)
         findings += label_findings
@@ -584,8 +595,20 @@ def _sync_pages(settings: RepoSettings, *, dry_run: bool, console: Console) -> b
     return True
 
 
+def _sync_actions(settings: RepoSettings, *, dry_run: bool, console: Console) -> bool:
+    """Step 5: ``PUT`` the approval policy for workflows from fork pull requests."""
+    if "fork_pr_approval" not in settings.actions:
+        return True
+    body = {"approval_policy": settings.actions["fork_pr_approval"]}
+    result = _send("PUT", _FORK_PR_APPROVAL, body, dry_run=dry_run, console=console)
+    if _failed(result) and not _warn_unavailable("fork pull request approval", result, console):
+        _report_failure("PUT fork pull request approval", result, console)
+        return False
+    return True
+
+
 def _sync_rulesets(settings: RepoSettings, *, dry_run: bool, console: Console) -> bool:
-    """Step 5: ``PUT`` the matching ruleset keeping its live name, or ``POST`` a new one."""
+    """Step 6: ``PUT`` the matching ruleset keeping its live name, or ``POST`` a new one."""
     if not settings.rulesets:
         return True
     try:
@@ -614,8 +637,8 @@ def _sync_rulesets(settings: RepoSettings, *, dry_run: bool, console: Console) -
 def sync_repo_settings(settings: RepoSettings, *, dry_run: bool, console: Console) -> int:
     """Apply *settings* to the live repository and return the exit code.
 
-    Order, rulesets last: repository, security, CodeQL, Pages, rulesets. Every step
-    runs after an earlier failure. Returns 1 when a required step failed, else 0.
+    Order, rulesets last: repository, security, CodeQL, Pages, actions, rulesets. Every
+    step runs after an earlier failure. Returns 1 when a required step failed, else 0.
     ``dry_run`` makes the same reads and prints each write instead of sending it.
     """
     steps = (
@@ -623,6 +646,7 @@ def sync_repo_settings(settings: RepoSettings, *, dry_run: bool, console: Consol
         _sync_security,
         _sync_code_scanning,
         _sync_pages,
+        _sync_actions,
         _sync_rulesets,
     )
     results = []
@@ -639,8 +663,9 @@ def task_repo_settings_sync() -> dict[str, Any]:
     """Apply ``.github/repo-settings.toml`` to the repository. Needs repo admin.
 
     Sends the repository settings, security features, CodeQL default setup off, the Pages
-    site (only when none exists) and the rulesets, in that order. A key the file leaves
-    out is not sent. Labels and the Actions policy have their own tasks.
+    site (only when none exists), the fork pull request approval policy and the rulesets,
+    in that order. A key the file leaves out is not sent. Labels and the Actions event
+    policy have their own tasks.
 
     Examples:
         doit repo_settings_sync --dry-run

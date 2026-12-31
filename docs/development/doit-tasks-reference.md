@@ -1003,7 +1003,7 @@ doit repo_settings_check --file=custom/repo-settings.toml
 ```
 
 **What it does:**
-- Reads and validates the settings file, then compares each value it names with the repository: the general settings, security features, code scanning, Pages source and rulesets. It also compares `.github/labels.yml` with the labels on GitHub and the derived Actions event policy with the live one.
+- Reads and validates the settings file, then compares each value it names with the repository: the general settings, security features, code scanning, Pages source, fork pull request approval policy and rulesets. It also compares `.github/labels.yml` with the labels on GitHub and the derived Actions event policy with the live one.
 - Prints each value that differs or is unknown, then a count of each state. Labels that exist only on GitHub are listed as information, not as differences.
 - A value GitHub does not return, or an HTTP 403 or 404 on a side endpoint, is unknown and not a difference. Keys the file leaves out are not compared.
 - Exits 0 when nothing differs, and 1 when a value differs, the file is missing or invalid, or a call fails. A missing file is named in the message.
@@ -1026,10 +1026,10 @@ doit repo_settings_sync --file=custom/repo-settings.toml
 ```
 
 **What it does:**
-- Reads and validates the settings file, then sends in this order, rulesets last: `PATCH` of the general settings; the security settings (`PATCH` for secret scanning and push protection, `PUT` or `DELETE` on `automated-security-fixes`); CodeQL default setup off, only when it is configured; the Pages site, only when none exists and its branch does; the rulesets.
+- Reads and validates the settings file, then sends in this order, rulesets last: `PATCH` of the general settings; the security settings (`PATCH` for secret scanning and push protection, `PUT` or `DELETE` on `vulnerability-alerts` for Dependabot alerts, `PUT` or `DELETE` on `automated-security-fixes`); CodeQL default setup off, only when it is configured; the Pages site, only when none exists and its branch does; `PUT` of the fork pull request approval policy; the rulesets.
 - Matches an existing ruleset by name, then by the same target with the default branch in its conditions, and keeps that ruleset's own name.
 - A key the file leaves out is not sent. `visibility`, `private`, `name`, `description` and `homepage` are never sent. `allow_forking` is sent only for an organization.
-- Runs every step after a failed one. HTTP 403, 404 and 422 on the security settings, a missing Pages branch and a 403 from CodeQL warn and do not fail.
+- Runs every step after a failed one. HTTP 403, 404 and 422 on the security settings and the fork pull request approval policy, a missing Pages branch and a 403 from CodeQL warn and do not fail.
 - Exits 0 when no required step failed, and 1 when one did or the file is missing or invalid.
 
 **Options:**

@@ -170,15 +170,31 @@ def test_no_secrets_and_no_expression_in_a_run_script() -> None:
             assert "${{" not in step.get("run", ""), step
 
 
-def test_the_job_is_not_a_required_status_check() -> None:
-    settings = tomllib.loads((ROOT / ".github" / "repo-settings.toml").read_text(encoding="utf-8"))
+def _required_checks(settings: dict[str, Any]) -> set[str]:
     required: set[str] = set()
     for ruleset in settings.get("rulesets", []):
         for rule in ruleset.get("rules", []):
             if rule.get("type") == "required_status_checks":
                 checks = rule["parameters"]["required_status_checks"]
                 required |= {check["context"] for check in checks}
-    assert required, "no required status checks found: the parse is wrong"
+    return required
+
+
+def test_required_checks_are_read_from_the_rulesets() -> None:
+    rule = {
+        "type": "required_status_checks",
+        "parameters": {"required_status_checks": [{"context": "a"}, {"context": "b"}]},
+    }
+    assert _required_checks({"rulesets": [{"rules": [{"type": "deletion"}, rule]}]}) == {"a", "b"}
+    assert _required_checks({}) == set()
+
+
+def test_the_job_is_not_a_required_status_check() -> None:
+    path = ROOT / ".github" / "repo-settings.toml"
+    if not path.is_file():
+        pytest.skip("the settings file was removed")
+    settings = tomllib.loads(path.read_text(encoding="utf-8"))
+    required = _required_checks(settings)
     for job_id, job in _workflow()["jobs"].items():
         assert job_id not in required
         assert job["name"] not in required

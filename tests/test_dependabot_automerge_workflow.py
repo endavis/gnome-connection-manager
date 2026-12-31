@@ -65,6 +65,20 @@ class TestDependabotAutomergeWorkflowExists:
         assert "jobs" in workflow
 
 
+class TestEvaluateJobCondition:
+    """The ``evaluate`` job runs only on dependabot's own pull request events."""
+
+    def test_evaluate_if_requires_all_three_conditions(self) -> None:
+        """Dependabot must have both opened the PR and triggered the event."""
+        workflow = _load_workflow()
+        condition = " ".join(workflow["jobs"]["evaluate"]["if"].split())
+        assert condition == (
+            "github.event_name == 'pull_request_target' && "
+            "github.event.pull_request.user.login == 'dependabot[bot]' && "
+            "github.actor == 'dependabot[bot]'"
+        )
+
+
 class TestEnableAutomergeJobShape:
     """The ``enable-automerge`` job has the expected top-level shape."""
 

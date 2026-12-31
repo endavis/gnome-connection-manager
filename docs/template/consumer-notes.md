@@ -240,6 +240,16 @@ updates, and `doit repo_settings_check` compares it. A key you leave out is not 
 syncing `tools/doit/repo_settings_file.py` and `tools/doit/repo_sync.py`, set the key in your own
 file or leave it out.
 
+### `[actions]` gains `fork_pr_approval`
+
+`.github/repo-settings.toml` accepts an `[actions]` table with `fork_pr_approval` (#1578), which
+says which fork pull request authors need approval before their workflows run. The template's file
+sets `"all_external_contributors"`, so adopting it applies that stricter policy on the next
+`doit repo_settings_sync` or `manage.py repo`. To opt out, remove the key: the live value is left as
+it is, and no earlier value is restored. Sync `tools/doit/repo_settings_file.py` and
+`tools/doit/repo_sync.py` together with the TOML file, because the old reader rejects `[actions]` as
+an unknown table. `pull_request_target` workflows are not covered by this setting.
+
 ### The dangerous-command hook is now an entry file plus a `command_hook/` directory
 
 **Who.** Every project that copies `tools/hooks/ai/block-dangerous-commands.py`.

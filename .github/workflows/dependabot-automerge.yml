@@ -23,6 +23,7 @@ jobs:
     timeout-minutes: 5
     if: >-
       github.event_name == 'pull_request_target' &&
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
       github.actor == 'dependabot[bot]'
     outputs:
       qualifies: ${{ steps.decide.outputs.qualifies }}

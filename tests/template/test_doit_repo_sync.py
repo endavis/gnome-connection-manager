@@ -76,6 +76,7 @@ SETTINGS = RepoSettings(
     security={"secret_scanning": "enabled"},
     code_scanning={"default_setup": "not-configured"},
     pages={"branch": "gh-pages", "path": "/"},
+    actions={"fork_pr_approval": "all_external_contributors"},
     rulesets=(
         {
             "name": "main",
@@ -95,6 +96,9 @@ RULESET_LIVE: dict[str, Any] = {
     "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
     "rules": [{"type": "deletion"}],
 }
+
+
+FORK_APPROVAL = "repos/{owner}/{repo}/actions/permissions/fork-pr-contributor-approval"
 
 
 def _reply(payload: object) -> dict[str, Any]:
@@ -118,6 +122,7 @@ def _wire(mock: MagicMock, overrides: dict[tuple[str, ...], Any] | None = None) 
             [{"id": 1, "name": "main", "target": "branch"}]
         ),
         ("gh", "api", "repos/{owner}/{repo}/rulesets/1"): _reply(RULESET_LIVE),
+        ("gh", "api", FORK_APPROVAL): _reply({"approval_policy": "all_external_contributors"}),
     }
     routes.update(overrides or {})
     mock.register(routes)
@@ -171,11 +176,12 @@ class TestCheck:
                 ("gh", "api", f"{base}/code-scanning/default-setup"): _refused(status),
                 ("gh", "api", f"{base}/pages"): _refused(status),
                 ("gh", "api", f"{base}/rulesets?includes_parents=false"): _refused(status),
+                ("gh", "api", FORK_APPROVAL): _refused(status),
             },
         )
         code, out = _run(tmp_path)
         assert code == 0
-        assert "3 unknown" in out
+        assert "4 unknown" in out
 
     @pytest.mark.parametrize(
         ("reply", "wanted", "code", "needle"),
@@ -279,6 +285,47 @@ class TestCheck:
         assert "only-live" in out
 
 
+class TestCheckForkPrApproval:
+    SETTINGS_ONLY = RepoSettings(actions={"fork_pr_approval": "all_external_contributors"})
+
+    @pytest.mark.parametrize(
+        ("live", "code"),
+        [("all_external_contributors", 0), ("first_time_contributors", 1)],
+    )
+    def test_same_and_different(
+        self, mock_subprocess: MagicMock, tmp_path: Path, live: str, code: int
+    ) -> None:
+        _wire(mock_subprocess, {("gh", "api", FORK_APPROVAL): _reply({"approval_policy": live})})
+        result, out = _run(tmp_path, self.SETTINGS_ONLY)
+        assert result == code
+        assert ("different: actions.fork_pr_approval" in out) is bool(code)
+
+    @pytest.mark.parametrize(
+        "reply", [_refused(403), _refused(404), _reply({})], ids=["403", "404", "no-key"]
+    )
+    def test_unreadable_is_unknown(
+        self, mock_subprocess: MagicMock, tmp_path: Path, reply: object
+    ) -> None:
+        _wire(mock_subprocess, {("gh", "api", FORK_APPROVAL): reply})
+        code, out = _run(tmp_path, self.SETTINGS_ONLY)
+        assert code == 0
+        assert "1 unknown" in out
+        assert "unknown: actions.fork_pr_approval" in out
+
+    def test_server_error_exits_one(self, mock_subprocess: MagicMock, tmp_path: Path) -> None:
+        _wire(mock_subprocess, {("gh", "api", FORK_APPROVAL): _refused(500)})
+        code, out = _run(tmp_path, self.SETTINGS_ONLY)
+        assert code == 1
+        assert "fork-pr-contributor-approval failed" in out
+
+    def test_not_requested_without_the_table(
+        self, mock_subprocess: MagicMock, tmp_path: Path
+    ) -> None:
+        _wire(mock_subprocess)
+        _run(tmp_path, RepoSettings())
+        assert all(FORK_APPROVAL not in call.args[0] for call in mock_subprocess.call_args_list)
+
+
 def test_task_is_discovered_and_read_only() -> None:
     task = discover_tasks()["task_repo_settings_check"]()
     assert task["verbosity"] == 2
@@ -300,6 +347,7 @@ SYNC_SETTINGS = RepoSettings(
     },
     code_scanning={"default_setup": "not-configured"},
     pages={"branch": "gh-pages", "path": "/"},
+    actions={"fork_pr_approval": "all_external_contributors"},
     rulesets=(
         {
             "name": "main",
@@ -358,6 +406,7 @@ class TestSyncOrderAndBodies:
             ("DELETE", f"{R}/automated-security-fixes"),
             ("PATCH", f"{R}/code-scanning/default-setup"),
             ("POST", f"{R}/pages"),
+            ("PUT", FORK_APPROVAL),
             ("POST", f"{R}/rulesets"),
         ]
         assert writes[0][2] == {"has_issues": True, "has_wiki": False}
@@ -369,6 +418,7 @@ class TestSyncOrderAndBodies:
         }
         assert writes[3][2] == {"state": "not-configured"}
         assert writes[4][2] == {"source": {"branch": "gh-pages", "path": "/"}}
+        assert writes[5][2] == {"approval_policy": "all_external_contributors"}
 
     def test_dependabot_enabled_sends_put(self, mock_subprocess: MagicMock) -> None:
         _wire_sync(mock_subprocess)
@@ -433,7 +483,7 @@ class TestSyncDryRun:
         code, out = _sync(dry_run=True)
         assert code == 0
         assert _writes(mock_subprocess) == []
-        assert out.count("would send:") == 6
+        assert out.count("would send:") == 7
 
     def test_printed_requests_equal_the_real_requests(self, mock_subprocess: MagicMock) -> None:
         _wire_sync(mock_subprocess)
@@ -611,6 +661,55 @@ class TestSyncSideEffects:
         _wire_sync(mock_subprocess)
         assert _sync(RepoSettings())[0] == 0
         assert _writes(mock_subprocess) == []
+
+
+class TestSyncForkPrApproval:
+    SETTINGS_ONLY = RepoSettings(actions={"fork_pr_approval": "first_time_contributors"})
+    PUT: ClassVar[Write] = (
+        "PUT",
+        FORK_APPROVAL,
+        {"approval_policy": "first_time_contributors"},
+    )
+
+    def test_sends_one_put(self, mock_subprocess: MagicMock) -> None:
+        _wire_sync(mock_subprocess)
+        assert _sync(self.SETTINGS_ONLY)[0] == 0
+        assert _writes(mock_subprocess) == [self.PUT]
+
+    def test_dry_run_prints_and_sends_nothing(self, mock_subprocess: MagicMock) -> None:
+        _wire_sync(mock_subprocess)
+        code, out = _sync(self.SETTINGS_ONLY, dry_run=True)
+        assert code == 0
+        assert _writes(mock_subprocess) == []
+        method, endpoint, body = self.PUT
+        assert f"would send: {method} {endpoint} {json.dumps(body)}" in out
+
+    @pytest.mark.parametrize("status", [403, 404, 422])
+    def test_refusal_warns_and_does_not_fail(self, mock_subprocess: MagicMock, status: int) -> None:
+        _wire_sync(
+            mock_subprocess,
+            {("gh", "api", "--method"): {"returncode": 1, "stderr": f"HTTP {status}"}},
+        )
+        code, out = _sync(self.SETTINGS_ONLY)
+        assert code == 0
+        assert "fork pull request approval: not available for this repository" in out
+
+    def test_server_error_exits_one_and_rulesets_are_still_sent(
+        self, mock_subprocess: MagicMock
+    ) -> None:
+        _wire_sync(
+            mock_subprocess,
+            {
+                ("gh", "api", "--method", "PUT", FORK_APPROVAL): {
+                    "returncode": 1,
+                    "stderr": "HTTP 500",
+                }
+            },
+        )
+        code, out = _sync()
+        assert code == 1
+        assert "PUT fork pull request approval failed" in out
+        assert ("POST", f"{R}/rulesets") in [(m, e) for m, e, _ in _writes(mock_subprocess)]
 
 
 def test_sync_task_is_discovered() -> None:

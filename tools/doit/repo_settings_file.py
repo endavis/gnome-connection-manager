@@ -52,7 +52,16 @@ SECURITY_KEYS: tuple[str, ...] = (
 )
 _SECURITY_VALUES = frozenset({"enabled", "disabled"})
 _PAGES_PATHS = frozenset({"/", "/docs"})
-_TABLES = frozenset({"repository", "security", "code_scanning", "pages", "rulesets"})
+_ACTIONS_VALUES: dict[str, frozenset[str]] = {
+    "fork_pr_approval": frozenset(
+        {
+            "first_time_contributors_new_to_github",
+            "first_time_contributors",
+            "all_external_contributors",
+        }
+    ),
+}
+_TABLES = frozenset({"repository", "security", "code_scanning", "pages", "actions", "rulesets"})
 _RULESET_KEYS = frozenset({"name", "target", "enforcement", "bypass_actors", "conditions", "rules"})
 _NEVER_MANAGED = "belongs to one project and is never managed"
 
@@ -65,6 +74,7 @@ class RepoSettings:
     security: dict[str, str] = field(default_factory=dict)
     code_scanning: dict[str, str] = field(default_factory=dict)
     pages: dict[str, str] = field(default_factory=dict)
+    actions: dict[str, str] = field(default_factory=dict)
     rulesets: tuple[dict[str, Any], ...] = ()
 
 
@@ -162,6 +172,7 @@ def load_repo_settings(path: Path) -> RepoSettings:
     security = _table(data, "security", errors)
     code_scanning = _table(data, "code_scanning", errors)
     pages = _table(data, "pages", errors)
+    actions = _table(data, "actions", errors)
 
     _check_repository(repository, errors)
     _check_choice(security, "security", dict.fromkeys(SECURITY_KEYS, _SECURITY_VALUES), errors)
@@ -177,6 +188,7 @@ def load_repo_settings(path: Path) -> RepoSettings:
                 errors.append("[pages].path must be one of: /, /docs")
         else:
             errors.append(f"[pages].{key} is not a known setting")
+    _check_choice(actions, "actions", _ACTIONS_VALUES, errors)
     rulesets = _check_rulesets(data.get("rulesets"), errors)
 
     if errors:
@@ -186,5 +198,6 @@ def load_repo_settings(path: Path) -> RepoSettings:
         security=security,
         code_scanning=code_scanning,
         pages=pages,
+        actions=actions,
         rulesets=rulesets,
     )
