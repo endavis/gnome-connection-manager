@@ -94,10 +94,10 @@ read when the file changes.
 
 What else it settles:
 
-- **Four exclusions never matched.** Each is written against the template's own path, where the
-  package is `package_name`, and `three_way.classify` matches it against the configured path, in
-  `src/gnome_connection_manager/`, so the check still lists those files
-  (endavis/pyproject-template#1517). `is_excluded` tries both paths.
+- **An exclusion is tried against two paths.** Four are written against the template's own path,
+  where the package is `package_name`, and the configured path is in
+  `src/gnome_connection_manager/`. `is_excluded` tries both, and so does `three_way.classify` since
+  the sync of #720: before, it listed those four files (endavis/pyproject-template#1517).
 - **The values come from GCM's files, bar one.** The name, description, first author and repository
   URL in `pyproject.toml`, and the project name that `mkdocs.yml` holds, replace the template's
   placeholders in the copy. Change one of them, and run the task. The contact address is

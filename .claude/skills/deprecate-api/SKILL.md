@@ -40,7 +40,7 @@ def old_name(...):
     return new_name(...)
 ```
 
-Worked example, verified against this project's own `src/package_name/core.py`:
+Worked example (it is self-contained; the skill's test runs it):
 
 ```python
 import warnings
@@ -103,9 +103,8 @@ def test_greet_warns() -> None:
 That failure is the only thing standing between a silent regression and a released library that no
 longer warns anyone.
 
-Add these tests to the module's existing test file when one exists — `greet`'s tests already live in
-`tests/test_core.py`, which is already listed in `pytest_add_cli_args_test_selection` under
-`[tool.mutmut]` in `pyproject.toml`. A new test file that imports the package must be added to that
+Add these tests to the module's existing test file when one exists; that file is already listed in
+`pytest_add_cli_args_test_selection` under `[tool.mutmut]` in `pyproject.toml`. A new test file that imports the package must be added to that
 same list, or `tests/test_mutmut_config.py::test_every_test_of_the_package_is_selected` fails and takes
 `doit code_check` down with it — see the "### Which Tests Run" section of
 `docs/development/ci-cd-testing.md`.

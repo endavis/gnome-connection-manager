@@ -98,6 +98,16 @@ def _map_to_project(rel_path: Path, package: str | None) -> Path:
     return rel_path
 
 
+def _map_to_upstream(rel_path: Path, package: str | None) -> Path:
+    """Map ``src/<package>/*`` back to ``src/package_name/*``; other paths are unchanged.
+
+    The inverse of :func:`_map_to_project`, for trees :func:`prepare_trees` configured.
+    """
+    if package and len(rel_path.parts) >= 2 and rel_path.parts[:2] == ("src", package):
+        return Path("src", "package_name", *rel_path.parts[2:])
+    return rel_path
+
+
 @dataclass(frozen=True)
 class _Candidate:
     """A removed (or renamed) template path, before it is matched to the project."""
@@ -166,8 +176,10 @@ class Group(Enum):
 class GroupedFile:
     """One reported file.
 
-    ``path`` is the project-relative path, ``upstream_path`` the path in the template
-    trees (``src/package_name/...``), ``old_path`` the template path a rename came from.
+    ``path`` is the project-relative path, ``upstream_path`` the template's own path
+    (``src/package_name/...``), ``tree_path`` the path in the trees given to
+    :func:`classify` (``src/<package>/...`` once :func:`prepare_trees` configured them),
+    ``old_path`` the template path a rename came from.
     """
 
     path: Path
@@ -175,6 +187,7 @@ class GroupedFile:
     group: Group
     detail: str = ""
     old_path: Path | None = None
+    tree_path: Path | None = None
 
 
 @dataclass
@@ -394,19 +407,23 @@ def classify(
     ) -> None:
         if binary:
             detail = f"{detail} (binary)" if detail else "(binary)"
+        upstream = _map_to_upstream(Path(rel), package)
         item = GroupedFile(
             path=project_path(rel),
-            upstream_path=Path(rel),
+            upstream_path=upstream,
             group=group,
             detail=detail,
-            old_path=Path(old_path) if old_path else None,
+            old_path=_map_to_upstream(Path(old_path), package) if old_path else None,
+            tree_path=Path(rel),
         )
         project_file = project_root / item.path
         active = excludes
         if project_file.exists():
             active = [pat for pat in excludes if pat not in SUITE_ONLY_EXCLUDES]
-        if any(fnmatch.fnmatch(rel, pat) for pat in active):
-            result.excluded.append(Path(rel))
+        # A pattern may name the template's path or the project's (the old workaround).
+        names = (upstream.as_posix(), rel)
+        if any(fnmatch.fnmatch(name, pat) for pat in active for name in names):
+            result.excluded.append(upstream)
         else:
             result.groups[group].append(item)
 
@@ -686,8 +703,9 @@ def print_three_way(
     both = result.files(Group.BOTH)
     if both:
         sample = both[0]
-        old_file = _display(old_root / sample.upstream_path, project_root)
-        new_file = _display(new_root / sample.upstream_path, project_root)
+        tree_path = sample.tree_path or sample.upstream_path
+        old_file = _display(old_root / tree_path, project_root)
+        new_file = _display(new_root / tree_path, project_root)
         project_file = sample.path.as_posix()
         print("\nTo see one file that changed on both sides:")
         print(f"  diff {old_file} {new_file}")

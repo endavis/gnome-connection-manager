@@ -24,6 +24,60 @@ if TYPE_CHECKING:
 # folder goes on the path here, for them (#324).
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+# Mutation memory limit (#1553). A mutant can turn a loop into one that never ends
+# and keeps allocating. mutmut limits a mutant's CPU time, not its memory, so one
+# such mutant used up the memory of a CI runner and of a developer machine. The
+# limit is set here, once per test process, because every mutant is tested in a
+# process that loads this file, whichever process isolation mutmut uses. A mutant
+# that hits the limit fails with MemoryError, which counts as killed.
+MUTATION_MEMORY_LIMIT_ENV = "MUTATION_MEMORY_LIMIT_MB"
+MUTATION_MEMORY_LIMIT_DEFAULT_MB = 2048
+
+
+def _mutation_memory_limit_mb() -> int:
+    """Return the limit in megabytes from the environment, 0 for no limit."""
+    raw = os.environ.get(MUTATION_MEMORY_LIMIT_ENV, "").strip()
+    if not raw:
+        return MUTATION_MEMORY_LIMIT_DEFAULT_MB
+    try:
+        megabytes = int(raw)
+    except ValueError:
+        megabytes = -1
+    if megabytes < 0:
+        raise pytest.UsageError(
+            f"{MUTATION_MEMORY_LIMIT_ENV}={raw!r} is not valid: use a whole number of "
+            "megabytes, or 0 for no limit"
+        )
+    return megabytes
+
+
+def _limit_memory() -> None:
+    """Limit the address space of this process, never loosening a limit already set."""
+    megabytes = _mutation_memory_limit_mb()
+    try:
+        import resource  # absent on Windows
+    except ImportError:
+        return
+    if not megabytes:
+        return
+    limit = megabytes * 1024**2
+    try:
+        soft, hard = resource.getrlimit(resource.RLIMIT_AS)
+        # The soft limit never exceeds the hard one, so a soft limit above `limit`
+        # is the only case that needs lowering, and `limit` is then below the hard one.
+        if soft == resource.RLIM_INFINITY or soft > limit:
+            resource.setrlimit(resource.RLIMIT_AS, (limit, hard))
+    except (ValueError, OSError):
+        # macOS may refuse RLIMIT_AS. A run without the limit is the run as it was.
+        return
+
+
+# mutmut is in sys.modules in every process that tests a mutant, and in none of a
+# plain pytest run: this file loads before any test can import it.
+if "mutmut" in sys.modules:
+    _limit_memory()
+
+
 # --- private display for the tests that drive real GTK -------------------------------
 #
 # A handful of tests deliberately spawn real Gtk/Vte windows and let them settle for a

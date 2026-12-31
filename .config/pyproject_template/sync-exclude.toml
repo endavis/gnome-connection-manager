@@ -4,9 +4,7 @@
 # tests/test_template_record.py holds the two to the tree, and docs/design/template-sync.md has
 # the order of a sync. Hand-managed: a sync leaves this file alone, and only
 # `manage.py cleanup` adds to it, the paths it deletes. Patterns are matched with fnmatch
-# against the template's own paths, so `*` matches `/` too. The three-way check matches them
-# against src/gnome_connection_manager/ instead, so it still lists the four files excluded
-# under src/package_name/ (endavis/pyproject-template#1517). `manage.py check --show-excluded`
+# against the template's own paths, so `*` matches `/` too. `manage.py check --show-excluded`
 # lists what they leave out. Decided in #324.
 exclude = [
     # GCM's own, never the template's: its licence is GPL-3.0, where the template's is MIT, and
@@ -68,4 +66,10 @@ exclude = [
     ".github/workflows/repo-settings-check.yml",
     "tests/test_repo_settings_check_workflow.py",
     "tests/test_commitizen_config.py",
+
+    # Tests of what GCM does not have, which would skip or fail here (#720): scripts under
+    # examples/, a version read from a tag, and the template's list of what an sdist holds.
+    "tests/test_examples.py",
+    "tests/test_hatch_version_tag_pattern.py",
+    "tests/test_sdist_contents.py",
 ]

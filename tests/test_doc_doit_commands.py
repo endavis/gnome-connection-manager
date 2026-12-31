@@ -1,7 +1,7 @@
 """Every `doit <name>` a doc tells a reader to run must be a real task (#1373).
 
 The task rename (#1370) left `doit typecheck` and `doit fmt` in
-`docs/deployment/development.md`; nothing noticed because docs are prose. Only
+a deployment page (deleted in #1524); nothing noticed because docs are prose. Only
 command contexts are read -- fenced shell blocks, inline code spans, and
 `uv run doit ...` lines -- so sentences such as "doit is a Python-based build
 tool" are not mistaken for commands.
@@ -51,7 +51,7 @@ DOIT_BUILTINS = frozenset(
 # examples a reader writes in their own dodo.py, so no real task has these names.
 # The architectural-conventions doc names `greet`, `run_app` and `foo` as the
 # wrong tasks an agent might add.
-TUTORIAL_TASKS = frozenset({"run_server", "init_db", "deploy", "greet", "run_app", "foo"})
+TUTORIAL_TASKS = frozenset({"cli_smoke", "greet_name", "greet", "run_app", "foo"})
 
 _EXCLUDED_DOCS = ("docs/decisions/9033-",)
 _SHELL_LANGS = {"", "bash", "sh", "shell", "console"}

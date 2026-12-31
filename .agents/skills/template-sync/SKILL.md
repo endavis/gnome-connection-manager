@@ -257,7 +257,7 @@ doit pre_commit_install
 ls .git/hooks/
 ```
 
-The config declares four hook types. An install that predates `commit-msg` leaves it absent and
+The config declares two hook types, `pre-commit` and `commit-msg`. An install that predates `commit-msg` leaves it absent and
 conventional-commit enforcement silently does not run.
 
 ### Step 8: Validate

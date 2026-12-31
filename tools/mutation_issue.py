@@ -39,6 +39,8 @@ from pathlib import Path
 TITLE = "🧬 Surviving mutants from the weekly mutation run"
 # Both are test gaps for the mutation-triage skill. "timeout" counts as killed.
 TARGET_STATUSES = ("survived", "no tests")
+# The statuses that say a test ran against the mutant and gave a verdict.
+JUDGED_STATUSES = ("killed", "survived", "timeout")
 MAX_BODY_CHARS = 65536
 # Room kept for the closing "and K more" line and the footer.
 _RESERVED_CHARS = 400
@@ -317,12 +319,16 @@ def decide(
 ) -> str:
     """Return ``skip``, ``create``, ``update``, ``close`` or ``none``.
 
-    Survivors named in *accepted* do not keep the issue open.
+    Survivors named in *accepted* do not keep the issue open. A run in which no mutant
+    was judged (all ``not checked``, say) proves nothing, so it never closes the issue
+    (#1518).
     """
     if not results:
         return "skip"
     if any(name not in accepted for name in survivors(results)):
         return "update" if issue is not None else "create"
+    if not any(status in JUDGED_STATUSES for _, status in results):
+        return "skip"
     return "close" if issue is not None else "none"
 
 

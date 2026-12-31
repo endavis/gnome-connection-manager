@@ -137,6 +137,8 @@ The check names are job ids, not workflow names. `ci-complete` runs with
 `require-label` is the Merge Gate. Both workflows run on `pull_request` to
 `main` with no path filter, so the checks always report (#1403).
 
+`mutation-start.yml` (job id `start`) has a path filter, so it does not always report, and it is not a required status check: do not add it to `required_status_checks`, or a pull request that leaves its paths alone would wait for a check that never runs. See [Pull Request Check](ci-cd-testing.md#pull-request-check).
+
 **Automated:** Yes, `doit repo_settings_sync` sends it last.
 The wizard applies it after its last push to `main`, because the rules require
 signed commits and a pull request. An aborted wizard run therefore leaves
@@ -225,6 +227,7 @@ each workflow, its trigger, and required permissions.
 | **Breaking Change Detection** | `breaking-change-detection.yml` | PR (opened, synchronize, edited) | `contents: read`, `issues: write`, `pull-requests: write` |
 | **Benchmark** | `benchmark.yml` | Push to `main`, PR to `main`, `workflow_dispatch` | `contents: read` (per job: `contents: write` on `store`) |
 | **Mutation Testing** | `mutation.yml` | Scheduled (Sunday midnight UTC), `workflow_dispatch` | `contents: read` (per job: `issues: write` on `report`) |
+| **Mutation Start Check** | `mutation-start.yml` | PR to `main` (opened, synchronize, reopened) that changes `src/`, the selected tests, `pyproject.toml` or `uv.lock` | `contents: read` |
 | **Release** | `release.yml` | Tag push (`vX.Y.Z`), `workflow_dispatch` (fails unless run for a `vX.Y.Z` tag) | `contents: read`, `id-token: write` (per job: `contents: write`) |
 | **TestPyPI** | `testpypi.yml` | Tag push (PEP 440 prerelease tags: `v*a[0-9]*`, `v*b[0-9]*`, `v*rc[0-9]*`, `v*.dev[0-9]*`), `workflow_dispatch` | `contents: read`, `id-token: write` |
 | **Repository Settings Check** | `repo-settings-check.yml` | Scheduled (Monday 05:31 UTC), `workflow_dispatch` | `contents: read`, `issues: write` |

@@ -1,20 +1,21 @@
-"""Pinned Claude model IDs must be current and must agree with the docs.
+"""The subagent model is a Claude alias, and any model ID the docs name is current.
 
 A model pin in a *template* is different from a pin in an ordinary repo: every
 project spawned from it inherits the value, and nothing in the update-checking
 machinery looks at model IDs. `CLAUDE_CODE_SUBAGENT_MODEL` sat at
 `claude-sonnet-4-6` for two model generations before anyone noticed (#696).
 
-The pin itself is deliberate — `AI_SETUP.md` records it as a cost/quality
-trade-off, with the `implement-issue` planner overriding it by alias. So these
-tests do not forbid pinning. They make a *stale* pin loud.
+The fix is an alias: `CLAUDE_CODE_SUBAGENT_MODEL` is `sonnet`, which follows
+the current Sonnet, so it cannot go stale (#1559). `AI_SETUP.md` records the
+choice as a cost/quality trade-off, with the `implement-issue` planner
+overriding it by alias too.
 
-Two properties are checked:
+Three properties are checked:
 
-1. **Currency** — every pinned ID is in `CURRENT_MODEL_IDS` below. That list is
-   the single place a model-family change has to be applied; the test failing
-   is how the change surfaces at all.
-2. **Consistency** — `.claude/settings.json` and the `AI_SETUP.md` table quote
+1. **Alias** — the variable is a Claude alias, never a full model ID.
+2. **Currency** — every model ID the scanned files name is in
+   `CURRENT_MODEL_IDS` below, the one place a model-family change is applied.
+3. **Consistency** — `.claude/settings.json` and the `AI_SETUP.md` table quote
    the same ID. This one needs no maintenance and catches the two drifting
    apart, which is how the docs came to describe a value nobody had checked.
 """
@@ -27,6 +28,8 @@ from pathlib import Path
 
 import pytest
 
+from tools.doit.agent_cmd import CLAUDE_ALIASES
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SETTINGS = REPO_ROOT / ".claude" / "settings.json"
 AI_SETUP = REPO_ROOT / "docs" / "development" / "AI_SETUP.md"
@@ -36,9 +39,9 @@ AI_SETUP = REPO_ROOT / "docs" / "development" / "AI_SETUP.md"
 # accepted claude-sonnet-4-6 forever.
 CURRENT_MODEL_IDS = frozenset(
     {
-        "claude-opus-5-5",
-        "claude-sonnet-5-5",
-        "claude-fable-5-1",
+        "claude-opus-5-6",
+        "claude-sonnet-5-6",
+        "claude-fable-5-2",
         "claude-haiku-5-5",
     }
 )
@@ -59,6 +62,14 @@ def _subagent_pin() -> str:
     pin = env.get("CLAUDE_CODE_SUBAGENT_MODEL")
     assert pin, "CLAUDE_CODE_SUBAGENT_MODEL is absent from .claude/settings.json"
     return str(pin)
+
+
+def test_subagent_model_is_an_alias() -> None:
+    """A full ID goes stale; an alias follows the current model."""
+    pin = _subagent_pin()
+    assert pin in CLAUDE_ALIASES, (
+        f"CLAUDE_CODE_SUBAGENT_MODEL is {pin!r}; use one of {sorted(CLAUDE_ALIASES)}"
+    )
 
 
 @pytest.mark.parametrize("path", _SCANNED, ids=lambda p: p.name)
@@ -96,4 +107,4 @@ def test_the_scanner_actually_finds_model_ids() -> None:
     vacuously — the same silent-success shape the pin itself had.
     """
     total = sum(len(_MODEL_RE.findall(p.read_text(encoding="utf-8"))) for p in _SCANNED)
-    assert total >= 3, f"expected the scanned files to name model IDs, found {total}"
+    assert total >= 1, f"expected the scanned files to name model IDs, found {total}"

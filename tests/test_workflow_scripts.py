@@ -6,7 +6,7 @@ steps (with a fake ``gh`` on ``PATH``), the ``breaking-change-detection.yml`` gr
 (against a scratch git repository) and its comment script (with a mocked ``github``).
 Structural tests cover the pins and the SBOM step.
 
-Reads only ``.github/`` and scratch directories, so it ships downstream.
+Reads only ``.github/``, ``pyproject.toml`` and scratch directories, so it ships downstream.
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import sys
 import textwrap
+import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -457,6 +458,15 @@ def test_griffe_comes_from_the_lock_file_not_an_unpinned_pip_install() -> None:
     runs = "\n".join(str(s.get("run", "")) for s in steps)
     assert "pip install" not in runs
     assert "uv sync --frozen" in runs
+
+
+def test_the_dev_extra_declares_griffe_directly() -> None:
+    # The workflow runs `griffe check`. mkdocstrings-python 2.0.3 and later depend on
+    # griffelib, which ships no `griffe` command, so the CLI must not rely on them (#1513).
+    pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    dev = pyproject["project"]["optional-dependencies"]["dev"]
+    names = {re.split(r"[\s\[<>=!~;]", dep, maxsplit=1)[0].lower() for dep in dev}
+    assert "griffe" in names
 
 
 def test_the_report_step_is_skipped_when_griffe_crashed() -> None:

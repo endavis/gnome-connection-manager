@@ -22,8 +22,10 @@ permissions:
   security-events: write
   actions: read
 
+# One lane per pull request, keyed on its number: head_ref is only a branch name,
+# so two forks' PRs from same-named branches would cancel each other (#1522).
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:

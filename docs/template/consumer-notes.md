@@ -148,6 +148,90 @@ where an implicit trust assumption should not be extended. See
 
 ## Needs a one-off action
 
+### `[tool.hatch.version] tag-pattern` accepts `v` tags only
+
+The template's pattern was `^(?:v|d)(?P<version>.+)$`; it is now `^v(?P<version>.+)$`, matching
+commitizen's `tag_format = "v$version"` (#1526). Nothing in the release flow makes a `d` tag. If
+your project does use `d` tags, keep your own pattern in `pyproject.toml` when you adopt the
+change; the shipped tag-pattern test then fails, so change or drop that test too. A
+project with another `tag_format` sets the pattern to match it. A project with a static version has
+no `[tool.hatch.version]` and needs nothing.
+
+### The source distribution holds the package, not the repository
+
+`pyproject.toml` gains `[tool.hatch.build.targets.sdist]` with an anchored include list: the
+package, `README.md`, `LICENSE`, `CHANGELOG.md` and `pyproject.toml`, and no tests (#1525). Before,
+hatchling packed nearly every tracked file, about 500, into the sdist. The generated
+`_version.py` is still included, and a test builds the sdist and checks its contents.
+After syncing `pyproject.toml`, keep your package name in the list. A project whose sdist needs more
+files, such as its tests or a data directory outside the package, adds them to `include`, with a
+leading `/` so a nested file of the same name does not match.
+
+### `package_wheel_check` checks the version and the data files
+
+`doit package_wheel_check` now fails when a tracked non-Python file under the package is missing
+from the wheel, and takes `--expect-version` to compare the wheel's version with a release tag
+(#1531). `release.yml` and `testpypi.yml` pass the tag. A project that syncs `tools/doit/build.py`
+may see `data file missing from wheel` for a file its build leaves out, such as one excluded by its
+hatch settings: add it to the wheel, or untrack it. Outside a git checkout the data check is skipped
+with a note. A project that syncs only the workflows without `build.py` gets an unknown-option error,
+so adopt `tools/doit/build.py` with them.
+
+### Doc pages are checked for the project's own commands and imports
+
+**Who.** Any project that adopts `tests/test_doc_commands_and_imports.py` (with `tests/doc_scan.py`).
+
+**What changed.** The new test reads the code blocks of `README.md` and `docs/**/*.md` (not `docs/template/` or `docs/decisions/`). A shell line that runs a `[project.scripts]` entry must use a command the click group has, and a `from <package> import ...` or `import <package>` in a Python block must resolve (#1534). Before this, a page could keep a command or import the project had lost and stay green.
+
+**What to do.** A synced project whose pages are stale fails until it fixes, marks or deletes them. A block that shows code the reader is meant to write, such as a command or module a guide has them add, takes `<!-- doc-check: hypothetical -->` on the line before its fence; the comment does not show on the site. A marker that covers nothing wrong fails as unneeded, so remove it when the code becomes real. A project that replaced the skeleton must rewrite `docs/usage/`, `docs/examples/` and the pages that import `greet`. An entry point that is not a click group is skipped, with the reason reported.
+
+### The two deployment pages are deleted, and `examples/` is tested
+
+**Who.** Any project that synced before this change.
+
+**What changed.** The two pages in the `deployment` directory of `docs`, `development.md` and
+`production.md`, are deleted (#1524). They ran `-m <package>` and `uvicorn <package>.app:app`, which the template does not
+have, and described deployment material that belongs to your application, not to the template. The
+two pages' accurate parts moved: the Python pinning troubleshooting to
+[Installation](../getting-started/installation.md#wrong-python-in-the-project-environment) and the
+TestPyPI install to [Release Automation](../development/release-and-automation.md#pre-releases-testpypi).
+`examples/cli_usage.py` now calls the real CLI, `docs/usage/basics.md` no longer shows commands the
+CLI lacks, and `tests/test_examples.py` runs every script directly under `examples/`.
+
+**What to do.** A sync reports a removed file and never deletes it, so your project keeps its own
+copy of both pages until you delete them. Delete that `deployment` directory, its `Deployment` entry in
+`mkdocs.yml`, and the two lines in `docs/TABLE_OF_CONTENTS.md` (`doit docs_toc` rewrites it), or
+keep the pages and fix them for your application. Adopt `tests/test_examples.py` with the
+examples. A project that replaced the skeleton modules must replace `examples/`, `docs/examples/`
+and `docs/usage/` too; a stale script now fails that test.
+
+### A second coverage gate covers the package alone
+
+**Who.** Every project that syncs `tools/doit/testing.py`, `tools/package_coverage.py`,
+`.github/workflows/ci.yml` and the `[tool.package_coverage]` table of `pyproject.toml`.
+
+**What changed.** The combined `fail_under` under `[tool.coverage.report]` is unchanged, and still
+covers the package and `tools/`. `doit code_coverage` and the `coverage` job now also run
+`tools/package_coverage.py`, which reports the package alone and fails below
+`[tool.package_coverage] fail_under` (#1527). The combined number is mostly `tools/`, so it could
+pass with no package coverage at all. Details: [CI/CD and testing](../development/ci-cd-testing.md#the-package-gate).
+
+**What fails.** A project whose own package is covered below the threshold fails `doit code_coverage`
+and CI on its next sync, with a message naming the setting. A project that sets none gets the
+script's default.
+
+**What to do.** Either add tests for the package, or set the threshold your project can hold in
+`pyproject.toml`:
+
+```toml
+[tool.package_coverage]
+fail_under = 60
+```
+
+A project that narrowed `[tool.coverage.run] source` to its package now has two gates over the same
+code. Restore `source` to the package and `tools`, so the combined gate covers `tools/` again, and
+keep the package's threshold in `[tool.package_coverage]`.
+
 ### `[security]` gains `vulnerability_alerts`
 
 `.github/repo-settings.toml` accepts `vulnerability_alerts = "enabled"` or `"disabled"` (#1505).
@@ -421,6 +505,38 @@ copy, replace the `mypy` hook's `entry` with `uv run doit code_type_check`.
 
 ## Behaviour you will notice
 
+### The mutation start filter test wants a glob for a selected directory
+
+**Who.** Projects that keep `tests/test_mutation_start_workflow.py` and select directories in `pytest_add_cli_args_test_selection`.
+
+**What changed.** The test wants a selected directory under `paths:` as `<dir>/**`; before, it wanted the entry as written (#1570). It also ignores options and `::` node ids, and accepts an entry that a broader `<dir>/**` covers, unless the filter has a `!` pattern.
+
+**What to do.** In `.github/workflows/mutation-start.yml`, change a bare directory under `paths:` to `<dir>/**`.
+
+### A mutation run limits the memory of each test process
+
+**Who.** Projects that run `doit code_mutate` or the weekly `mutation.yml`, and that merge `tests/conftest.py` by hand.
+
+**What changed.** `tests/conftest.py` limits the address space of a process that tests a mutant to 2 GB (#1553). It acts only when mutmut is running the tests, and never loosens a stricter limit already set. A mutant that allocates without end now fails with `MemoryError` and counts as killed, where it used to use up the memory of the machine. `MUTATION_MEMORY_LIMIT_MB` sets the limit in megabytes and `0` switches it off; any other value that is not a whole number stops the run with an error. Windows has no such limit, and macOS may refuse it. See [CI/CD and Testing](../development/ci-cd-testing.md#memory-limit).
+
+**What to do.** Your own `conftest.py` is not replaced by a sync: add the template's `_limit_memory` block to it by hand. A project that uses numpy or many threads may need a higher value, because the limit counts reserved address space; set `MUTATION_MEMORY_LIMIT_MB` in the environment of `doit code_mutate` and of the `Run mutmut` step.
+
+### A pull request check starts a mutation run
+
+**Who.** Projects that keep `.github/workflows/mutation.yml` and its `[tool.mutmut]` table.
+
+**What changed.** mutmut runs every selected test on its rewritten copy of the package before it checks a mutant, and one test that fails there stops the weekly run, after the merge. Tests that assert a call stack or the caller's frame, the file a warning is attributed to, or the public names of a module do this while the package is correct. `.github/workflows/mutation-start.yml` now runs `tools/mutation_start_check.py` on a pull request that changes `src/`, the selected tests, `pyproject.toml` or `uv.lock` (#1547). The script uses only the mutmut command line, so it needs no package name. It fails when a selected test fails on the rewritten code, and skips when the project has no mutants to test. It is not a required status check. [CI/CD and Testing](../development/ci-cd-testing.md#tests-that-fail-under-mutmut) lists the kinds of test and how to allow for the wrapper.
+
+**What to do.** Take `.github/workflows/mutation-start.yml`, `tools/mutation_start_check.py` and `tests/test_mutation_start_check.py` and `tests/test_mutation_start_workflow.py` together. In the workflow, replace the test paths under `paths:` with your `pytest_add_cli_args_test_selection` entries (a directory as `<dir>/**`) and add your `also_copy` paths; the workflow test fails when one is missing. Fix a test the check reports, or leave it out of the selection. Run `uv run python tools/mutation_start_check.py` to try it locally; remove a `mutants/` directory first.
+
+### Every workflow job has a time limit
+
+**Who.** Projects that keep the template's workflows under `.github/workflows/`, and any that add a workflow of their own.
+
+**What changed.** The jobs that had no `timeout-minutes` now have one (#1520), and `tests/test_workflow_timeouts.py` fails on any job that runs steps without it, in a template workflow or your own. A job that exceeds its limit is cancelled and fails. The limits are in [CI/CD and Testing](../development/ci-cd-testing.md#run-diagnostics): 5 to 15 minutes for API-only and build jobs, 30 for `daily-check`, 60 for `benchmark` and CodeQL `analyze`, and 240 for the mutation `mutate` job.
+
+**What to do.** If your benchmark, mutation, CodeQL or daily-check run takes longer than its limit, raise `timeout-minutes` in your copy of the workflow; for mutation raise the `Run mutmut` step's limit with it. Give a workflow job of your own a `timeout-minutes`, or the new test fails.
+
 ### `check` groups files by who changed them
 
 **Who.** Anyone who runs `manage.py check` before a sync.
@@ -538,9 +654,9 @@ commit message.
 
 **Who.** Any project that syncs `breaking-change-detection.yml`, `release.yml`, `testpypi.yml`, `ci.yml` or `dependabot-blocked-label.yml`.
 
-**What changed.** Breaking-change detection installs griffe from `uv.lock` (`uv sync --frozen --extra dev`, griffe comes with `mkdocstrings[python]`; dependabot's uv updates move it), fails the job with its own message when griffe crashes instead of reporting a breaking change, and on a fork PR writes the result to the job summary when it cannot comment. The publish action is pinned to a commit. The release SBOM lists the package and its runtime dependencies only. `ci.yml` lists a single supported Python once. The blocked-label workflow fails on a real `gh` error (#1459).
+**What changed.** Breaking-change detection installs griffe from `uv.lock` (`uv sync --frozen --extra dev`, `griffe` is a direct `dev` dependency; dependabot's uv updates move it), fails the job with its own message when griffe crashes instead of reporting a breaking change, and on a fork PR writes the result to the job summary when it cannot comment. The publish action is pinned to a commit. The release SBOM lists the package and its runtime dependencies only. `ci.yml` lists a single supported Python once. The blocked-label workflow fails on a real `gh` error (#1459).
 
-**What to do.** If you removed `mkdocstrings` from the dev extra, add griffe to a dependency group so the lock holds it. Nothing else.
+**What to do.** Add `griffe` to the `dev` extra, as this template's `pyproject.toml` does, and run `uv lock`. Newer `mkdocstrings-python` releases depend on `griffelib`, which has no `griffe` command, so the workflow fails with `Failed to spawn: griffe` without it (#1513).
 
 ### The uv cache is uv's default, no longer `tmp/.uv_cache`
 

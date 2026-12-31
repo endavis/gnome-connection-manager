@@ -97,7 +97,7 @@ RULESET_LIVE: dict[str, Any] = {
 }
 
 
-def _reply(payload: Any) -> dict[str, Any]:  # noqa: ANN401  # a JSON reply of any shape
+def _reply(payload: object) -> dict[str, Any]:
     return {"stdout": json.dumps(payload)}
 
 
@@ -191,7 +191,7 @@ class TestCheck:
         self,
         mock_subprocess: MagicMock,
         tmp_path: Path,
-        reply: Any,  # noqa: ANN401  # a mock reply of either shape
+        reply: object,
         wanted: str,
         code: int,
         needle: str,

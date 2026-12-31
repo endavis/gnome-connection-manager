@@ -470,3 +470,29 @@ def test_stale_entries_print_a_warning(tmp_path: Path, capsys: pytest.CaptureFix
     gh = FakeGh()
     assert _run(_write(tmp_path, LISTING), gh, "--accepted", str(_accepted_file(tmp_path))) == 0
     assert "::warning::" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("status", ["not checked", "suspicious", "segfault", "no tests"])
+def test_decide_never_closes_on_a_run_that_judged_no_mutant(status: str) -> None:
+    results = [(f"m{n}", status) for n in range(10)]
+    accepted = frozenset(name for name, _ in results)
+
+    assert decide(results, 7, accepted) != "close"
+    assert decide(results, None, accepted) != "none"
+
+
+@pytest.mark.parametrize("status", ["not checked", "suspicious", "segfault"])
+def test_decide_skips_a_run_that_judged_no_mutant(status: str) -> None:
+    results = [(f"m{n}", status) for n in range(10)]
+
+    assert decide(results, 7) == "skip"
+    assert decide(results, None) == "skip"
+
+
+@pytest.mark.parametrize("judged", ["killed", "timeout"])
+def test_decide_still_closes_a_run_that_judged_a_mutant(judged: str) -> None:
+    """A run cut short after one verdict, the rest not checked, is a real run."""
+    results = [("a", judged), *((f"m{n}", "not checked") for n in range(9))]
+
+    assert decide(results, 7) == "close"
+    assert decide(results, None) == "none"

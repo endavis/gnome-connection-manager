@@ -1594,7 +1594,7 @@ doit package_build
 ```
 
 **What it does:**
-- Builds source distribution and wheel
+- Builds source distribution (the package, `README.md`, `LICENSE`, `CHANGELOG.md` and `pyproject.toml`, per `[tool.hatch.build.targets.sdist]`) and wheel
 - Output in `dist/` directory
 
 **Equivalent command:**
@@ -1605,7 +1605,7 @@ uv build
 ### `package_wheel_check`
 
 Install the built wheel into a throwaway venv and smoke-test it, so a packaging regression
-(missing module, broken entry point, missing `py.typed`) fails before it ships. Part of `doit code_check`.
+(missing module, broken entry point, missing `py.typed` or data file, wrong version) fails before it ships. Part of `doit code_check`.
 
 ```bash
 # Build a fresh wheel and check it
@@ -1613,6 +1613,9 @@ doit package_wheel_check
 
 # Check the single *.whl already in dist/ instead of rebuilding
 doit package_wheel_check --dist=dist
+
+# Also require the wheel's version to be the one being released
+doit package_wheel_check --dist=dist --expect-version=v1.2.0-rc.1
 ```
 
 **What it does:**
@@ -1620,6 +1623,10 @@ doit package_wheel_check --dist=dist
   the working tree, uncommitted changes included, so the version hook rewrites the clone's
   `_version.py` and not the one in `src/`
 - Confirms `py.typed` is in the wheel
+- Confirms every tracked non-Python file under the package (`[tool.hatch.build.targets.wheel]`
+  `packages`, listed by `git ls-files`) is in the wheel, and names each missing one. Outside a git
+  checkout the tracked files are unknown, so this check is skipped with a note
+- With `--expect-version`, confirms the wheel's `METADATA` version equals it
 - Installs it into an isolated venv and imports the package, confirming it was loaded from the
   venv rather than the source tree
 - Runs every `[project.scripts]` entry with `--help`
@@ -1627,6 +1634,9 @@ doit package_wheel_check --dist=dist
 **Options:**
 - `--dist`: Directory with an already-built wheel to check (e.g. `dist`), instead of building a
   fresh one. Fails if the directory has zero or more than one `*.whl`.
+- `--expect-version`: The version being released, such as a tag (`v1.2.0-rc.1`). Both it and the
+  wheel's version are normalised by PEP 440, so that tag matches a wheel versioned `1.2.0rc1`.
+  Without it the version is not compared, because local and CI builds have development versions.
 
 ---
 

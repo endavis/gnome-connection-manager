@@ -68,8 +68,11 @@ def _build_wheel(
     include_py_typed: bool = True,
     include_package: bool = True,
     entry_points: dict[str, str] | None = None,
+    extra_members: dict[str, bytes] | None = None,
 ) -> Path:
     """Build a minimal, installable wheel by hand with `zipfile`.
+
+    ``extra_members`` adds wheel members verbatim, e.g. a data file.
 
     ``entry_points`` maps a console-script name to its `module:function`
     target string verbatim — the function need not exist, which is how the
@@ -81,7 +84,7 @@ def _build_wheel(
     whl_path = dist_dir / f"{import_name}-{version}-py3-none-any.whl"
     dist_info = f"{import_name}-{version}.dist-info"
 
-    members: dict[str, bytes] = {}
+    members: dict[str, bytes] = dict(extra_members or {})
     if include_package:
         members[f"{import_name}/__init__.py"] = f'__version__ = "{version}"\n'.encode()
         members[f"{import_name}/cli.py"] = b"def main():\n    print('hi')\n"
@@ -185,6 +188,123 @@ class TestCheckWheelIntegration:
         failures = _check_wheel(str(dist_dir))
 
         assert any("importing" in f and "foo_pkg" in f for f in failures), failures
+
+
+class TestCheckWheelExpectedVersion:
+    """``--expect-version`` compares the wheel's METADATA version after PEP 440 normalisation."""
+
+    def _check(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, wheel_version: str, expect: str
+    ) -> list[str]:
+        monkeypatch.chdir(tmp_path)
+        _write_pyproject(tmp_path)
+        dist_dir = tmp_path / "dist"
+        _build_wheel(dist_dir, version=wheel_version)
+        return _check_wheel(str(dist_dir), expect)
+
+    def test_matching_version_passes(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        assert self._check(tmp_path, monkeypatch, "1.2.0", "v1.2.0") == []
+
+    def test_mismatching_version_fails_and_names_both(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        failures = self._check(tmp_path, monkeypatch, "0.0.0", "v1.2.0")
+
+        assert len(failures) == 1, failures
+        assert "'0.0.0'" in failures[0]
+        assert "'1.2.0'" in failures[0]
+
+    def test_tag_is_normalised_to_the_wheel_version(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        assert self._check(tmp_path, monkeypatch, "1.2.0rc1", "v1.2.0-rc.1") == []
+
+    def test_unparsable_expected_version_fails(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        failures = self._check(tmp_path, monkeypatch, "1.2.0", "not-a-version")
+
+        assert any("not a PEP 440 version" in f for f in failures), failures
+
+    def test_no_expected_version_does_not_compare(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        assert self._check(tmp_path, monkeypatch, "0.0.0", "") == []
+
+
+class TestCheckWheelDataFiles:
+    """Every tracked non-Python file under the package must be in the wheel."""
+
+    def _repo(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        monkeypatch.chdir(tmp_path)
+        _write_pyproject(tmp_path)
+        data_dir = tmp_path / "src" / "foo_pkg" / "data"
+        data_dir.mkdir(parents=True)
+        (data_dir / "table.json").write_text("{}", encoding="utf-8")
+        (tmp_path / "src" / "foo_pkg" / "py.typed").write_text("", encoding="utf-8")
+        (tmp_path / "src" / "foo_pkg" / "mod.py").write_text("", encoding="utf-8")
+        (tmp_path / "src" / "foo_pkg" / "ignored.txt").write_text("x", encoding="utf-8")
+        (tmp_path / ".gitignore").write_text("ignored.txt\n", encoding="utf-8")
+        _init_repo(tmp_path)
+        return tmp_path / "dist"
+
+    def test_missing_data_file_fails_and_names_it(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        dist_dir = self._repo(tmp_path, monkeypatch)
+        _build_wheel(dist_dir)
+
+        failures = _check_wheel(str(dist_dir))
+
+        assert len(failures) == 1, failures
+        assert "foo_pkg/data/table.json" in failures[0]
+
+    def test_present_data_file_passes(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        dist_dir = self._repo(tmp_path, monkeypatch)
+        _build_wheel(dist_dir, extra_members={"foo_pkg/data/table.json": b"{}"})
+
+        assert _check_wheel(str(dist_dir)) == []
+
+    def test_tracked_file_deleted_from_the_working_tree_is_not_expected(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        dist_dir = self._repo(tmp_path, monkeypatch)
+        (tmp_path / "src" / "foo_pkg" / "data" / "table.json").unlink()
+        _build_wheel(dist_dir)
+
+        assert _check_wheel(str(dist_dir)) == []
+
+    def test_outside_a_git_checkout_the_check_is_skipped(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        _write_pyproject(tmp_path)
+        data = tmp_path / "src" / "foo_pkg" / "data.json"
+        data.parent.mkdir(parents=True)
+        data.write_text("{}", encoding="utf-8")
+        dist_dir = tmp_path / "dist"
+        _build_wheel(dist_dir)
+
+        assert _check_wheel(str(dist_dir)) == []
+
+    def test_package_dir_comes_from_the_wheel_target(self) -> None:
+        assert (
+            build_mod._wheel_package_dir(
+                {"tool": {"hatch": {"build": {"targets": {"wheel": {"packages": ["src/x/"]}}}}}}
+            )
+            == "src/x"
+        )
+        assert build_mod._wheel_package_dir({}) is None
+
+
+class TestWheelCheckTaskOption:
+    def test_expect_version_option_is_declared(self) -> None:
+        params = {p["long"]: p for p in build_mod.task_package_wheel_check()["params"]}
+
+        assert params["expect-version"]["name"] == "expect_version"
+        assert params["expect-version"]["default"] == ""
 
 
 class TestCheckWheelBuildsWhenNoDistGiven:

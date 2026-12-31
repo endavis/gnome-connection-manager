@@ -25,7 +25,7 @@ Look in `tests/benchmarks/` for a benchmark that already exercises the function 
 to change.
 
 **If `tests/benchmarks/` has no benchmark for the path being changed, write one before optimizing it.**
-Follow the pattern in `tests/benchmarks/test_bench_core.py`:
+Follow the pattern of the existing benchmarks in `tests/benchmarks/`:
 
 ```python
 @pytest.mark.benchmark

@@ -308,27 +308,14 @@ def _has_dotdot(value: str) -> bool:
     return ".." in value.replace("\\", "/").split("/")
 
 
-# A shell operator shlex leaves glued to a word (``origin/main;echo``) still ends the command.
-_GLUED_OPERATOR = re.compile(r"[;&|]")
-
-
 def _command_args(tokens: list[str], start: int) -> list[str]:
-    """Return the tokens from *start* to the end of that command.
+    """Return the tokens from *start* to the next shell operator.
 
-    A command ends at a shell operator. A token with one glued to it keeps only
-    the part before the operator, and ends the command too.
+    *tokens* must come from a quote-aware tokenizer that splits an unquoted
+    operator into its own token (:func:`_structural_tokens`). A word holding
+    ``;`` or ``|`` is then quoted text, not the end of the command (#1523).
     """
-    args: list[str] = []
-    for token in tokens[start:]:
-        if token in _SHELL_OPERATORS:
-            break
-        glued = _GLUED_OPERATOR.search(token)
-        if glued:
-            if glued.start():
-                args.append(token[: glued.start()])
-            break
-        args.append(token)
-    return args
+    return _args_until_operator(tokens, start)
 
 
 # Reserved words after which a command begins: ``if printenv; then ...``,

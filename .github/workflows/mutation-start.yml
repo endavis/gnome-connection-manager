@@ -1,0 +1,132 @@
+name: Mutation Start Check
+
+# Runs tools/mutation_start_check.py: mutmut runs every selected test on its
+# rewritten copy of the package before it checks a mutant, and the weekly run
+# stops when one fails there (#1547). This shows it in the pull request.
+# It is not a required status check (see docs/development/ci-cd-testing.md).
+#
+# The paths filter lists what the run depends on: the package, the selected
+# tests, the also_copy paths and the project files. tests/test_mutation_start_workflow.py
+# fails when a path of [tool.mutmut] is missing here. Add a path when you add
+# one to [tool.mutmut], a directory as <dir>/**.
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+    paths:
+      - "src/**"
+      - "tests/test_activity.py"
+      - "tests/test_afterlogin.py"
+      - "tests/test_app_module_isolation.py"
+      - "tests/test_application.py"
+      - "tests/test_buffer_viewer.py"
+      - "tests/test_childpython.py"
+      - "tests/test_command_hosts.py"
+      - "tests/test_commands_after_login.py"
+      - "tests/test_config.py"
+      - "tests/test_configfile.py"
+      - "tests/test_configpaths.py"
+      - "tests/test_connections.py"
+      - "tests/test_console_list.py"
+      - "tests/test_crypto.py"
+      - "tests/test_dialog_parent_order.py"
+      - "tests/test_encryption.py"
+      - "tests/test_export_import.py"
+      - "tests/test_failed_save.py"
+      - "tests/test_folders.py"
+      - "tests/test_host_files.py"
+      - "tests/test_hosts.py"
+      - "tests/test_key_file.py"
+      - "tests/test_keyfile.py"
+      - "tests/test_logpaths.py"
+      - "tests/test_main.py"
+      - "tests/test_menuplacement.py"
+      - "tests/test_merge.py"
+      - "tests/test_merge_oracle.py"
+      - "tests/test_osc52.py"
+      - "tests/test_package.py"
+      - "tests/test_placeholders.py"
+      - "tests/test_quit_confirm.py"
+      - "tests/test_rdp.py"
+      - "tests/test_rdp_tab.py"
+      - "tests/test_relay.py"
+      - "tests/test_remotefiles.py"
+      - "tests/test_save_merge.py"
+      - "tests/test_shortcuts.py"
+      - "tests/test_snippets.py"
+      - "tests/test_store.py"
+      - "tests/test_store_export.py"
+      - "tests/test_store_load.py"
+      - "tests/test_store_records.py"
+      - "tests/test_tabcolors.py"
+      - "tests/test_tabnames.py"
+      - "tests/test_trace.py"
+      - "tests/test_trace_areas.py"
+      - "tests/test_transcript.py"
+      - "tests/test_updates.py"
+      - "tests/test_urlregex.py"
+      - "tests/test_vtehtml.py"
+      - "tests/test_wconfig.py"
+      - "tests/test_whost.py"
+      - "tests/test_window_fit.py"
+      - "tests/test_windows_rdp.py"
+      - "tests/test_wmain.py"
+      - "tests/test_wslg.py"
+      - "data"
+      - "data/**"
+      - "lang"
+      - "lang/**"
+      - "Makefile"
+      - "docs"
+      - "docs/**"
+      - "tests/conftest.py"
+      - "pyproject.toml"
+      - "uv.lock"
+      - "tools/mutation_start_check.py"
+      - ".github/workflows/mutation-start.yml"
+
+permissions:
+  contents: read
+
+# One lane per pull request, keyed on its number, as in ci.yml (#1522).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  start:
+    name: Mutation run starts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the GTK stack
+        # GCM reaches GTK/VTE through apt's PyGObject, so the environment is built from
+        # the system interpreter rather than actions/setup-python. See ci.yml.
+        # ci.yml installs more. sshfs and openssh-server are what the mount tests of
+        # tests/test_host_files.py look for before they skip. They still skip here,
+        # as mutmut's process has no real gi (#326), so the two packages remove a
+        # missing-package reason and change no result. The rest of ci.yml's list is
+        # for tests/test_vnc.py, which mutmut does not run. tests/test_ci_diagnostics.py
+        # names each package left out, and why (#624).
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-gi python3-gi-cairo \
+            gir1.2-gtk-3.0 gir1.2-vte-2.91 xvfb gettext expect libxtst6 sshfs openssh-server
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "latest"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Install dependencies
+        run: |
+          uv venv --system-site-packages --python /usr/bin/python3
+          uv sync --all-extras --dev
+
+      - name: Check that the mutation run can start
+        run: uv run python tools/mutation_start_check.py

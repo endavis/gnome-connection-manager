@@ -49,6 +49,7 @@ This project uses **hatch-vcs** for automated, git tag-based versioning. Version
 ### How It Works
 
 - **Git Tags**: Version source of truth (e.g., `v0.1.0`, `v1.0.0`)
+- **Tag Pattern**: `[tool.hatch.version] tag-pattern` accepts only tags in commitizen's `tag_format` (`v$version`); a tag such as `d0.1.1` is not a version tag
 - **Automatic Generation**: The `_version.py` file is auto-generated during builds
 - **Dynamic Versioning**: Version is set to `dynamic = ["version"]` in `pyproject.toml`
 
@@ -226,6 +227,15 @@ TestPyPI followed by PyPI.
 See the [Workflow Triggers](https://github.com/endavis/pyproject-template/blob/main/.github/CONTRIBUTING.md#workflow-triggers)
 table in `CONTRIBUTING.md` for the full mapping.
 
+To try a pre-release, install it from TestPyPI. Its dependencies are on the real PyPI, so name both indexes:
+
+```bash
+uv pip install --index-url https://test.pypi.org/simple/ --extra-index-url https://pypi.org/simple/ your-package==1.2.0a0
+```
+
+TestPyPI does not accept a second upload of the same version, so a fix to a pre-release is a new pre-release.
+The workflows publish; do not run `uv publish` by hand for a release.
+
 ### Downstream opt-ins: static version and hand-written changelog
 
 `doit release_create` reads two `[tool.commitizen]` keys to decide what a release PR changes (issue
@@ -326,7 +336,10 @@ uv run doit release_tag
 Both publish workflows' `build` job runs `doit package_wheel_check --dist=dist` against the exact wheel
 that gets uploaded — installing it into a throwaway venv, importing it, and running every
 `[project.scripts]` entry with `--help` — so a packaging regression (missing module, broken entry
-point, missing `py.typed`) fails the build step rather than reaching PyPI. See
+point, missing `py.typed` or data file) fails the build step rather than reaching PyPI. The check
+also passes the pushed tag as `--expect-version`, so a wheel whose version is not the tag's fails
+too. `release.yml` always has a tag (its `guard` job requires one); `testpypi.yml` compares the
+version only on a tag push, and a manual run from a branch skips that comparison. See
 [`package_wheel_check`](doit-tasks-reference.md#package_wheel_check).
 
 ## GitHub Environments & Trusted Publishing
@@ -1050,8 +1063,8 @@ doit pre_commit_install
 # Run manually on all files
 doit pre_commit_run
 
-# Skip hooks (emergency only)
-git commit --no-verify
+# Run one failing hook on its own, then fix what it reports
+uv run pre-commit run <hook-id> --all-files
 ```
 
 ## Troubleshooting

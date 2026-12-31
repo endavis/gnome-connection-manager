@@ -17,7 +17,7 @@ The argument is a PR number `N`. Without one, take it from the user's message or
 ### Step 1: Check the preconditions
 
 ```bash
-gh pr view N --json state,mergeable,mergeStateStatus,labels,body,baseRefName
+gh pr view N --json state,mergeable,mergeStateStatus,labels,body,baseRefName,headRefName
 ```
 
 Stop, without merging, and say which one failed, if any of these is not true:
@@ -54,21 +54,47 @@ there is nothing to close before going on to Step 4.
 
 ### Step 4: Merge
 
-Run from the main checkout. If the current directory is inside `worktrees/`, stop and say so:
-`doit pr_merge` removes the PR branch's worktree and must not run from inside it.
+Merge from the main checkout, the first entry of `git worktree list --porcelain`:
+`doit pr_merge` removes the PR branch's worktree. When the current directory is inside
+`worktrees/`, do not stop, ask or hand the user the command: `cd` to the main checkout and merge
+there. The user's request to merge authorizes that `cd`:
+
+- `implement-issue`'s rule never to `cd` to the main checkout covers only its own runs.
+- A host instruction not to `cd` to the original repository root is about where to work on the
+  code. The user's merge request is the explicit instruction to run this one step there.
+
+First check for unsaved work, wherever the session is. In the worktree list, find the entry whose
+branch is `refs/heads/<branch>` (`<branch>` is `headRefName` from Step 1). If there is one:
+
+```bash
+git worktree list --porcelain
+git -C <pr-worktree> status --porcelain
+git -C <pr-worktree> log --oneline origin/<branch>..HEAD
+```
+
+If `status` or `log` prints anything or fails, stop and report it: the merge removes that worktree.
+
+The shell may not keep its directory between calls, and the worktree is gone after the merge, so
+every command from the merge on starts from the main checkout.
 
 - Every linked issue fully addressed, or none linked:
 
   ```bash
-  uv run doit pr_merge --pr=N --auto-close
+  cd <main-checkout> && uv run doit pr_merge --pr=N --auto-close
   ```
 
 - Otherwise merge without closing, then close only the addressed issues and comment on the rest:
 
-  Write the Y comment text with the host's file tool (not a heredoc) to `tmp/agents/<host>/merge-note-issue-Y.md` first (`<host>` is `claude`, `codex`, `copilot` or `antigravity`); the `rm` deletes it after posting.
+  Write the Y comment text with the host's file tool (not a heredoc) to `<main-checkout>/tmp/agents/<host>/merge-note-issue-Y.md` first (`<host>` is `claude`, `codex`, `copilot` or `antigravity`); the `rm` deletes it after posting.
 
   ```bash
-  uv run doit pr_merge --pr=N
+  cd <main-checkout> && uv run doit pr_merge --pr=N
+  ```
+
+  Once the merge has succeeded, run this block as one shell call:
+
+  ```bash
+  cd <main-checkout>
   gh issue close X --comment "Addressed in PR #N"
   gh issue comment Y --body-file=tmp/agents/<host>/merge-note-issue-Y.md
   rm tmp/agents/<host>/merge-note-issue-Y.md
@@ -77,8 +103,8 @@ Run from the main checkout. If the current directory is inside `worktrees/`, sto
 ## Ask-first / stop
 
 Stop and report, never work around it, when a precondition fails, a check is failing or pending,
-`doit pr_merge` refuses or errors, or the merge is blocked for any reason. Ask the user how to
-proceed.
+the PR branch's worktree has uncommitted changes or unpushed commits, `doit pr_merge` refuses or
+errors, or the merge is blocked for any reason. Ask the user how to proceed.
 
 ## Never
 
@@ -94,4 +120,4 @@ Report:
 - the merge commit
 - the issues closed
 - the issues left open, and why
-- the current branch, from `git branch --show-current`
+- the current branch, from `cd <main-checkout> && git branch --show-current`

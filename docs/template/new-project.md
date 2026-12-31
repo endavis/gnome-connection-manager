@@ -293,6 +293,7 @@ Manually configure what the automated setup does automatically:
 After setup is complete:
 
 1. **Start coding** in `src/your_package_name/`
+   Replace the skeleton modules (`core.py`, `cli.py`, `logging.py`) and their tests, and replace `examples/`, `docs/examples/` and `docs/usage/` with them: those scripts and pages call the skeleton's `greet`, `get_logger` and `setup_logging`, and `tests/test_examples.py` fails while a script is stale.
 2. **Write tests** in `tests/`
 3. **Update documentation** in `docs/`
 4. **Follow the workflow**: Issue → Branch → Commit → PR → Merge

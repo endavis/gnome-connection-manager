@@ -118,7 +118,7 @@ runs, and it already does what a hand-rolled `tests.yml` would:
 | **Matrix** | derived from `.github/python-versions.json` via `.github/actions/python-versions`, not hardcoded — so a version policy change moves one file |
 | **Platforms** | `ubuntu-latest` and `windows-latest` on pull requests, plus `macos-latest` when `all_os` is set (see [CI Matrix Strategy](#ci-matrix-strategy)) |
 | **Checks** | the `lint` and `docs` jobs run `doit` tasks, so CI and a local run cannot diverge; the `test` job calls `pytest` directly (see [Pipeline Jobs](#pipeline-jobs)) |
-| **Coverage** | `package_name` **and** `tools/`, gated by `fail_under` in `pyproject.toml` |
+| **Coverage** | two gates: `package_name` **and** `tools/` together (`fail_under` under `[tool.coverage.report]`), and `package_name` alone (`fail_under` under `[tool.package_coverage]`), both in `pyproject.toml` |
 | **Actions** | pinned to commit SHAs with a `# vX.Y.Z` comment (see [Action pinning](#action-pinning-and-workflow-permissions)) |
 | **Interpreter** | every job that sets up Python and then runs uv sets `UV_PYTHON` to that version, so `uv sync` and `uv run` use it instead of the one in `.python-version`; a `Check the Python version` step fails the job if uv runs another one (#1261) |
 | **uv cache** | `astral-sh/setup-uv` with `enable-cache: true`, keyed on `uv.lock`; no separate `actions/cache` step or `UV_CACHE_DIR`. It is faster than `actions/cache`, most of all on Windows (timings in #1266) |
@@ -136,16 +136,18 @@ versions, raw `pytest` instead of `doit`, and mutable action tags this project's
 | :--- | :--- |
 | `setup` | Builds the test matrix from `.github/python-versions.json` |
 | `test` | `pytest`, called directly, on each OS and Python version in the matrix. It does not measure coverage. It prints the duration of each test over 0.05s (`--durations-min=0.05`), writes a JUnit report and uploads it as the `junit-test-<os>-<python>` artifact (see [Run diagnostics](#run-diagnostics)). On Windows it then also runs `doit code_format_check`, `doit code_security` and `doit code_cleanup`, on Git's default line-ending settings (see [Windows doit tasks](#windows-doit-tasks)). |
-| `coverage` | `pytest --cov` on the newest Python on `ubuntu-latest`, in parallel with `test`, plus the opt-in Codecov upload (the only job holding `id-token: write`). It logs which coverage core ran (`COVERAGE_DEBUG=core`) and prints the duration of each test over 0.05s (`--durations-min=0.05`), and uploads its JUnit report as the `junit-coverage` artifact. Skipped on `full_matrix` runs; the PR's own CI run already measures coverage on the newest Python. |
+| `coverage` | `pytest --cov` on the newest Python on `ubuntu-latest`, in parallel with `test`, plus the opt-in Codecov upload (the only job holding `id-token: write`). Right after the tests it runs `tools/package_coverage.py`, the gate over the package alone (see [What the gate measures, and why](#what-the-gate-measures-and-why)); it runs even when the combined gate failed, and a failure fails the job. It logs which coverage core ran (`COVERAGE_DEBUG=core`) and prints the duration of each test over 0.05s (`--durations-min=0.05`), and uploads its JUnit report as the `junit-coverage` artifact. Skipped on `full_matrix` runs; the PR's own CI run already measures coverage on the newest Python. |
 | `lint` | `doit deps_check`, `doit code_format_check`, `doit code_lint`, `doit code_type_check`, `doit code_deadcode`, `doit code_security`, `doit code_spell_check`, `doit deps_audit` and `doit package_wheel_check`, on `ubuntu-latest`. Each runs even when one before it failed, so CI reports every failing check at once. A failure in any of them fails CI. |
 | `docs` | `doit docs_build`, described below |
-| `ci-complete` | Fails if any other job (`test`, `coverage`, `lint`, `docs`) failed; a skipped job passes. It gives the run one result to require ([ADR-9013](../decisions/9013-python-version-support-policy.md)). |
+| `ci-complete` | Fails if any other job (`test`, `coverage`, `lint`, `docs`) failed or was skipped. The one exception is `coverage`, whose skip passes only on a `full_matrix` run. It gives the run one result to require ([ADR-9013](../decisions/9013-python-version-support-policy.md)). |
 
 `tests/test_ci_jobs_doc.py` checks this table against `ci.yml`: the same jobs, and the same `doit` tasks in each.
 
 #### Run diagnostics
 
 Each job sets `timeout-minutes` (5 for `setup` and `ci-complete`, 10 for `lint` and `docs`, 20 for `test` and `coverage`), at least 8 times the slowest normal run, so a hung job fails in minutes instead of the 6-hour default (#1329).
+
+Every other workflow job that runs steps sets it too (#1520), and `tests/test_workflow_timeouts.py` fails on a job that sets none (a job that calls a reusable workflow with `uses` cannot take the key). The limits are well above each job's usual time: 5 to 15 minutes for jobs that only call the GitHub API or build a package, 30 for `daily-check` and the release `build`, 60 for `benchmark` and the CodeQL `analyze`, and 240 for the mutation `mutate` job, whose `Run mutmut` step keeps its own 120. A project whose mutation, benchmark, CodeQL or daily-check runs take longer raises the value in its own workflow, and for mutation raises the step's limit and the job's together. A job that waits for an environment approval, as the publish jobs do, does not use its `timeout-minutes` while it waits.
 
 - `test` and `coverage` pass `--junitxml=tmp/junit.xml`. `tools/junit_summary.py` writes the failed tests and the 10 slowest to the run's step summary, and the report is uploaded as an artifact kept 14 days, even when the job fails. In `test` both steps run before the Windows doit steps, because `doit code_cleanup` empties `tmp/`.
 - Each job that installs dependencies logs `uv cache hit: true|false|unknown` after `setup-uv`, so a slow install can be told from a cold cache.
@@ -276,8 +278,10 @@ both properties.
 
 ### Coverage Requirements
 
-- **Enforced threshold**: `fail_under = 70` in `pyproject.toml`
-- **Measured scope**: `package_name` **and** `tools/`
+- **Enforced thresholds**: `fail_under` under `[tool.coverage.report]` (the package and `tools/`
+  together) and `fail_under` under `[tool.package_coverage]` (the package alone), both in
+  `pyproject.toml`
+- **Measured scope**: `package_name` **and** `tools/` for the first, `package_name` for the second
 - **Artifacts**: Upload HTML coverage reports for review
 - **Integration**: Use Codecov or similar service for tracking
 
@@ -291,6 +295,25 @@ statements while several thousand statements of tooling went unmeasured.
 The threshold is deliberately set to what the codebase actually achieves rather than to an
 aspirational number pointed at the wrong target. **Ratchet it upward** as tooling coverage
 improves; treat lowering it as a change that needs justification in the PR.
+
+#### The package gate
+
+The combined number is dominated by `tools/`, so it can pass with no package coverage at all
+(#1527). A second check reads the same coverage data and reports the package alone:
+`tools/package_coverage.py` runs `coverage report` with `--include` for the package and
+`--fail-under` for its threshold. The package is the `packages` entry of
+`[tool.hatch.build.targets.wheel]`, so a renamed package needs no second setting.
+
+- **Threshold**: `fail_under` under `[tool.package_coverage]` in `pyproject.toml`. A project that
+  sets none gets the script's default. It lives outside `[tool.coverage.*]` because coverage
+  warns about keys it does not know. A value that is not a number from 0 to 100 fails the check.
+- **Where it runs**: `doit code_coverage` runs it after the combined run, and the `coverage` job in
+  `ci.yml` runs it right after the tests. Neither runs the tests a second time. In CI it runs even
+  when the combined gate failed, so one run reports both.
+- **It cannot pass on nothing**: it fails when there is no coverage data, or when no package file
+  was measured.
+
+The two gates are independent: either one failing fails `doit code_coverage` and CI.
 
 One directory is omitted: `tools/pyproject_template/`. It is the template's own management
 suite, deleted by both spawn routes, so leaving it in scope measured code downstream that is
@@ -307,8 +330,7 @@ the same statements with the same tests: a spawned project now sees the number t
 sees, rather than one 19 points lower that it had no way to raise. There is one figure to track,
 not two.
 
-Run `doit code_coverage` for the current value. The gate is `fail_under` in `pyproject.toml` — 70 at the
-time of writing — and CI fails below it.
+Run `doit code_coverage` for the current value. The gate is `fail_under` in `pyproject.toml`, and CI fails below it.
 
 Statement counts and percentages are deliberately **not** quoted here. They move with every merge:
 the figures this section used to carry were stale within days, and a number in prose that no test
@@ -328,8 +350,10 @@ cover the branches deliberately.
 
 Shedding `tools/pyproject_template/` *raises* the measured percentage, so a consumer inherits a
 gate that already passes — one threshold holds in both shapes and `cleanup` needs no
-coverage-specific rewrite. A downstream project that wants a stricter gate over its own code can
-narrow `source` back to its package and raise `fail_under`.
+coverage-specific rewrite. A downstream project that wants a
+stricter gate over its own code raises `fail_under` under `[tool.package_coverage]`. Leave
+`source` alone: narrowing it to the package would drop the gate on `tools/`, and the package gate
+already covers the package.
 
 **Example pytest configuration in `pyproject.toml`:**
 ```toml
@@ -343,8 +367,8 @@ addopts = [
     "--cov-report=term-missing",
     "--cov-report=html",
     "--cov-report=xml",
-    "--cov-fail-under=70",
 ]
+# The threshold is `fail_under` under [tool.coverage.report]; pytest-cov reads it from there.
 ```
 
 ### PR Comments
@@ -415,8 +439,8 @@ doit code_coverage
 # View coverage report
 xdg-open tmp/htmlcov/index.html
 
-# Check coverage threshold
-pytest --cov=src --cov-fail-under=70
+# Check coverage threshold (pytest-cov applies `fail_under` from pyproject.toml)
+pytest --cov=src
 ```
 
 ## Validation and Checks
@@ -836,6 +860,40 @@ mutmut does not run all of `tests/`. It copies `src/`, `tests/`, `pyproject.toml
 
 `pytest_add_cli_args_test_selection` in `[tool.mutmut]` therefore lists only the tests that exercise `src/`. When you add a test file that imports the package, add it to that list. `tests/test_mutmut_config.py` fails until you do. It also fails if a listed file imports a module that mutmut does not copy, or no longer exists, and (a static scan, so a heuristic) if a listed file reads a repository file mutmut does not copy. A selected test that needs a data file gets it through `also_copy` in `[tool.mutmut]`, listing the narrowest directory that holds the file (#1272). mutmut 3.8 cannot copy a file entry whose parent directory it does not create, so a file under a subdirectory crashes the run before any test; a top-level file works, and `tests/test_mutmut_config.py` rejects the subdirectory case (#1275). The benchmarks in `tests/benchmarks/` are left out on purpose: they time the package and assert nothing, so they cannot kill a mutant.
 
+### Memory Limit
+
+A mutant can turn a loop into one that allocates without end. mutmut limits the CPU time of a mutant, not its memory, so such a mutant used up the memory of a CI runner and of a developer machine (#1553). `tests/conftest.py` therefore limits the address space (`RLIMIT_AS`) of every process that tests a mutant to 2 GB. A mutant that reaches it fails with `MemoryError` and counts as killed.
+
+- The limit acts only when `mutmut` is in `sys.modules` while `conftest.py` loads, which holds in each process mutmut tests a mutant in, whichever `process_isolation` it uses. A plain `pytest` run is never limited.
+- It never loosens a stricter limit already set, and it does nothing where the `resource` module is missing (Windows) or the system refuses the limit (macOS may).
+- `MUTATION_MEMORY_LIMIT_MB` sets it in whole megabytes; `0` switches it off. An empty variable means the default. Any other value stops the run with an error naming the variable.
+- The limit counts reserved address space, not memory in use. A project that uses numpy or many threads may need a higher value. Set the variable in the environment of `doit code_mutate` and of the `Run mutmut` step of `mutation.yml`. A project merges `tests/conftest.py` by hand, so a sync does not bring the block in (see [Consumer Notes](../template/consumer-notes.md)).
+- It also applies to mutmut's stats run, so a suite that needs more than the limit stops there, before any mutant is checked.
+
+`tests/test_mutation_memory_limit.py` proves the limit stops an allocation in a child process under a 512 MB limit, with an upper bound of 1 GB on what it allocates.
+
+### Tests That Fail Under mutmut
+
+mutmut runs every selected test on its rewritten copy of the package before it checks any mutant, and stops the whole run when one fails there (`failed to collect stats. runner returned 1`). It wraps each function of the package in a trampoline (the `mutmut.mutation.trampoline` module) that calls the original or a mutant. A test that passes in `ci.yml` can therefore fail on the rewritten code while the package is correct. These kinds of test do:
+
+- A test that asserts a call stack or the caller's frame: the caller of a wrapped function is the trampoline, not the test.
+- A test that asserts the file a warning is attributed to (`warnings.warn(..., stacklevel=N)` counts frames, and the trampoline is one more).
+- A test that lists the public names of a module: the rewritten module has names that mutmut adds.
+
+A test allows for the wrapper without weakening its normal run. The frame to skip is in the file of `sys.modules.get("mutmut.mutation.trampoline")`; that module is not loaded in a normal run, so `sys.modules.get` returns `None` there and nothing is skipped:
+
+```python
+import sys
+
+trampoline = sys.modules.get("mutmut.mutation.trampoline")
+skip = getattr(trampoline, "__file__", None)
+frame = sys._getframe(1)
+while frame.f_code.co_filename == skip and frame.f_back is not None:
+    frame = frame.f_back
+```
+
+For the names of a module, ignore the names mutmut adds: `MutantDict`, `mutants_<function>__mutmut`, `x_<function>__mutmut_<N>` and `x_<function>__mutmut_orig` (measured on mutmut 3.10.0 with `dir()` of a rewritten module; the `_mutmut_*` ones are private). Or leave the test out of `pytest_add_cli_args_test_selection` when it checks nothing about the code mutmut mutates. The [pull request check](#pull-request-check) shows such a failure before the merge, not only in the weekly run.
+
 ### Interpreting Results
 
 | Term | Meaning |
@@ -875,11 +933,28 @@ diff = '''
 
 Mutation testing runs weekly in CI (Sunday midnight UTC) via the `.github/workflows/mutation.yml` workflow. It is informational: it does not block merges, and surviving mutants do not fail it. A run that cannot test the mutants at all does fail, and its **Mutation results** step prints mutmut's log. Until #873 the workflow ignored mutmut's exit code, and it stayed green through months of runs that checked no mutant.
 
-The **Mutation results** step lists the mutants the tests did not kill, counts the mutants of each status and prints the mutation score. The counts and the score also appear in the run's summary, at the top of its page in the Actions tab, so you need not open the log. Until #878 the run showed only the surviving mutants, and gave no killed count or score.
+The **Mutation results** step lists the mutants the tests did not kill, counts the mutants of each status and prints the mutation score. The counts and the score also appear in the run's summary, at the top of its page in the Actions tab, so you need not open the log. Until #878 the run showed only the surviving mutants, and gave no killed count or score. After it writes the log and the summary, the step fails when `mutmut results` itself failed (its error is printed), or when no mutant is `killed`, `survived` or `timeout`, the statuses that say a test ran (#1518). A run that kills every mutant, or is cut short after some, passes. When `Run mutmut` already failed, the step adds no error of its own.
 
 Results are uploaded as the `mutation-results` artifact with 90-day retention. It holds `mutmut-results.txt`, which lists every mutant with its status, killed ones included, and `mutmut-diffs.txt`, the `mutmut show` output of each `survived` and `no tests` mutant, gathered by the **Gather survivor diffs** step. You can also trigger the workflow manually from the Actions tab using the `workflow_dispatch` event.
 
-After a successful run, the `report` job runs `tools/mutation_issue.py` on the downloaded artifact (#1352). It keeps one open issue titled `🧬 Surviving mutants from the weekly mutation run`, labeled `automated` and `needs-triage`, that lists the mutants with status `survived` or `no tests`, with the score, the run URL and the date. Later runs update that issue and comment on it. The `report` job runs the script with `uv run --no-project`, so it installs no dependency and runs no project code. A survivor listed in `.config/mutation-accepted.toml` does not count as such a mutant (see [Accepting Equivalent Mutants](#accepting-equivalent-mutants)). A run whose only survivors are accepted ones comments on the issue and closes it, as does a run with no survivor, and both do nothing when no issue is open. An empty or missing results file changes nothing. A run whose `mutate` job failed skips `report`. Triage the listed mutants with the `mutation-triage` skill. `issues: write` is granted to `report` only.
+After a successful run, the `report` job runs `tools/mutation_issue.py` on the downloaded artifact (#1352). It keeps one open issue titled `🧬 Surviving mutants from the weekly mutation run`, labeled `automated` and `needs-triage`, that lists the mutants with status `survived` or `no tests`, with the score, the run URL and the date. Later runs update that issue and comment on it. The `report` job runs the script with `uv run --no-project`, so it installs no dependency and runs no project code. A survivor listed in `.config/mutation-accepted.toml` does not count as such a mutant (see [Accepting Equivalent Mutants](#accepting-equivalent-mutants)). A run whose only survivors are accepted ones comments on the issue and closes it, as does a run with no survivor, and both do nothing when no issue is open. An empty or missing results file changes nothing. A listing in which no mutant is `killed`, `survived` or `timeout`, such as all `not checked`, changes nothing either, unless it lists unaccepted survivors. A run whose `mutate` job failed skips `report`. Triage the listed mutants with the `mutation-triage` skill. `issues: write` is granted to `report` only.
+
+### Pull Request Check
+
+`.github/workflows/mutation-start.yml` runs `tools/mutation_start_check.py` on a pull request (#1547), so a selected test that fails on mutmut's rewritten code shows there and not in the weekly run. It runs only when the change can matter: its `paths:` filter lists `src/`, the tests in `pytest_add_cli_args_test_selection`, the `also_copy` paths, `tests/conftest.py`, `pyproject.toml`, `uv.lock` and the check itself. `tests/test_mutation_start_workflow.py` fails when a path of `[tool.mutmut]` is missing from the filter, so add a path to both when you add one to `[tool.mutmut]`. A selected directory is listed as `<dir>/**`, not as the bare directory; a broader `<dir>/**` that covers an entry is accepted too, unless the filter has a `!` pattern.
+
+The script uses only the mutmut command line, so it does not depend on the package's name and works after configuration renames the package. It runs `mutmut run` with a name that matches no mutant. mutmut generates the mutants, runs every selected test on the rewritten code, saves its stats and stops at the name having checked no mutant, so seeing that name in the output proves the selected tests passed. The script then runs one covered mutant to prove the run can check one.
+
+| Outcome | Result |
+| :--- | :--- |
+| A selected test fails on the rewritten code | The check fails and prints the test output. |
+| The project has no mutants to test (`mutmut results` lists none and mutmut says no test covers any) | The check skips and passes. |
+| Mutants exist but no selected test covers one, or mutmut stops for another reason | The check fails and prints mutmut's output. |
+| The mutant is `killed`, `survived`, `timeout` or `caught by type check` | The check passes. A survivor is a test gap for the weekly run, not a failure here. |
+
+Run it locally with `uv run python tools/mutation_start_check.py`. It stops without deleting anything when a `mutants/` directory exists, because mutmut would reuse its old stats: remove the directory first.
+
+The check is not a required status check. `ci-complete` and `require-label` are the only required ones in `.github/repo-settings.toml`, and `ci-complete` waits for `ci.yml` jobs only, so a failing check shows on the pull request without blocking the [merge gate](#merge-gate-workflow). Like the weekly run, it is informational.
 
 ## Benchmark Tracking
 
@@ -932,7 +1007,7 @@ This step is optional and not required for the core tracking functionality.
 
 ### Coverage Below Threshold
 
-**Symptom**: `pytest --cov-fail-under=70` fails
+**Symptom**: `pytest --cov=src` fails the `fail_under` threshold in `pyproject.toml`
 **Fix**:
 - Add tests for new/changed code paths
 - Use `pytest --cov=src --cov-report=html` to see uncovered lines
@@ -967,7 +1042,7 @@ This step is optional and not required for the core tracking functionality.
 
 **Symptom**: Pre-commit hooks take too long
 **Fix**:
-- Skip test hook for routine commits: `git commit --no-verify`
+- Run the slow hook on its own to see what it costs: `uv run pre-commit run <hook-id> --all-files`. Never skip hooks with `--no-verify`.
 - Run tests manually before pushing
 - Consider running only fast unit tests in pre-commit
 - Move integration tests to CI only

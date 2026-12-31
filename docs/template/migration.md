@@ -144,6 +144,7 @@ See [Template Management](manage.md) for full documentation on the management sc
 ### 6) Tests & Coverage
 - Move your tests to `tests/`.
 - **Delete or rewrite the package-skeleton tests.** Step 2 brought in the template's tests for its skeleton package, which you did not copy: `tests/test_cli.py`, `tests/test_core.py`, `tests/test_example.py`, `tests/test_logging.py` and `tests/template/test_properties.py`. Delete them or rewrite them against your own package. A same-named test of yours (for example `tests/test_cli.py`) was kept by `--ignore-existing` and stands in for the skeleton one.
+- **Replace the skeleton's examples and usage pages.** `examples/`, `docs/examples/` and `docs/usage/` call the skeleton's `greet`, `get_logger` and `setup_logging` and its `greet` command. Rewrite them for your package or delete them. `tests/test_examples.py` runs every script directly under `examples/` and fails while one is stale.
 - **Update `[tool.mutmut]`.** Point `pytest_add_cli_args_test_selection` in `pyproject.toml` at your own package tests; it lists the skeleton tests.
 - **Merge `tests/conftest.py` by hand.** If you have your own, `--ignore-existing` kept it. The shipped tests need the template's fixtures: `mock_subprocess` and the autouse `_no_unmocked_subprocess` and `_hermetic_path`. Copy them in from the template clone's `conftest.py`.
 - `tests/test_documented_paths.py` flags the `deprecate-api` and `property-tests` skills, which name `tests/test_core.py` and `tests/template/test_properties.py` as examples. Repoint those references at your own files.

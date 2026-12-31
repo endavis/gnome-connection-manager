@@ -98,7 +98,7 @@ Notes for future coding agents working on Gnome Connection Manager (GCM).
   raw recording, replayed by `TranscriptReplayer` in `app.py`, which reads rows by the cursor,
   never by the vertical adjustment (#344). Notes: `docs/design/recording.md`.
 - `tools/sandbox.py` – `doit app_sandbox`'s throwaway HOME (#506), in `tmp/sandbox_cache` (#332); `tools/screenshot.py` – `doit docs_screenshot`, the README's shot on an Xvfb of its own (#546).
-- `tools/wslg_windows.py` – `doit wslg_list`: WSLg's msrdc.exe windows (#510), matched by its path, not its name; `tools/junit_summary.py` – the template's JUnit table for `doit ci_timings`; `tools/mutation_issue.py` – the mutants' issue.
+- `tools/wslg_windows.py` – `doit wslg_list`: WSLg's msrdc.exe windows (#510), matched by its path, not its name; `tools/junit_summary.py` – the template's JUnit table for `doit ci_timings`; `tools/mutation_issue.py` – the mutants' issue; `tools/mutation_start_check.py`, `tools/package_coverage.py`.
 - `tools/build_mo.py` – compiles a `.po` into a `.mo` without gettext, for `doit lang_compile`
   where `msgfmt` is not installed.
 - `tools/packages.py` – what the `.deb` and the `.rpm` declare, read from the Makefile's

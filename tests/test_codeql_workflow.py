@@ -125,14 +125,19 @@ class TestPermissions:
 class TestConcurrency:
     """Concurrency group cancels stale PR pushes."""
 
-    def test_concurrency_group_keyed_on_ref(self) -> None:
-        """Group should include ``github.head_ref || github.ref`` so each PR
-        and each branch has its own lane."""
+    def test_concurrency_group_keyed_on_pr_number_or_ref(self) -> None:
+        """Group is the PR number, falling back to ``github.ref``.
+
+        Each PR gets its own lane even when two forks use the same branch
+        name (``github.head_ref`` would collide, #1522); push, schedule and
+        dispatch runs use ``github.ref``.
+        """
         workflow = _load_workflow()
         concurrency = workflow["concurrency"]
         group = concurrency["group"]
-        assert "github.head_ref" in group
+        assert "github.event.pull_request.number" in group
         assert "github.ref" in group
+        assert "github.head_ref" not in group
 
     def test_concurrency_cancel_in_progress(self) -> None:
         """``cancel-in-progress: true`` so stale runs are superseded."""

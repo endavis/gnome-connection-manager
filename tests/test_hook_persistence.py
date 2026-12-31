@@ -43,14 +43,13 @@ def _bash(
     read_patch_files: bool = False,
 ) -> bool:
     """Whether the Bash persistence check blocks *command*."""
-    blocked: bool
-    blocked, _reason = hook.persistence.check_env_persistence_in_bash(
+    result: tuple[bool, str] = hook.persistence.check_env_persistence_in_bash(
         hook.tokenize(command),
         depth,
         read_patch_files=read_patch_files,
         example_modified=example_modified,
     )
-    return blocked
+    return result[0]
 
 
 def _patch(path: Path, body: str) -> str:
@@ -301,11 +300,10 @@ def test_an_apply_patch_elsewhere_is_allowed(command: str) -> None:
 
 
 def _edit(tool: str, tool_input: dict[str, object], *, scan_all: bool = False) -> bool:
-    blocked: bool
-    blocked, _reason = hook.persistence.check_env_persistence_in_file_edit(
+    result: tuple[bool, str] = hook.persistence.check_env_persistence_in_file_edit(
         tool, tool_input, scan_all_values=scan_all
     )
-    return blocked
+    return result[0]
 
 
 @pytest.mark.parametrize("path", ["~/.bashrc", ".envrc.local", "app/.env", "copilot-hooks.json"])

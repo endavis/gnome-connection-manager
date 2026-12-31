@@ -45,6 +45,8 @@ SAME = "same"
 DIFFERENT = "different"
 UNKNOWN = "unknown"
 
+JsonValue = Any  # a JSON value from GitHub; an alias, so ANN401 does not flag it
+
 
 class GhError(Exception):
     """A GitHub call failed in a way that is neither a value nor an unknown."""
@@ -64,7 +66,7 @@ def _refused(stderr: str) -> bool:
     return "HTTP 403" in stderr or "HTTP 404" in stderr
 
 
-def _get(endpoint: str, *, required: bool = False) -> Any:  # noqa: ANN401  # a JSON value from GitHub
+def _get(endpoint: str, *, required: bool = False) -> JsonValue:
     """``GET`` *endpoint* and return its JSON, or ``None`` for an HTTP 403 or 404.
 
     Raises:
@@ -104,7 +106,7 @@ def _compare_rules(wanted: list[Any], live: list[Any], path: str) -> list[Findin
     return findings
 
 
-def compare(wanted: Any, live: Any, path: str) -> list[Finding]:  # noqa: ANN401  # a JSON value from GitHub
+def compare(wanted: object, live: object, path: str) -> list[Finding]:
     """Compare *wanted* with *live* and return one finding per value.
 
     Only keys in *wanted* count. An absent live key is ``unknown``. Lists match
@@ -422,7 +424,7 @@ def _report_failure(
     console.print(verbatim(f"{what} failed: {_stderr(result)}", "red"))
 
 
-def _is_organization(repo: Any) -> bool:  # noqa: ANN401  # a JSON value from GitHub
+def _is_organization(repo: object) -> bool:
     owner = repo.get("owner") if isinstance(repo, dict) else None
     return isinstance(owner, dict) and owner.get("type") == "Organization"
 

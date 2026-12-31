@@ -103,7 +103,7 @@ def _check_choice(
             errors.append(f"[{name}].{key} must be one of: {', '.join(sorted(allowed[key]))}")
 
 
-def _check_rulesets(raw: Any, errors: list[str]) -> tuple[dict[str, Any], ...]:  # noqa: ANN401  # a raw TOML value, checked here
+def _check_rulesets(raw: object, errors: list[str]) -> tuple[dict[str, Any], ...]:
     if raw is None:
         return ()
     if not isinstance(raw, list):

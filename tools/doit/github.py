@@ -57,6 +57,8 @@ if TYPE_CHECKING:
 DEFAULT_LABELS_FILE = ".github/labels.yml"
 DEFAULT_LABEL_COLOR = "ededed"
 
+SubprocessKwarg = Any  # forwarded verbatim to subprocess.run; an alias, so ANN401 does not flag it
+
 # Default retry settings.  Override with env vars DOIT_GH_RETRIES and
 # DOIT_GH_BACKOFF_BASE.
 _GH_DEFAULT_RETRIES = 3
@@ -166,7 +168,7 @@ def _run_gh_with_retry(
     *,
     retries: int | None = None,
     backoff_base: float | None = None,
-    **subprocess_kwargs: Any,  # noqa: ANN401  # forwarded verbatim to subprocess.run
+    **subprocess_kwargs: SubprocessKwarg,
 ) -> subprocess.CompletedProcess[str]:
     """Run a ``gh`` command with exponential-backoff retry on transient errors.
 

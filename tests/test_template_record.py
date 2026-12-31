@@ -890,10 +890,9 @@ def test_with_an_empty_record_the_problems_are_what_the_check_lists_as_changed_h
         name for names in template_record.problems(world.root, excludes).values() for name in names
     }
 
-    # It names what the check does bar the one file the check's own matching of the exclusions
-    # fails to leave out (endavis/pyproject-template#1517): the placeholder package's cli.py.
-    assert by_the_check - named == {"src/gnome_connection_manager/cli.py"}
-    assert named - by_the_check == set()
+    # The two agree on the placeholder package's cli.py too, which the check listed although it
+    # is excluded until endavis/pyproject-template#1517 was fixed.
+    assert named == by_the_check
     assert {"changed.txt", "lacked.txt", "src/gnome_connection_manager/__init__.py"} <= named
 
 

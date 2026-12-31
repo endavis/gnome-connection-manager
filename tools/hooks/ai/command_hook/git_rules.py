@@ -286,8 +286,11 @@ def check_delete_protected_branch(tokens: list[str]) -> tuple[bool, str]:
         # Check for remote branch deletion with colon syntax: git push origin :main
         if subcommand == "push":
             for token in cmd_tokens:
-                if token.startswith(":") and token[1:].lower() in PROTECTED_BRANCHES:
-                    return True, f"Deleting protected remote branch '{token[1:]}'"
+                if not token.startswith(":"):
+                    continue
+                branch = _normalize_branch_ref(token[1:])
+                if branch.lower() in PROTECTED_BRANCHES:
+                    return True, f"Deleting protected remote branch '{branch}'"
 
         # Check for local branch deletion: git branch -D main or git branch -d main
         if subcommand == "branch" and ("-d" in cmd_tokens_lower or "-D" in cmd_tokens):
@@ -333,7 +336,9 @@ def check_merge_to_protected(command: str, branch_at: BranchAt) -> tuple[bool, s
         if subcommand_idx is None or tokens_lower[subcommand_idx] != "merge":
             continue
         # Allow a fast-forward-only merge (no merge commit)
-        if "--ff-only" in _command_args(tokens_lower, subcommand_idx + 1):
+        args = _command_args(tokens_lower, subcommand_idx + 1)
+        # dash ends the command at `&>f`, so a flag after it is not the merge's
+        if "--ff-only" in args[: next((i for i, a in enumerate(args) if a[:2] == "&>"), None)]:
             continue
 
         # Check if we're on a protected branch
