@@ -9,7 +9,7 @@ import sys
 import tempfile
 import tomllib
 import zipfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from doit.tools import title_with_actions
@@ -215,6 +215,92 @@ def _missing_py_typed(wheel_path: Path, import_name: str) -> str | None:
     return None if expected in names else expected
 
 
+def _wheel_metadata_version(wheel_path: Path) -> str:
+    """Return the ``Version`` the wheel's ``METADATA`` declares.
+
+    Raises ``ValueError`` when the wheel has no readable ``METADATA`` or no ``Version``.
+    """
+    with zipfile.ZipFile(wheel_path) as zf:
+        candidates = [n for n in zf.namelist() if n.endswith(".dist-info/METADATA")]
+        if len(candidates) != 1:
+            raise ValueError(f"{wheel_path.name} has no single *.dist-info/METADATA")
+        text = zf.read(candidates[0]).decode("utf-8", errors="replace")
+    match = re.search(r"^Version: (.+)$", text, re.MULTILINE)
+    if match is None:
+        raise ValueError(f"{wheel_path.name} METADATA has no Version")
+    return match.group(1).strip()
+
+
+def _version_mismatch(wheel_path: Path, expected: str) -> str | None:
+    """Return a failure message when the wheel's version is not ``expected``, else ``None``.
+
+    Both sides are normalised by PEP 440, so a tag such as ``v1.2.0-rc.1`` matches
+    a wheel versioned ``1.2.0rc1``. ``packaging`` is not a declared dependency; it
+    arrives with pytest and hatchling, so a missing import is reported, not raised.
+    """
+    try:
+        from packaging.version import InvalidVersion, Version
+    except ImportError:
+        return "--expect-version needs the `packaging` package, which is not importable"
+    try:
+        want = Version(expected.strip().removeprefix("v"))
+    except InvalidVersion:
+        return f"--expect-version {expected!r} is not a PEP 440 version"
+    try:
+        found = _wheel_metadata_version(wheel_path)
+        have = Version(found)
+    except (ValueError, InvalidVersion) as exc:
+        return f"could not read the version of {wheel_path.name}: {exc}"
+    if have != want:
+        return (
+            f"wheel version mismatch: {wheel_path.name} is version {found!r}, "
+            f"expected {str(want)!r} (from {expected!r})"
+        )
+    return None
+
+
+def _wheel_package_dir(pyproject: dict[str, Any]) -> str | None:
+    """Return ``[tool.hatch.build.targets.wheel].packages[0]`` (``src/<package>``), or ``None``."""
+    packages = (
+        pyproject.get("tool", {})
+        .get("hatch", {})
+        .get("build", {})
+        .get("targets", {})
+        .get("wheel", {})
+        .get("packages")
+    )
+    if not packages:
+        return None
+    return str(packages[0]).replace("\\", "/").rstrip("/")
+
+
+def _missing_data_files(wheel_path: Path, package_dir: str, import_name: str) -> list[str]:
+    """Return the tracked non-Python files under ``package_dir`` that the wheel lacks.
+
+    The expected files come from ``git ls-files``, so an untracked or ignored file
+    is never expected, nor is a tracked file already deleted from the working tree.
+    ``py.typed`` is left to ``_missing_py_typed``. Each name is the
+    wheel member path, ``<import_name>/<path under package_dir>``.
+
+    Raises ``ValueError`` outside a git checkout (``git`` fails), so the caller can
+    say the check was skipped.
+    """
+    listing = _git(["ls-files", "-z", "--", package_dir])
+    root = PurePosixPath(package_dir)
+    expected: list[str] = []
+    for name in filter(None, listing.split("\0")):
+        # --cached lists a tracked file deleted from disk; the wheel is built without it.
+        if not (Path(name).is_symlink() or Path(name).is_file()):
+            continue
+        relative = PurePosixPath(name).relative_to(root)
+        if relative.suffix == ".py" or relative.name == "py.typed":
+            continue
+        expected.append(f"{import_name}/{relative}")
+    with zipfile.ZipFile(wheel_path) as zf:
+        names = set(zf.namelist())
+    return [member for member in expected if member not in names]
+
+
 def _venv_python(venv_dir: Path) -> Path:
     """Return the venv's ``python`` executable, Windows-aware (``Scripts/python.exe``)."""
     if platform.system() == "Windows":
@@ -276,7 +362,7 @@ def _snapshot_source_tree(dest: Path) -> None:
     _git(["reset", "--quiet", head], cwd=dest)
 
 
-def _check_wheel(dist: str) -> list[str]:
+def _check_wheel(dist: str, expect_version: str = "") -> list[str]:
     """Build (or reuse) a wheel, install it in a throwaway venv, and smoke-test it.
 
     Returns a list of human-readable failure messages; empty means the wheel
@@ -284,6 +370,10 @@ def _check_wheel(dist: str) -> list[str]:
     py.typed, broken entry point, import error) — those become entries in
     the returned list so the caller can report every problem found in one
     run instead of stopping at the first.
+
+    With ``expect_version`` the wheel's ``METADATA`` version must equal it under
+    PEP 440 normalisation. Every tracked non-Python file under the package must be
+    in the wheel; outside a git checkout that check is skipped with a note.
     """
     failures: list[str] = []
 
@@ -328,6 +418,29 @@ def _check_wheel(dist: str) -> list[str]:
             failures.append(
                 f"py.typed missing from wheel: expected {missing!r} in {wheel_path.name}"
             )
+
+        if expect_version:
+            mismatch = _version_mismatch(wheel_path, expect_version)
+            if mismatch is not None:
+                failures.append(mismatch)
+
+        package_dir = _wheel_package_dir(pyproject)
+        if package_dir is None:
+            Console().print(
+                "[yellow]note: no [tool.hatch.build.targets.wheel] packages; "
+                "data files were not checked.[/yellow]"
+            )
+        else:
+            try:
+                failures.extend(
+                    f"data file missing from wheel: {member!r} in {wheel_path.name}"
+                    for member in _missing_data_files(wheel_path, package_dir, import_name)
+                )
+            except ValueError:
+                Console().print(
+                    "[yellow]note: not a git checkout, so the tracked data files are "
+                    "unknown; data files were not checked.[/yellow]"
+                )
 
         venv_dir = tmp_dir / "venv"
         venv_result = subprocess.run(
@@ -414,20 +527,26 @@ def task_package_wheel_check() -> dict[str, Any]:
 
     Installs the wheel into an isolated venv outside the source tree, imports
     the package, runs every ``[project.scripts]`` entry with ``--help``, and
-    confirms ``py.typed`` shipped in the wheel — so a packaging regression
-    (missing module, broken entry point, missing ``py.typed``) fails before it
-    reaches PyPI. See issue #837. A fresh wheel is built from a snapshot of the
-    working tree so the build never writes into the source tree (issue #937).
+    confirms ``py.typed`` and every tracked non-Python file under the package
+    (from ``git ls-files``; skipped with a note outside a git checkout) shipped
+    in the wheel — so a packaging regression (missing module, broken entry
+    point, missing ``py.typed`` or data file) fails before it reaches PyPI. See issue #837.
+    A fresh wheel is built from a snapshot of the working tree so the build never
+    writes into the source tree (issue #937).
 
     Options:
         --dist: Directory containing an already-built wheel to check (e.g.
             ``dist``) instead of building a fresh one. Fails if the directory
             has zero or more than one ``*.whl``.
+        --expect-version: The version being released, for example the tag
+            ``v1.2.0-rc.1``. Fails unless the wheel's METADATA version equals it
+            under PEP 440 normalisation (``1.2.0rc1``). Omit it for local and CI
+            builds, whose versions are development versions.
     """
 
-    def run_wheel_check(dist: str) -> None:
+    def run_wheel_check(dist: str, expect_version: str) -> None:
         console = Console()
-        failures = _check_wheel(dist)
+        failures = _check_wheel(dist, expect_version)
 
         if failures:
             console.print()
@@ -447,6 +566,13 @@ def task_package_wheel_check() -> dict[str, Any]:
                 "default": "",
                 "help": "Directory with an already-built wheel to check (e.g. 'dist'), "
                 "instead of building a fresh one.",
+            },
+            {
+                "name": "expect_version",
+                "long": "expect-version",
+                "default": "",
+                "help": "Version the wheel must have, e.g. a release tag 'v1.2.0-rc.1' "
+                "(compared after PEP 440 normalisation). Omit to skip the version check.",
             },
         ],
         "title": title_with_actions,

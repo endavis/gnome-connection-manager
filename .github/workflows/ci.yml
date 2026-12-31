@@ -25,8 +25,13 @@ on:
 permissions:
   contents: read
 
+# One lane per pull request, keyed on its number: head_ref is only a branch name,
+# so two forks' PRs from same-named branches would cancel each other (#1522).
+# When ci.yml is called (full-matrix, nightly, testpypi, release), github.workflow
+# and github.event are the caller's, so a called run never shares a lane with the
+# PR's own "CI" run.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 env:
@@ -151,7 +156,7 @@ jobs:
           overwrite: true
 
       - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           files: ./tmp/coverage.xml
           flags: unittests

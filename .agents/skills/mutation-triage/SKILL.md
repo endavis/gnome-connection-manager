@@ -122,6 +122,9 @@ guarantee a mutant there dies, so re-running is still how you know a new test re
 
 - `mutants/` is mutmut's cache and is git-ignored; leave it between runs so re-triage stays cheap, and
   delete it only when you want a fully clean regeneration.
+- A mutant that allocates without end fails with `MemoryError` and counts as killed: `tests/conftest.py`
+  limits each mutant's process to 2 GB (`MUTATION_MEMORY_LIMIT_MB`, `0` for none). If the stats run
+  itself fails on `MemoryError`, raise the variable (see "### Memory Limit" in `docs/development/ci-cd-testing.md`).
 - Triage the survivors and uncovered lines that belong to the code the current task already touches.
   One you notice elsewhere is a separate task, not scope creep to fold in here.
 - Once every survivor and uncovered line in scope is classified, and every test you added is proven

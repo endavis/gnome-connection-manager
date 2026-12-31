@@ -1185,6 +1185,26 @@ def test_copilot_deny_json_carries_the_hint(
         ("git merge --ff-only origin/main", 0),
         ("git merge --ff-only origin/main; echo merge", 0),
         ("git merge --ff-only;echo done", 0),
+        # An operator character inside quotes is text, so `--ff-only` after it counts (#1523).
+        ('git merge -m "a; b" --ff-only f', 0),
+        ("git merge f;echo --ff-only", 2),
+        # A redirect is part of the merge, so a flag after it still counts (#1557).
+        ("git merge 2>&1 --ff-only f", 0),
+        ("git merge >&2 --ff-only f", 0),
+        ("git merge >|out --ff-only f", 0),
+        ("git merge <&3 --ff-only f", 0),
+        ("git merge --ff-only f 2>&1", 0),
+        ("2>&1 git merge --ff-only f", 0),
+        ("git merge f 2>&1", 2),
+        ("git merge 2>&1 f", 2),
+        ("2>&1 git merge f", 2),
+        ("git merge f &>out", 2),
+        ("git merge f 2>&1; echo --ff-only", 2),
+        ("git merge f 2>&1&echo --ff-only", 2),
+        ("git merge f 2>&1|cat --ff-only", 2),
+        # dash reads `&>f` as a separator, so a flag after it is not the merge's.
+        ("git merge &>out --ff-only f", 2),
+        ("git merge --ff-only &>out f", 0),
         # Gap 5 (#1007): a newline or a `#` comment does not end the command for
         # shlex, so `--ff-only` on the next line or inside a comment used to
         # count as an argument to the `git merge` before it.
@@ -1233,6 +1253,49 @@ def test_merge_rule_on_main_reads_each_command(
 ) -> None:
     """Matching `git`, `merge` and `--ff-only` anywhere on the line got both ways wrong (#894)."""
     assert _run(hook, monkeypatch, command, branch="main") == expected
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        # The `&` or `|` of a redirect stays in its token (#1557).
+        ("x 2>&1 a", ["x", "2>&1", "a"]),
+        ("x >&2 a", ["x", ">&2", "a"]),
+        ("x >&- a", ["x", ">&-", "a"]),
+        ("x <&3 a", ["x", "<&3", "a"]),
+        ("x &>f a", ["x", "&>f", "a"]),
+        ("x &>>f a", ["x", "&>>f", "a"]),
+        ("x >|f a", ["x", ">|f", "a"]),
+        ("x&>f a", ["x", "&>f", "a"]),
+        # A separator next to a redirect still ends the command.
+        ("x 2>&1;a", ["x", "2>&1", ";", "a"]),
+        ("x 2>&1|a", ["x", "2>&1", "|", "a"]),
+        ("x 2>&1&a", ["x", "2>&1", "&", "a"]),
+        ("x 2>&1&&a", ["x", "2>&1", "&&", "a"]),
+        ("x 2>&1\na", ["x", "2>&1", ";", "a"]),
+        ("x >&2||a", ["x", ">&2", "||", "a"]),
+        ("x |& a", ["x", "|&", "a"]),
+        # A space or a doubled `&` between keeps the separator.
+        ("x & >f a", ["x", "&", ">f", "a"]),
+        ("x&&>f a", ["x", "&&", ">f", "a"]),
+        ("x &&>f a", ["x", "&&", ">f", "a"]),
+        ("x | >f a", ["x", "|", ">f", "a"]),
+        # Quoted or escaped text is not an operator.
+        ("echo 'a>' & x", ["echo", "a>", "&", "x"]),
+        ('echo "a>" & x', ["echo", "a>", "&", "x"]),
+        ("echo a\\> & x", ["echo", "a>", "&", "x"]),
+        ("echo '&>f' a", ["echo", "&>f", "a"]),
+        # Inside a substitution the redirect is whole too.
+        ("x $(y 2>&1 a)", ["x", "$(y", "2>&1", "a)"]),
+        # Quoting that never closes is lexed on whitespace and operators.
+        ("x 2>&1 'a", ["x", "2>&1", "'a"]),
+    ],
+)
+def test_structural_tokens_keep_a_redirect_whole(
+    hook: types.ModuleType, command: str, expected: list[str]
+) -> None:
+    """A redirect operator is one token, and the separators around it are kept (#1557)."""
+    assert hook._structural_tokens(command) == expected
 
 
 # ---------------------------------------------------------------------------

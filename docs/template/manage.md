@@ -169,6 +169,7 @@ Applies the files committed in your project to GitHub:
 - Labels (`.github/labels.yml`)
 - The Actions event policy (derived from the dependabot workflows)
 - GitHub Pages and CodeQL default setup (the same file)
+- The approval policy for workflows from fork pull requests (the same file)
 
 Nothing is read from the live template repository (ADR-9020, ADR-9034). It fails before sending
 anything when `uv`, `.github/repo-settings.toml` or `.github/labels.yml` is missing. It does not

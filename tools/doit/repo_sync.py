@@ -41,9 +41,12 @@ from tools.doit.repo_settings_file import (
 )
 
 _REPO = "repos/{owner}/{repo}"
+_FORK_PR_APPROVAL = f"{_REPO}/actions/permissions/fork-pr-contributor-approval"
 SAME = "same"
 DIFFERENT = "different"
 UNKNOWN = "unknown"
+
+JsonValue = Any  # a JSON value from GitHub; an alias, so ANN401 does not flag it
 
 
 class GhError(Exception):
@@ -64,7 +67,7 @@ def _refused(stderr: str) -> bool:
     return "HTTP 403" in stderr or "HTTP 404" in stderr
 
 
-def _get(endpoint: str, *, required: bool = False) -> Any:  # noqa: ANN401  # a JSON value from GitHub
+def _get(endpoint: str, *, required: bool = False) -> JsonValue:
     """``GET`` *endpoint* and return its JSON, or ``None`` for an HTTP 403 or 404.
 
     Raises:
@@ -104,7 +107,7 @@ def _compare_rules(wanted: list[Any], live: list[Any], path: str) -> list[Findin
     return findings
 
 
-def compare(wanted: Any, live: Any, path: str) -> list[Finding]:  # noqa: ANN401  # a JSON value from GitHub
+def compare(wanted: object, live: object, path: str) -> list[Finding]:
     """Compare *wanted* with *live* and return one finding per value.
 
     Only keys in *wanted* count. An absent live key is ``unknown``. Lists match
@@ -198,6 +201,15 @@ def _pages_findings(settings: RepoSettings) -> list[Finding]:
     live = _get(f"{_REPO}/pages")
     source = live.get("source") if isinstance(live, dict) else None
     return compare(settings.pages, source, "pages")
+
+
+def _actions_findings(settings: RepoSettings) -> list[Finding]:
+    if not settings.actions:
+        return []
+    reply = _get(_FORK_PR_APPROVAL)
+    # ``{}`` rather than ``None``, so an unknown finding names the key, not only the table.
+    live = {"fork_pr_approval": reply.get("approval_policy")} if isinstance(reply, dict) else {}
+    return compare(settings.actions, live, "actions")
 
 
 def _covers_default_branch(ruleset: dict[str, Any]) -> bool:
@@ -307,6 +319,7 @@ def check_repo_settings(settings: RepoSettings, *, root: Path, console: Console)
         findings += _security_findings(settings, repo)
         findings += _code_scanning_findings(settings)
         findings += _pages_findings(settings)
+        findings += _actions_findings(settings)
         findings += _ruleset_findings(settings)
         label_findings, extra_labels = _label_findings(root, console)
         findings += label_findings
@@ -422,7 +435,7 @@ def _report_failure(
     console.print(verbatim(f"{what} failed: {_stderr(result)}", "red"))
 
 
-def _is_organization(repo: Any) -> bool:  # noqa: ANN401  # a JSON value from GitHub
+def _is_organization(repo: object) -> bool:
     owner = repo.get("owner") if isinstance(repo, dict) else None
     return isinstance(owner, dict) and owner.get("type") == "Organization"
 
@@ -582,8 +595,20 @@ def _sync_pages(settings: RepoSettings, *, dry_run: bool, console: Console) -> b
     return True
 
 
+def _sync_actions(settings: RepoSettings, *, dry_run: bool, console: Console) -> bool:
+    """Step 5: ``PUT`` the approval policy for workflows from fork pull requests."""
+    if "fork_pr_approval" not in settings.actions:
+        return True
+    body = {"approval_policy": settings.actions["fork_pr_approval"]}
+    result = _send("PUT", _FORK_PR_APPROVAL, body, dry_run=dry_run, console=console)
+    if _failed(result) and not _warn_unavailable("fork pull request approval", result, console):
+        _report_failure("PUT fork pull request approval", result, console)
+        return False
+    return True
+
+
 def _sync_rulesets(settings: RepoSettings, *, dry_run: bool, console: Console) -> bool:
-    """Step 5: ``PUT`` the matching ruleset keeping its live name, or ``POST`` a new one."""
+    """Step 6: ``PUT`` the matching ruleset keeping its live name, or ``POST`` a new one."""
     if not settings.rulesets:
         return True
     try:
@@ -612,8 +637,8 @@ def _sync_rulesets(settings: RepoSettings, *, dry_run: bool, console: Console) -
 def sync_repo_settings(settings: RepoSettings, *, dry_run: bool, console: Console) -> int:
     """Apply *settings* to the live repository and return the exit code.
 
-    Order, rulesets last: repository, security, CodeQL, Pages, rulesets. Every step
-    runs after an earlier failure. Returns 1 when a required step failed, else 0.
+    Order, rulesets last: repository, security, CodeQL, Pages, actions, rulesets. Every
+    step runs after an earlier failure. Returns 1 when a required step failed, else 0.
     ``dry_run`` makes the same reads and prints each write instead of sending it.
     """
     steps = (
@@ -621,6 +646,7 @@ def sync_repo_settings(settings: RepoSettings, *, dry_run: bool, console: Consol
         _sync_security,
         _sync_code_scanning,
         _sync_pages,
+        _sync_actions,
         _sync_rulesets,
     )
     results = []
@@ -637,8 +663,9 @@ def task_repo_settings_sync() -> dict[str, Any]:
     """Apply ``.github/repo-settings.toml`` to the repository. Needs repo admin.
 
     Sends the repository settings, security features, CodeQL default setup off, the Pages
-    site (only when none exists) and the rulesets, in that order. A key the file leaves
-    out is not sent. Labels and the Actions policy have their own tasks.
+    site (only when none exists), the fork pull request approval policy and the rulesets,
+    in that order. A key the file leaves out is not sent. Labels and the Actions event
+    policy have their own tasks.
 
     Examples:
         doit repo_settings_sync --dry-run

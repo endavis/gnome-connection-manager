@@ -8,7 +8,15 @@ from __future__ import annotations
 
 import re
 
-from skill_doc import REPO_ROOT, code_spans, frontmatter, section, shell_lines, skill_text
+from skill_doc import (
+    REPO_ROOT,
+    code_spans,
+    frontmatter,
+    position,
+    section,
+    shell_lines,
+    skill_text,
+)
 
 NAME = "merge-pr"
 
@@ -54,6 +62,38 @@ def test_an_unaddressed_issue_gets_a_comment() -> None:
     commands = shell_lines(step4)
     assert any(c.startswith("gh issue comment") for c in commands)
     assert any("doit pr_merge" in c and "--auto-close" not in c for c in commands)
+
+
+def test_merge_commands_start_from_the_main_checkout() -> None:
+    """`implement-issue` leaves the session in the worktree the merge removes (#1566)."""
+    commands = shell_lines(section(skill_text(NAME), "### Step 4:"))
+    merges = [c for c in commands if "doit pr_merge" in c]
+    assert merges
+    assert all(c.startswith("cd <main-checkout> && ") for c in merges)
+
+
+def test_follow_up_commands_start_from_the_main_checkout() -> None:
+    """The worktree is gone by then."""
+    text = skill_text(NAME)
+    commands = shell_lines(section(text, "### Step 4:"))
+    assert position(commands, "cd <main-checkout>") < position(commands, "gh issue close")
+    assert "cd <main-checkout>" in commands[position(commands, "gh issue close") - 1]
+    output = code_spans(section(text, "## Output format"))
+    assert "cd <main-checkout> && git branch --show-current" in output
+
+
+def test_unsaved_work_is_checked_before_the_merge() -> None:
+    """The merge removes the PR branch's worktree."""
+    text = skill_text(NAME)
+    commands = shell_lines(section(text, "### Step 4:"))
+    merge = position(commands, "doit pr_merge")
+    for check in ("git worktree list --porcelain", "status --porcelain", "log --oneline origin/"):
+        assert position(commands, check) < merge, check
+    assert "headRefName" in "\n".join(shell_lines(section(text, "### Step 1:")))
+
+
+def test_a_session_in_a_worktree_does_not_stop() -> None:
+    assert "stop and say so" not in section(skill_text(NAME), "### Step 4:")
 
 
 def test_agents_md_points_at_the_skill_section() -> None:

@@ -97,11 +97,10 @@ files = [
     ".github/workflows/codeql.yml",
     ".github/workflows/dependabot-automerge.yml",
     ".github/workflows/dependabot-blocked-label.yml",
-    ".github/workflows/merge-gate.yml",
     ".github/workflows/pr-checks.yml",
 ]
-differs = "Each job sets `timeout-minutes`, which the template's jobs do not: 5, and 15 for CodeQL's analyze job."
-why = "A job that hangs otherwise runs until GitHub stops it, and tests/test_ci_diagnostics.py fails a job with no limit (#640, 718aa8c)."
+differs = "Each job's `timeout-minutes` is shorter than the template's: 5 where the template has 10, and 15 for CodeQL's analyze job, where it has 60."
+why = "A job that hangs otherwise runs until GitHub stops it, and tests/test_ci_diagnostics.py fails a job with no limit (#640, 718aa8c). The template set limits of its own later, and #720 kept GCM's."
 
 [[own]]
 files = [".github/workflows/ci.yml"]
@@ -110,13 +109,18 @@ why = "PyGObject is an apt package built for the system's Python and not on PyPI
 
 [[own]]
 files = [".github/workflows/daily-check.yml"]
-differs = "It builds its environment as ci.yml does, from /usr/bin/python3 with apt's GTK stack, and has time limits: 60 minutes for the job and 30 for the `Run doit code_check` step."
+differs = "It builds its environment as ci.yml does, from /usr/bin/python3 with apt's GTK stack, and has other time limits: 60 minutes for the job, where the template has 30, and 30 for the `Run doit code_check` step."
 why = "As for ci.yml: GCM reaches GTK through apt's PyGObject, as the file's comment says (#324). #640 set the limits (718aa8c)."
 
 [[own]]
 files = [".github/workflows/mutation.yml"]
-differs = "It builds its environment as ci.yml does, from /usr/bin/python3 with apt's GTK stack, though with fewer packages than ci.yml installs; it sets no Hypothesis profile and fails a run that checked no mutant. Its limits are 60 minutes for the job, 45 for `Run mutmut` where the template's is 120, and 10 for the report job."
+differs = "It builds its environment as ci.yml does, from /usr/bin/python3 with apt's GTK stack, though with fewer packages than ci.yml installs; it sets no Hypothesis profile and fails a run that checked no mutant. Its limits are 60 minutes for the job, 45 for `Run mutmut` and 10 for the report job, where the template's are 240, 120 and 15. The template fails such a run too since #1518 of its own, in other words."
 why = "As for ci.yml, and GCM has no property tests (#324). A run that checked no mutant used to pass, and #624 made it fail; #640 set the limits (718aa8c). tests/test_ci_diagnostics.py names each package of ci.yml that this file leaves out, and why."
+
+[[own]]
+files = [".github/workflows/mutation-start.yml"]
+differs = "It builds its environment as mutation.yml does, from /usr/bin/python3 with apt's GTK stack, on ubuntu-24.04, and sets no Hypothesis profile. Its `paths:` are GCM's selected tests and `also_copy` paths."
+why = "As for mutation.yml: GCM reaches GTK through apt's PyGObject, and has no property tests. tests/test_mutation_start_workflow.py holds `paths:` to `[tool.mutmut]` (#720)."
 
 [[own]]
 files = ["tests/test_ci_workflow.py"]
@@ -155,8 +159,8 @@ why = "It describes this repository, and #324 names AGENTS.md among GCM's own fi
 
 [[own]]
 files = ["pyproject.toml"]
-differs = "The project's metadata and static version, the build (hatchling without hatch-vcs), the dependencies and their floors (pyaes at run time, no click or rich), the entry points, and the settings of ruff, mypy, bandit, vulture, pytest, coverage, mutmut and commitizen are GCM's. It also has `[tool.pyproject-template.doit-naming]`, which the template lacks."
-why = "The version is static (#291) and the changelog is written by hand (#311). The tool settings are GCM's own decisions, and the floors move with the lock file, not with a sync (#324; the same in #589, #593 and #602). pytest's `addopts` load only the plugins they name, as the virtualenv sees the system's packages, and a plugin of theirs stopped pytest before it collected a test (#252, #671). Comments beside the settings say more."
+differs = "The project's metadata and static version, the build (hatchling without hatch-vcs), the dependencies and their floors (pyaes at run time, no click or rich), the entry points, and the settings of ruff, mypy, bandit, vulture, pytest, coverage, mutmut and commitizen are GCM's. `[tool.package_coverage]` asks for 70, not 80, and `griffe` is not a dev dependency. It also has `[tool.pyproject-template.doit-naming]`, which the template lacks."
+why = "The version is static (#291) and the changelog is written by hand (#311). The tool settings are GCM's own decisions, and the floors move with the lock file, not with a sync (#324; the same in #589, #593 and #602). pytest's `addopts` load only the plugins they name, as the virtualenv sees the system's packages, and a plugin of theirs stopped pytest before it collected a test (#252, #671). The package measured 72% when the gate came, as app.py is mostly GTK code that the tests drive in subprocesses, and only the excluded breaking-change-detection.yml runs griffe (#720). Comments beside the settings say more."
 
 [[own]]
 files = [".gitignore"]

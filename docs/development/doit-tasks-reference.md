@@ -1003,7 +1003,7 @@ doit repo_settings_check --file=custom/repo-settings.toml
 ```
 
 **What it does:**
-- Reads and validates the settings file, then compares each value it names with the repository: the general settings, security features, code scanning, Pages source and rulesets. It also compares `.github/labels.yml` with the labels on GitHub and the derived Actions event policy with the live one.
+- Reads and validates the settings file, then compares each value it names with the repository: the general settings, security features, code scanning, Pages source, fork pull request approval policy and rulesets. It also compares `.github/labels.yml` with the labels on GitHub and the derived Actions event policy with the live one.
 - Prints each value that differs or is unknown, then a count of each state. Labels that exist only on GitHub are listed as information, not as differences.
 - A value GitHub does not return, or an HTTP 403 or 404 on a side endpoint, is unknown and not a difference. Keys the file leaves out are not compared.
 - Exits 0 when nothing differs, and 1 when a value differs, the file is missing or invalid, or a call fails. A missing file is named in the message.
@@ -1026,10 +1026,10 @@ doit repo_settings_sync --file=custom/repo-settings.toml
 ```
 
 **What it does:**
-- Reads and validates the settings file, then sends in this order, rulesets last: `PATCH` of the general settings; the security settings (`PATCH` for secret scanning and push protection, `PUT` or `DELETE` on `automated-security-fixes`); CodeQL default setup off, only when it is configured; the Pages site, only when none exists and its branch does; the rulesets.
+- Reads and validates the settings file, then sends in this order, rulesets last: `PATCH` of the general settings; the security settings (`PATCH` for secret scanning and push protection, `PUT` or `DELETE` on `vulnerability-alerts` for Dependabot alerts, `PUT` or `DELETE` on `automated-security-fixes`); CodeQL default setup off, only when it is configured; the Pages site, only when none exists and its branch does; `PUT` of the fork pull request approval policy; the rulesets.
 - Matches an existing ruleset by name, then by the same target with the default branch in its conditions, and keeps that ruleset's own name.
 - A key the file leaves out is not sent. `visibility`, `private`, `name`, `description` and `homepage` are never sent. `allow_forking` is sent only for an organization.
-- Runs every step after a failed one. HTTP 403, 404 and 422 on the security settings, a missing Pages branch and a 403 from CodeQL warn and do not fail.
+- Runs every step after a failed one. HTTP 403, 404 and 422 on the security settings and the fork pull request approval policy, a missing Pages branch and a 403 from CodeQL warn and do not fail.
 - Exits 0 when no required step failed, and 1 when one did or the file is missing or invalid.
 
 **Options:**
@@ -1594,7 +1594,7 @@ doit package_build
 ```
 
 **What it does:**
-- Builds source distribution and wheel
+- Builds source distribution (the package, `README.md`, `LICENSE`, `CHANGELOG.md` and `pyproject.toml`, per `[tool.hatch.build.targets.sdist]`) and wheel
 - Output in `dist/` directory
 
 **Equivalent command:**
@@ -1605,7 +1605,7 @@ uv build
 ### `package_wheel_check`
 
 Install the built wheel into a throwaway venv and smoke-test it, so a packaging regression
-(missing module, broken entry point, missing `py.typed`) fails before it ships. Part of `doit code_check`.
+(missing module, broken entry point, missing `py.typed` or data file, wrong version) fails before it ships. Part of `doit code_check`.
 
 ```bash
 # Build a fresh wheel and check it
@@ -1613,6 +1613,9 @@ doit package_wheel_check
 
 # Check the single *.whl already in dist/ instead of rebuilding
 doit package_wheel_check --dist=dist
+
+# Also require the wheel's version to be the one being released
+doit package_wheel_check --dist=dist --expect-version=v1.2.0-rc.1
 ```
 
 **What it does:**
@@ -1620,6 +1623,10 @@ doit package_wheel_check --dist=dist
   the working tree, uncommitted changes included, so the version hook rewrites the clone's
   `_version.py` and not the one in `src/`
 - Confirms `py.typed` is in the wheel
+- Confirms every tracked non-Python file under the package (`[tool.hatch.build.targets.wheel]`
+  `packages`, listed by `git ls-files`) is in the wheel, and names each missing one. Outside a git
+  checkout the tracked files are unknown, so this check is skipped with a note
+- With `--expect-version`, confirms the wheel's `METADATA` version equals it
 - Installs it into an isolated venv and imports the package, confirming it was loaded from the
   venv rather than the source tree
 - Runs every `[project.scripts]` entry with `--help`
@@ -1627,6 +1634,9 @@ doit package_wheel_check --dist=dist
 **Options:**
 - `--dist`: Directory with an already-built wheel to check (e.g. `dist`), instead of building a
   fresh one. Fails if the directory has zero or more than one `*.whl`.
+- `--expect-version`: The version being released, such as a tag (`v1.2.0-rc.1`). Both it and the
+  wheel's version are normalised by PEP 440, so that tag matches a wheel versioned `1.2.0rc1`.
+  Without it the version is not compared, because local and CI builds have development versions.
 
 ---
 

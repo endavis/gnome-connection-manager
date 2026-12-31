@@ -576,8 +576,42 @@ def _strip_shell_comments(command: str) -> str:
     return "".join(out)
 
 
+_HIDE_REDIRECT = str.maketrans("&|", "\ue000\ue001")
+
+
+def _protect_redirect_operators(text: str) -> str:
+    """Hide the `&` or `|` of each unquoted redirect (`>&`, `<&`, `>|`, `&>`) from shlex.
+
+    Quotes and escapes are tracked, so `echo 'a>' & x`, `& >f`, `&&>f` and `2>&1&`
+    keep their separator. A glued `x&>f` gets a space, so `x` stays a word.
+    """
+    out: list[str] = []
+    quote = prev = ""
+    index = 0
+    while index < len(text):
+        char, pair = text[index], text[index : index + 2]
+        step = 1
+        if char == "\\" and quote != "'":
+            step = 2
+        elif quote or char in "'\"":
+            quote = "" if char == quote else (quote or char)
+        elif char in "&|" and (prev == ">" or (char == "&" and prev == "<")):
+            char = char.translate(_HIDE_REDIRECT)  # `>&`, `<&`, `>|`
+        elif pair in ("&&", "||", "|&"):
+            step = 2  # a control operator
+        elif pair == "&>":
+            char = (" " if out and not out[-1].isspace() else "") + "\ue000"
+        out.append(text[index : index + step] if step > 1 else char)
+        prev = text[index] if step == 1 and not quote else ""
+        index += step
+    return "".join(out)
+
+
 def _structural_tokens(command: str) -> list[str]:
     """Tokenize *command* with each unquoted newline or glued separator as its own token.
+
+    A redirect (`2>&1`, `&>f`, `>|f`) stays one token; dash reads `&>f` as a
+    separator and `>f`, the hook as bash does.
 
     Built on ``shlex.shlex`` directly rather than :func:`tokenize` (``shlex.
     split``), so ``&&``, ``;``, ``|``, ``&`` and an unquoted newline become
@@ -594,7 +628,7 @@ def _structural_tokens(command: str) -> list[str]:
     when the other two checks started reusing it (#1011). Its behaviour is
     unchanged by the rename.
     """
-    stripped = _strip_shell_comments(command)
+    stripped = _protect_redirect_operators(_strip_shell_comments(command))
     try:
         lexer = shlex.shlex(stripped, posix=True, punctuation_chars=_MERGE_RULE_PUNCTUATION)
         lexer.whitespace = " \t\r"
@@ -607,6 +641,8 @@ def _structural_tokens(command: str) -> list[str]:
         tokens = re.findall(r"[;&|\n]+|[^\s;&|]+", stripped)
     # A run of operators that includes a newline is a separator, whatever else
     # it holds: ``&&\n`` and ``;\n`` both end the command.
+    show = str.maketrans("\ue000\ue001", "&|")
+    tokens = [token.translate(show) for token in tokens]
     return [
         ";" if "\n" in token and not token.strip(_MERGE_RULE_PUNCTUATION) else token
         for token in tokens

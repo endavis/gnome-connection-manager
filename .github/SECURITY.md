@@ -49,11 +49,15 @@ A finding takes one of two tracks, depending on the code it is in.
 This track covers what a release installs, `src/` and `data/`, and `install.sh`, which
 installs it. The install line takes `install.sh` from `main`, so a fix to it needs no release.
 
-1. **Assessment:** Verify and assess the reported vulnerability
-2. **Fix Development:** Develop and test a fix in a private repository, such as the security advisory's temporary private fork
-3. **Advisory:** Create a security advisory with details
-4. **Release:** Release a patched version
-5. **Disclosure:** Publicly disclose the vulnerability after users have had time to update
+1. **Assessment:** Verify and assess the reported vulnerability, keeping the command and its output
+2. **Advisory:** File the finding as a private draft security advisory, and prepare the fix locally. Open the issue and push the branch only when the fix is ready.
+3. **Fix in the open, worded neutrally:** The fix takes the normal Issue → Branch → PR → Merge flow, so CI, code scanning and the branch rules apply to it. The issue, PR and commit messages describe the change and never the bypass, reproduction commands or the advisory.
+4. **Release:** Release a patched version soon after the merge
+5. **Disclosure:** Publish the advisory once the release is out and users have had time to update
+
+The fix diff is public between the push and the release. Accepting that is the price of running the same checks as any other change to `src/`.
+
+**Private fork exception.** The repo admin may choose the advisory's temporary private fork instead, for example for a critical finding under embargo. GitHub runs no CI on pull requests in a temporary private fork, and does not enforce the target branch's protection rules when the advisory is merged, so such a fix skips the status checks, CodeQL results, signed commits and merge rules. Run the full `doit code_check` locally first. AI agents must ask the repo admin before creating a private fork.
 
 ### Development tooling
 
@@ -130,6 +134,17 @@ working tree (`pre-commit`, `doit`, `uv`) read whatever is checked out, so check
 is already enough to run its code if the tool fires automatically; see
 endavis/pyproject-template#1033 for the case that prompted this.
 
+The same goes for starting an AI agent in a checkout of the branch, because the agent loads that
+checkout's instruction files, skills and hooks, and for approving a fork PR's CI run, which runs the
+PR's code on GitHub's runners. Which PRs wait for that approval is a repository setting: see
+[Fork pull request approval](../docs/development/github-repository-settings.md#fork-pull-request-approval).
+
+Read the diff on GitHub or with `gh pr diff <number>`, which checks nothing out. Look first at
+changes to:
+
+- **Agent configuration:** `AGENTS.md`, `.claude/`, `.agents/`, `.codex/`, `.copilot/`, `.github/`
+- **Code that runs:** `tools/`, `tests/`, `pyproject.toml`, `uv.lock`, `.pre-commit-config.yaml`
+
 ## Bug Bounty Program
 
 We currently do not have a bug bounty program.
@@ -141,4 +156,4 @@ If you have questions about this security policy, please
 
 ---
 
-Last updated: 2026-12-23
+Last updated: 2026-12-31

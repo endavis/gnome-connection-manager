@@ -487,7 +487,7 @@ Fill out the PR template (`.github/pull_request_template.md`):
 
 1. **Automated checks** - CI must pass: `ci-complete` is a required check, and it passes only
    when the `test`, `lint`, `package` and `docs` jobs of `ci.yml` do
-2. **Code review** - At least one maintainer approval required
+2. **Code review** - At least one maintainer approval required. Maintainers read a pull request from outside the project before running it or approving its CI run: see [Untrusted Branches](SECURITY.md#untrusted-branches)
 3. **Address feedback** - Respond to review comments
 4. **Add `ready-to-merge` label** - When PR is approved and CI passes (see below)
 5. **Merge** - Maintainer will merge when approved

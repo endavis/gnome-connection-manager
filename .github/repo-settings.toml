@@ -1,9 +1,10 @@
 # Managed repository settings, kept in version control.
 #
 # This file holds the settings of the GitHub repository that a project
-# manages: general settings, security features, branch rules, code scanning
-# and the Pages source. Labels are in `.github/labels.yml`, and the Actions
-# event policy is derived from the dependabot workflow files.
+# manages: general settings, security features, branch rules, code scanning,
+# the Pages source and the approval policy for fork pull requests. Labels are
+# in `.github/labels.yml`, and the Actions event policy is derived from the
+# dependabot workflow files.
 #
 # A key or table left out of this file is not managed: it is not compared and
 # not sent. The visibility, name, description and home page of a repository
@@ -38,6 +39,12 @@ vulnerability_alerts = "enabled"
 [code_scanning]
 # The only accepted value: the default setup is off, because CodeQL runs from a workflow.
 default_setup = "not-configured"
+
+[actions]
+# Which fork pull request authors need approval before their workflows run:
+# "first_time_contributors_new_to_github", "first_time_contributors" or
+# "all_external_contributors". `pull_request_target` workflows are not covered.
+fork_pr_approval = "all_external_contributors"
 
 [[rulesets]]
 name = "main"

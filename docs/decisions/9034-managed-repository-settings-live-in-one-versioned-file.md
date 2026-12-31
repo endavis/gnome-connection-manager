@@ -20,7 +20,7 @@ The managed settings of a repository were spread over several places: the names 
 
 ## Decision
 
-1. **One TOML file, `.github/repo-settings.toml`, holds the managed settings.** Tables: `[repository]` (the general settings, including `allow_forking`, which applies to organization-owned repositories only), `[security]`, `[code_scanning]`, `[pages]` and `[[rulesets]]`. The ruleset keeps the GitHub API's key names, so it is sent as written.
+1. **One TOML file, `.github/repo-settings.toml`, holds the managed settings.** Tables: `[repository]` (the general settings, including `allow_forking`, which applies to organization-owned repositories only), `[security]`, `[code_scanning]`, `[pages]`, `[actions]` and `[[rulesets]]`. The ruleset keeps the GitHub API's key names, so it is sent as written.
 2. **A key or table left out is not managed.** It is not compared and not sent.
 3. **Five values are never managed:** `visibility`, `private`, `name`, `description` and `homepage`. They belong to one project, and the reader rejects them with its own message.
 4. **Labels stay in `.github/labels.yml`.** The file already exists, has a reader, a task, tests and downstream edits.
@@ -41,5 +41,6 @@ TOML is in the standard library, allows comments and writes booleans unambiguous
 - A project edits the values it wants to differ and may list the file in `sync-exclude.toml`.
 - Tests that pin the template's own values are template-owned, so a project may change its values.
 - `[security]` also holds `vulnerability_alerts` (#1505). It has its own endpoint, where a 404 means disabled rather than unknown, and it is sent before Dependabot security updates, which GitHub refuses while alerts are off.
+- `[actions]` holds `fork_pr_approval`, the approval policy for workflows from fork pull requests (#1578). It does not cover `pull_request_target` workflows, and it is separate from the Actions event policy, which stays derived.
 
-See [GitHub Repository Settings](../development/github-repository-settings.md#the-settings-file) and the [Doit Tasks Reference](../development/doit-tasks-reference.md#repo_settings_sync). Issues: #1487, #1505.
+See [GitHub Repository Settings](../development/github-repository-settings.md#the-settings-file) and the [Doit Tasks Reference](../development/doit-tasks-reference.md#repo_settings_sync). Issues: #1487, #1505, #1578.

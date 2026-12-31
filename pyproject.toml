@@ -152,6 +152,7 @@ ignore = [
 "tests/test_workflow_action_pinning.py" = ["TC"]
 "tests/test_dependabot_*.py" = ["TC"]
 "tests/test_mutation_issue.py" = ["TC"]
+"tests/test_mutation_start_check.py" = ["TC"]
 # The template's own tests, taken whole into a folder of their own (#324).
 "tests/template/*" = ["TC", "PTH"]
 "tests/test_*_skill*.py" = ["TC"]
@@ -337,12 +338,18 @@ addopts = [
     # test that reads one finds no file, and the three that run griffe skip where it is not
     # installed.
     "--deselect=tests/test_workflow_scripts.py::test_griffe",
+    "--deselect=tests/test_workflow_scripts.py::test_the_dev_extra_declares_griffe_directly",
     "--deselect=tests/test_workflow_scripts.py::test_the_report_step",
     "--deselect=tests/test_workflow_scripts.py::test_fork_pr",
     "--deselect=tests/test_workflow_scripts.py::test_same_repo_pr",
     "--deselect=tests/test_workflow_scripts.py::test_breaking_change_job",
     "--deselect=tests/test_workflow_scripts.py::test_publish_action_is_pinned",
     "--deselect=tests/test_workflow_scripts.py::test_sbom",
+    # GCM's ci.yml measures coverage in its `test` job and has no `coverage` job to check (#720).
+    "--deselect=tests/test_package_coverage.py::test_ci_coverage_job_runs_the_package_check_after_the_tests",
+    # GCM's entry points are not click groups, so this test skips for each, and CI fails on a
+    # skip. The imports that the pages show are still checked (#720).
+    "--deselect=tests/test_doc_commands_and_imports.py::test_script_is_checkable",
     # GCM's Release Process in .github/CONTRIBUTING.md is its own, a tag on main, and has none
     # of the template's `doit release_create` steps that this test looks for there.
     "--deselect=tests/test_release_steps_doc.py::test_the_list_names_the_checks_before_the_pull_in_code_order[.github/CONTRIBUTING.md]",
@@ -368,6 +375,11 @@ exclude_lines = [
     "if __name__ == .__main__.:",
     "if TYPE_CHECKING:",
 ]
+
+[tool.package_coverage]
+# What `doit code_coverage` holds the package to, through tools/package_coverage.py. app.py is
+# mostly GTK code that the tests drive in subprocesses, which are not measured (#720).
+fail_under = 70
 
 [tool.mutmut]
 source_paths = ["src/"]

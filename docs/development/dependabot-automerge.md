@@ -142,7 +142,8 @@ A run blocked before the policy existed cannot be re-run. To re-evaluate an
 open dependabot PR, have Dependabot push to it: post `@dependabot recreate`
 (or `@dependabot rebase` when the branch is behind `main`) from a real user
 account. Closing and reopening the PR starts the workflow, but its job is
-skipped, because it runs only when the actor is `dependabot[bot]`.
+skipped, because it runs only when `dependabot[bot]` both opened the PR and
+triggered the event.
 
 ## Required GitHub App configuration
 

@@ -79,10 +79,10 @@ def _needs_closure(jobs: dict[str, Any], name: str) -> set[str]:
     return seen
 
 
-def _run_bash(script: str) -> int:
+def _run_bash(script: str, extra_env: dict[str, str] | None = None) -> int:
     return subprocess.run(
         ["bash", "-c", script],
-        env=dict(os.environ),
+        env={**os.environ, **(extra_env or {})},
         capture_output=True,
         text=True,
         check=False,
@@ -169,9 +169,13 @@ def check_ci_complete_shape(workflow: dict[Any, Any]) -> None:
 _RESULT = re.compile(r"\$\{\{\s*needs\.([A-Za-z0-9_-]+)\.result\s*\}\}")
 
 
-def _ci_complete_exit_code(workflow: dict[Any, Any], results: dict[str, str]) -> int:
+def _ci_complete_exit_code(
+    workflow: dict[Any, Any], results: dict[str, str], full_matrix: str = ""
+) -> int:
     script = _single_run_script(workflow["jobs"]["ci-complete"])
-    return _run_bash(_RESULT.sub(lambda m: results[m.group(1)], script))
+    return _run_bash(
+        _RESULT.sub(lambda m: results[m.group(1)], script), {"FULL_MATRIX": full_matrix}
+    )
 
 
 def check_ci_complete_script(workflow: dict[Any, Any], tolerated_skips: set[str]) -> None:
@@ -182,11 +186,18 @@ def check_ci_complete_script(workflow: dict[Any, Any], tolerated_skips: set[str]
         for result in ("failure", "cancelled"):
             code = _ci_complete_exit_code(workflow, {**ok, name: result})
             assert code != 0, f"ci-complete passes when '{name}' is {result}"
-        code = _ci_complete_exit_code(workflow, {**ok, name: "skipped"})
+        skipped = {**ok, name: "skipped"}
         if name in tolerated_skips:
-            assert code == 0, f"ci-complete fails when '{name}' is skipped"
+            # Tolerated only on a full_matrix run; empty means push or pull_request.
+            code = _ci_complete_exit_code(workflow, skipped, "true")
+            assert code == 0, f"ci-complete fails when '{name}' is skipped on full_matrix"
+            for full_matrix in ("false", ""):
+                code = _ci_complete_exit_code(workflow, skipped, full_matrix)
+                assert code != 0, f"ci-complete passes when '{name}' is skipped, {full_matrix=!r}"
         else:
-            assert code != 0, f"ci-complete passes when '{name}' is skipped"
+            for full_matrix in ("true", "false", ""):
+                code = _ci_complete_exit_code(workflow, skipped, full_matrix)
+                assert code != 0, f"ci-complete passes when '{name}' is skipped"
 
 
 class TestCiComplete:

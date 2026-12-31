@@ -111,18 +111,19 @@ class TestConcurrency:
         workflow = _load_workflow()
         assert "concurrency" in workflow, "workflow must declare a concurrency block"
 
-    def test_concurrency_group_keyed_on_ref(self) -> None:
-        """The group key must reference ``head_ref || ref``.
+    def test_concurrency_group_keyed_on_pr_number_or_ref(self) -> None:
+        """The group key must be the PR number, falling back to ``github.ref``.
 
-        ``head_ref`` is only set for PR events and points at the PR's source
-        branch; ``ref`` is the fallback for push/schedule/dispatch events.
-        Using the pair gives each PR its own concurrency lane while still
-        scoping main-branch runs to ``refs/heads/main``.
+        ``github.event.pull_request.number`` is unique per PR, unlike
+        ``github.head_ref``, which two forks can share (#1522). ``github.ref``
+        is the fallback for push/schedule/dispatch events and for callers of
+        this reusable workflow that are not pull request events.
         """
         workflow = _load_workflow()
         group: str = workflow["concurrency"]["group"]
-        assert "github.head_ref" in group
+        assert "github.event.pull_request.number" in group
         assert "github.ref" in group
+        assert "github.head_ref" not in group
 
     def test_concurrency_cancel_in_progress(self) -> None:
         """``cancel-in-progress: true`` supersedes stale runs on a new push."""

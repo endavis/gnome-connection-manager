@@ -47,6 +47,7 @@ single up-front check turns a missing permission into one clear message instead 
 | `[security]` | Secret scanning, push protection, Dependabot alerts (`vulnerability_alerts`) and Dependabot security updates, each `"enabled"` or `"disabled"` |
 | `[code_scanning]` | `default_setup`, which only accepts `"not-configured"` |
 | `[pages]` | The Pages source `branch` and `path` (`/` or `/docs`) |
+| `[actions]` | `fork_pr_approval`: `"first_time_contributors_new_to_github"`, `"first_time_contributors"` or `"all_external_contributors"` |
 | `[[rulesets]]` | Branch rulesets, with the GitHub API's key names |
 
 - A key or table left out of the file is not managed: it is not compared and not sent.
@@ -61,11 +62,13 @@ single up-front check turns a missing permission into one clear message instead 
 `doit repo_settings_sync` applies the file; `--dry-run` prints each request and sends none. The
 requests go in this order, rulesets last: the `[repository]` `PATCH`; the security settings (a
 separate `PATCH` for secret scanning and push protection, then `PUT` or `DELETE` on
+`vulnerability-alerts` for Dependabot alerts, then `PUT` or `DELETE` on
 `automated-security-fixes`); CodeQL default setup turned off only when it is configured; the Pages
 site created only when none exists and its branch does (an existing site is left alone); the
-rulesets. Every step runs after an earlier failure, and the task exits 1 when a required step failed.
-A security setting GitHub refuses with HTTP 403, 404 or 422, a missing Pages branch and a CodeQL
-403 warn and do not fail.
+`PUT` on `actions/permissions/fork-pr-contributor-approval`; the rulesets. Every step runs after an
+earlier failure, and the task exits 1 when a required step failed. A security setting or the fork
+pull request approval policy that GitHub refuses with HTTP 403, 404 or 422, a missing Pages branch
+and a CodeQL 403 warn and do not fail.
 
 - `manage.py repo` and the setup wizard run `update_all_repo_settings()`, which runs the labels
   task, the Actions policy task and `doit repo_settings_sync`, in that order. The wizard does so
@@ -136,6 +139,8 @@ The check names are job ids, not workflow names. `ci-complete` runs with
 `if: always()` and needs every CI job, so requiring it requires all of CI;
 `require-label` is the Merge Gate. Both workflows run on `pull_request` to
 `main` with no path filter, so the checks always report (#1403).
+
+`mutation-start.yml` (job id `start`) has a path filter, so it does not always report, and it is not a required status check: do not add it to `required_status_checks`, or a pull request that leaves its paths alone would wait for a check that never runs. See [Pull Request Check](ci-cd-testing.md#pull-request-check).
 
 **Automated:** Yes, `doit repo_settings_sync` sends it last.
 The wizard applies it after its last push to `main`, because the rules require
@@ -209,6 +214,7 @@ It creates the policy that lets the two dependabot workflows use `pull_request_t
 when it drifted. A failure (for example a token without the right to administer Actions settings)
 warns and names the manual steps; it does not stop setup. See
 [Dependabot Auto-merge → Required Actions event policy](dependabot-automerge.md#required-actions-event-policy).
+This policy is a different setting from `fork_pr_approval` in the settings file.
 
 ## GitHub Actions Workflows
 
@@ -225,9 +231,22 @@ each workflow, its trigger, and required permissions.
 | **Breaking Change Detection** | `breaking-change-detection.yml` | PR (opened, synchronize, edited) | `contents: read`, `issues: write`, `pull-requests: write` |
 | **Benchmark** | `benchmark.yml` | Push to `main`, PR to `main`, `workflow_dispatch` | `contents: read` (per job: `contents: write` on `store`) |
 | **Mutation Testing** | `mutation.yml` | Scheduled (Sunday midnight UTC), `workflow_dispatch` | `contents: read` (per job: `issues: write` on `report`) |
+| **Mutation Start Check** | `mutation-start.yml` | PR to `main` (opened, synchronize, reopened) that changes `src/`, the selected tests, `pyproject.toml` or `uv.lock` | `contents: read` |
 | **Release** | `release.yml` | Tag push (`vX.Y.Z`), `workflow_dispatch` (fails unless run for a `vX.Y.Z` tag) | `contents: read`, `id-token: write` (per job: `contents: write`) |
 | **TestPyPI** | `testpypi.yml` | Tag push (PEP 440 prerelease tags: `v*a[0-9]*`, `v*b[0-9]*`, `v*rc[0-9]*`, `v*.dev[0-9]*`), `workflow_dispatch` | `contents: read`, `id-token: write` |
 | **Repository Settings Check** | `repo-settings-check.yml` | Scheduled (Monday 05:31 UTC), `workflow_dispatch` | `contents: read`, `issues: write` |
+
+### Workflows that must not run pull request code
+
+GitHub runs a `pull_request_target` workflow with the base repository's secrets and token, also for a
+pull request from a fork, and without the [approval](#fork-pull-request-approval) that a fork's
+`pull_request` workflows may need. Such a workflow must never check out, install, build or run
+anything from the pull request. The same rule covers a `workflow_run` workflow that follows a pull
+request workflow. Run pull request code from `pull_request` only.
+
+The two dependabot workflows use `pull_request_target` and follow this rule. See
+[Dependabot Auto-merge](dependabot-automerge.md). Before running an outside pull request yourself, see
+[Untrusted Branches](../../.github/SECURITY.md#untrusted-branches).
 
 ### Repository settings check
 
@@ -376,6 +395,13 @@ Administration permission, that GitHub Advanced Security isn't enabled for
 the repository, or (`PATCH` only) that the repository is archived. See
 issues #431 and #1034, and
 [Consumer Notes](../template/consumer-notes.md#managepy-repo-now-disables-codeql-default-setup).
+
+### Fork pull request approval
+
+`fork_pr_approval` in the `[actions]` table says which fork pull
+request authors need approval before their workflows run. GitHub documents the setting for public
+repositories. If GitHub refuses the request with HTTP 403, 404 or 422, the sync warns and does not
+fail. Workflows triggered by `pull_request_target` run without this approval.
 
 ## Dependabot
 

@@ -103,6 +103,7 @@ drift checker will offer them:
 | :--- | :--- |
 | `tests/agent_roster.py` | Yes — a helper, not a test. Required by the roster-aware tests below. |
 | `tests/doc_scan.py` | Yes — a helper, not a test. Required by `test_markdown_links.py`, `test_documented_paths.py` and `test_instruction_pointers.py` below; adopt it together with them. |
+| `tests/test_doc_commands_and_imports.py` | Yes, with `tests/doc_scan.py` — checks that the project's own CLI commands and package imports shown in code blocks exist. Mark a block that shows code the reader is meant to write with `<!-- doc-check: hypothetical -->` on the line before it. |
 | `tests/test_cross_agent_contract.py` | Yes if you wire more than one AI agent; it derives its scope from the roster and checks nothing for agents you dropped. |
 | `tests/test_instruction_pointers.py` | Yes — catches instruction files pointing at sections and commands that do not exist. |
 | `tests/test_workflow_action_pinning.py` | Yes if you keep `.github/workflows/`. |
@@ -211,6 +212,7 @@ For each workflow file flagged as **Modified** or **Missing**:
 - `testpypi.yml` - Pre-release testing
 - `pr-checks.yml` - PR validation
 - `merge-gate.yml` - Merge requirements
+- `mutation-start.yml` - Pull request check that the mutation run can start (with `tools/mutation_start_check.py` and its two tests); set its `paths:` to your `[tool.mutmut]` selection (a directory as `<dir>/**`)
 
 **Check for ADRs:** If the project has ADRs documenting intentional divergences from template workflows, respect those decisions.
 
@@ -305,12 +307,11 @@ AI coding assistants (Claude Code, Copilot, Codex, Antigravity) use hooks to blo
 - [ ] Compare `.codex/rules/*.rules` for Codex CLI exec-policy allow rules — a separate mechanism
       from `.codex/config.toml`'s hooks/approval policy; see
       [Command Blocking — Codex CLI](../development/ai/command-blocking.md#codex-cli)
-- [ ] **Review pinned model IDs.** `.claude/settings.json` pins
-      `CLAUDE_CODE_SUBAGENT_MODEL`. Nothing in the update-check machinery looks at
-      model IDs, so a pin from two generations ago survives indefinitely and silently
-      (#696). `tests/template/test_model_pins.py` fails when a pinned ID leaves the
-      current family — run `doit code_test` after syncing and update
-      `CURRENT_MODEL_IDS` there if the family has moved on.
+- [ ] **Check the subagent model alias.** `.claude/settings.json` sets
+      `CLAUDE_CODE_SUBAGENT_MODEL` to the alias `sonnet`, which follows the current
+      Sonnet, so it does not go stale (#696, #1559). `tests/template/test_model_pins.py`
+      fails if it becomes a full model ID or a non-alias; run `doit code_test` after
+      syncing. Update `CURRENT_MODEL_IDS` there when the model family moves on.
 
 **Note:** If these configuration files don't exist in the downstream project, copy them from the template to enable AI safety hooks.
 

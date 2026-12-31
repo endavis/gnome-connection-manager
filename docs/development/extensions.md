@@ -437,6 +437,8 @@ uv run pipdeptree --reverse  # Show what depends on a package
 
 Python entry points enable plugin architectures that allow users to extend your package without modifying core code.
 
+> **Hypothetical code.** The template ships none of the modules this section shows (`plugin_interface.py`, `plugin_loader.py`, `main.py`, the plugin types) and no `export` command. They illustrate the pattern; you create them in your own package.
+
 ### Why Use Entry Points?
 
 Entry points are ideal when you want to:
@@ -709,13 +711,15 @@ export = "myplugin.commands:export"
 Now the command is automatically available:
 
 ```bash
-$ package-cli export --output data.csv
+$ gnome-connection-manager export --output data.csv
 Exporting to data.csv
 ```
 
 ### Testing Plugin Systems
 
 **Test plugin discovery:**
+
+<!-- doc-check: hypothetical -->
 
 ```python
 # tests/test_plugins.py

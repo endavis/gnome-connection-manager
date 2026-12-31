@@ -111,9 +111,9 @@ def file_id(path: Path) -> str | None:
 def is_excluded(path: str, excludes: list[str]) -> bool:
     """Whether `sync-exclude.toml` leaves `path` out, as it means to.
 
-    A pattern is written against the template's own path, `src/package_name/cli.py`, but
-    `three_way.classify` matches it against the configured one, `src/<package>/cli.py`, so four
-    of GCM's patterns match nothing there (endavis/pyproject-template#1517). Both are tried here.
+    A pattern is written against the template's own path, `src/package_name/cli.py`, and `path`
+    is the configured one, `src/<package>/cli.py`. Both are tried, as `three_way.classify` does
+    since endavis/pyproject-template#1517 was fixed.
     """
     names = [path]
     package = f"src/{PACKAGE}/"

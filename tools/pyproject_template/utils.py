@@ -617,6 +617,16 @@ _IDENTIFIER_LITERALS: frozenset[str] = frozenset(
 )
 
 
+# Files whose text shows code: a ``package_name`` that is the name of a key or
+# an argument (``package_name = "x"``, ``version_option(package_name="x")``) is
+# not the placeholder, so these keep the ``(?!\s*=)`` guard (#1519).
+_CODE_SHOWING_SUFFIXES: frozenset[str] = frozenset({".py", ".md", ".toml"})
+
+
+# ``package_name`` that is not followed by ``=``, so keys and arguments survive.
+_PACKAGE_NAME_NOT_A_KEY = re.compile(r"package_name(?!\s*=)")
+
+
 def update_file(filepath: Path, replacements: dict[str, str]) -> None:
     """Update file with string replacements.
 
@@ -626,10 +636,15 @@ def update_file(filepath: Path, replacements: dict[str, str]) -> None:
        collide with real identifiers or prose, so no guarding is required.
     2. **Identifier-like literals in Python source** (``.py`` files only):
        word-boundary regex replace so that ``validate_package_name`` and
-       similar identifier substrings survive. The ``package_name`` literal
-       additionally preserves keyword-argument and TOML-key forms via the
-       ``(?!\\s*=)`` lookahead.
-    3. **Everything else**: blind string replace (current default behaviour).
+       similar identifier substrings survive.
+    3. **Everything else**: blind string replace.
+
+    The ``package_name`` literal is additionally guarded by ``(?!\\s*=)`` in
+    ``.py``, ``.md`` and ``.toml`` files, the files whose text shows code. It
+    keeps ``package_name`` where it is the name of a key or an argument, such as
+    ``package_name = "x"`` or ``version_option(package_name="x")``, and still
+    replaces the value after it (#1519). Markdown and TOML get no word boundary,
+    so a name such as ``my_package_name`` there is still rewritten.
 
     Binary files are skipped silently.
     """
@@ -637,7 +652,9 @@ def update_file(filepath: Path, replacements: dict[str, str]) -> None:
         return
     try:
         content = filepath.read_text(encoding="utf-8")
-        is_python = filepath.suffix == ".py"
+        suffix = filepath.suffix
+        is_python = suffix == ".py"
+        shows_code = suffix in _CODE_SHOWING_SUFFIXES
         for old, new in replacements.items():
             if old in _MARKER_TOKENS:
                 # Markers are unambiguous; blind replace.
@@ -653,6 +670,9 @@ def update_file(filepath: Path, replacements: dict[str, str]) -> None:
                 else:
                     pattern = rf"\b{re.escape(old)}\b"
                 content = re.sub(pattern, new, content)
+            elif shows_code and old == "package_name":
+                # No word boundary here, but keys and arguments keep their name.
+                content = _PACKAGE_NAME_NOT_A_KEY.sub(new, content)
             else:
                 content = content.replace(old, new)
         filepath.write_text(content, encoding="utf-8", newline="\n")
