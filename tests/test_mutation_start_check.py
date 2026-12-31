@@ -7,6 +7,7 @@ script hard-coded would fail there.
 
 from __future__ import annotations
 
+import os
 import sys
 import textwrap
 from collections.abc import Sequence
@@ -207,6 +208,8 @@ real_mutmut = pytest.mark.skipif(
     reason="runs the real mutmut, which the weekly workflow runs on Linux only",
 )
 
+# The scratch project needs no pytest plugin, so it loads none: one in the environment that
+# cannot be imported would stop its pytest before it collects a test (#1574).
 PYPROJECT = textwrap.dedent(
     """\
     [project]
@@ -218,8 +221,6 @@ PYPROJECT = textwrap.dedent(
     pytest_add_cli_args_test_selection = ["tests/"]
     pytest_add_cli_args = ["--assert=plain"]
 
-    # The virtualenv sees the system's packages, whose pytest plugins can stop a pytest
-    # before it collects a test (#252, #671).
     [tool.pytest.ini_options]
     addopts = ["--disable-plugin-autoload"]
     """
@@ -283,6 +284,30 @@ def test_real_the_same_project_without_that_test_passes(
         "def test_double() -> None:\n    assert core.double(2) == 4\n"
     )
     root = _project(tmp_path, CORE, test)
+    assert check(root, make_runner(root)) == 0
+    assert "checked demo_app.core.x_double__mutmut_" in capsys.readouterr().out
+
+
+@real_mutmut
+def test_real_an_unimportable_plugin_in_the_environment_does_not_fail(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    site = tmp_path / "site"
+    dist_info = site / "badplug-1.0.dist-info"
+    dist_info.mkdir(parents=True)
+    (dist_info / "METADATA").write_text(
+        "Metadata-Version: 2.1\nName: badplug\nVersion: 1.0\n", encoding="utf-8"
+    )
+    (dist_info / "entry_points.txt").write_text(
+        "[pytest11]\nbadplug = badplug_missing.plugin\n", encoding="utf-8"
+    )
+    paths = [str(site), os.environ.get("PYTHONPATH", "")]
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(path for path in paths if path))
+    test = (
+        "from demo_app import core\n\n\n"
+        "def test_double() -> None:\n    assert core.double(2) == 4\n"
+    )
+    root = _project(tmp_path / "project", CORE, test)
     assert check(root, make_runner(root)) == 0
     assert "checked demo_app.core.x_double__mutmut_" in capsys.readouterr().out
 

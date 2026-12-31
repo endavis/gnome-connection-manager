@@ -1,7 +1,7 @@
 # The git blob id of each file of pyproject-template at the commit below, configured with GCM's
 # values, line endings as \n. Written by `doit template_record`: do not edit it (#633).
 [template]
-commit = "e9cdf0d9601c939fa47bdd00f142abb9e0e7902b"
+commit = "b608c12662d56ad5bc0a94bf387e8ab085c02ccf"
 
 [blobs]
 ".agents/hooks.json" = "de304dfc4da3b8db87909fca12050db51fe4c883"
@@ -370,7 +370,7 @@ commit = "e9cdf0d9601c939fa47bdd00f142abb9e0e7902b"
 "tests/test_merge_pr_skill.py" = "aef8bd04b06c6fc3c388f6b548631a5f4d9db698"
 "tests/test_mutation_issue.py" = "b8a3c54f7525285a3579195f57ce56cbe5a9d7a2"
 "tests/test_mutation_memory_limit.py" = "b83bbff02abf4a1c069807afe809a680c2e7a858"
-"tests/test_mutation_start_check.py" = "2ad95f88cedaef4c31bb60be82d07da37c645bd7"
+"tests/test_mutation_start_check.py" = "d1158d50535b6a558f220d9b575e07c3d3074dbd"
 "tests/test_mutation_start_workflow.py" = "0d28cc3be3e80759709423f263d8ad578627b019"
 "tests/test_mutation_triage_skill.py" = "d52e6bb5ff1a222a97a48226efe83cc1d18fc138"
 "tests/test_mutation_workflow.py" = "70fa1f2f486b48ae24f751ecfaa5b347798f0865"
