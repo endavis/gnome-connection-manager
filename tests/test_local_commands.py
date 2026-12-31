@@ -18,7 +18,7 @@ import pytest
 from tests.scenario import run_script
 
 _SCRIPT = r"""
-import os, sys, tempfile, time
+import os, shutil, sys, tempfile, time
 scenario = sys.argv[1]
 root = tempfile.mkdtemp()
 os.environ["HOME"] = root; sys.argv = ["gcm"]
@@ -320,9 +320,14 @@ elif scenario == "reconnect-finds-the-program-gone":
 
 elif scenario == "a-command-before-that-cannot-be-started-connects-nothing":
     # The command runs in the tab through sh, which is not found here: nothing may go on to
-    # connect, as after a command that failed (#238, #700).
+    # connect, as after a command that failed (#238, #700). gdk-pixbuf on Ubuntu 26.04 decodes
+    # an SVG through glycin, which starts `bwrap` by name: without it on PATH, GTK cannot load
+    # an icon and aborts (#722).
     nowhere = os.path.join(root, "nowhere")
     os.mkdir(nowhere)
+    bwrap = shutil.which("bwrap")
+    if bwrap:
+        os.symlink(bwrap, os.path.join(nowhere, "bwrap"))
     os.environ["PATH"] = nowhere
     errors, ends = watch_starts()
     open_host(before=f"echo before >> {MARKS}", after=f"echo after >> {MARKS}")
