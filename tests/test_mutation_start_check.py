@@ -217,6 +217,11 @@ PYPROJECT = textwrap.dedent(
     source_paths = ["src/"]
     pytest_add_cli_args_test_selection = ["tests/"]
     pytest_add_cli_args = ["--assert=plain"]
+
+    # The virtualenv sees the system's packages, whose pytest plugins can stop a pytest
+    # before it collects a test (#252, #671).
+    [tool.pytest.ini_options]
+    addopts = ["--disable-plugin-autoload"]
     """
 )
 

@@ -123,6 +123,11 @@ differs = "It builds its environment as mutation.yml does, from /usr/bin/python3
 why = "As for mutation.yml: GCM reaches GTK through apt's PyGObject, and has no property tests. tests/test_mutation_start_workflow.py holds `paths:` to `[tool.mutmut]` (#720)."
 
 [[own]]
+files = ["tests/test_mutation_start_check.py"]
+differs = "The scratch project that the real mutmut runs in has `addopts = [\"--disable-plugin-autoload\"]`, with a comment."
+why = "The virtualenv sees the system's packages, and the plugin of Ubuntu 24.04's platformdirs stopped the scratch project's pytest before it collected a test, so four tests failed on CI (#720), as with #252 and #671."
+
+[[own]]
 files = ["tests/test_ci_workflow.py"]
 differs = "The tests of the Python and OS matrix, the Windows doit steps, `workflow_call`, the coverage job, Codecov's opt-in and the run diagnostics are left out. `task_code_check` is GCM's from tools/doit/gcm.py, the install step is named `Create the environment`, and one docstring says `code_test` where the template says `test`."
 why = "GCM's ci.yml has none of the first five (#127 dropped the `workflow_call` tests; #324, #481 and #580 kept GCM's ci.yml; #593 skipped the matrix change). The run diagnostics are tested in tests/test_ci_diagnostics.py (#608), and GCM's `code_check` leaves out `package_wheel_check` (#324)."
